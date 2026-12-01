@@ -1,0 +1,351 @@
+package com.kemi.vault.ui;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import com.kemi.vault.App;
+import com.kemi.vault.autofill.PendingSave;
+import com.kemi.vault.data.Entry;
+import com.kemi.vault.data.Vault;
+import com.kemi.vault.data.VaultStore;
+
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * 自动填充抓到的「待确认」记录。
+ *
+ * 系统在别的 APP 里发现你提交了登录表单，会把账号密码报给可密。
+ * 可密不能当场弹框（那会儿盖在别人应用上面），也不能不问就存
+ * （可能是打错的密码），所以先搁这儿，等你打开可密时问一句。
+ *
+ * 存进来之后可以改标题再存，不然一堆包名根本认不出是哪家。
+ */
+public class PendingActivity extends Activity {
+
+    private ScrollView scroll;
+    private LinearLayout outer;
+    private LinearLayout root;
+    private PendingSave store;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        store = new PendingSave(this);
+        buildUi();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // 离开太久的话，这里已经被锁了，直接送回解锁页
+        if (App.get().requireReauthIfNeeded()) {
+            startActivity(new android.content.Intent(this,
+                    com.kemi.vault.ui.UnlockActivity.class));
+            finish();
+            return;
+        }
+        if (!App.get().hasVault()) { finish(); return; }
+        buildUi();
+    }
+
+    private void buildUi() {
+        if (scroll != null) {
+            // 已经建过，刷新列表即可
+            refresh();
+            return;
+        }
+
+        scroll = new ScrollView(this);
+        root = Ui.column(this);
+        int pad = Ui.dp(this, 18);
+        root.setPadding(pad, Ui.dp(this, 4), pad, Ui.dp(this, 40));
+        scroll.addView(root, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 顶栏：固定在滚动区外面，标题居中
+        TextView back = Ui.text(this, "‹ 返回", 15f, Ui.TEXT_ON_BG_DIM);
+        back.setTypeface(back.getTypeface(), android.graphics.Typeface.BOLD);
+        back.setPadding(0, Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
+        Ui.pressable(back);
+        back.setOnClickListener(v -> finish());
+        View top = Ui.topBar(this, back, "待确认", null);
+        top.setPadding(pad, Ui.dp(this, 16), pad, Ui.dp(this, 8));
+
+        TextView intro = Ui.text(this,
+            "下面这些是你在别的 APP 登录后自动抓到的。\n"
+            + "看一眼：对就存进可密，不对就丢掉。", 12.5f, Ui.TEXT_ON_BG_DIM);
+        intro.setLineSpacing(0, 1.35f);
+        root.addView(intro);
+
+        root.addView(Ui.spacer(this, 16));
+
+        // 列表容器
+        LinearLayout listBox = Ui.column(this);
+        root.addView(listBox);
+
+        outer = Ui.pinnedTop(this, top, scroll);
+        outer.setBackground(com.kemi.vault.ui.Wallpaper.create(this,
+                com.kemi.vault.ui.Wallpaper.current(this)));
+        setContentView(outer);
+        Ui.applySystemBarInsets(outer);
+        Ui.useLightSystemBarIcons(this);
+        listContainer = listBox;
+        refresh();
+    }
+
+    private LinearLayout listContainer;
+
+    private void refresh() {
+        if (listContainer == null) return;
+        listContainer.removeAllViews();
+
+        List<PendingSave.Item> items = store.all();
+
+        if (items.isEmpty()) {
+            LinearLayout card = Ui.card(this);
+            card.setGravity(Gravity.CENTER);
+            int p = Ui.dp(this, 26);
+            card.setPadding(p, p, p, p);
+            TextView t = Ui.text(this, "还没有待确认的记录", 14f, Ui.TEXT_DIM);
+            t.setGravity(Gravity.CENTER);
+            card.addView(t);
+            TextView s = Ui.text(this,
+                "在别的 APP 里登录一次，可密抓到之后就会出现在这儿。\n"
+                + "（记得先把自动填充打开）", 12f, Ui.TEXT_DIM);
+            s.setGravity(Gravity.CENTER);
+            s.setPadding(0, Ui.dp(this, 10), 0, 0);
+            s.setLineSpacing(0, 1.4f);
+            card.addView(s);
+            listContainer.addView(card);
+            return;
+        }
+
+        for (PendingSave.Item it : items) {
+            listContainer.addView(buildCard(it));
+            listContainer.addView(Ui.spacer(this, 10));
+        }
+    }
+
+    private LinearLayout buildCard(PendingSave.Item it) {
+        LinearLayout card = Ui.card(this);
+
+        // 标题
+        TextView title = Ui.text(this,
+            it.title == null || it.title.isEmpty() ? "（未知来源）" : it.title,
+            16f, Ui.TEXT);
+        card.addView(title);
+
+        // 时间
+        String when = new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+                .format(new Date(it.capturedAt));
+        TextView time = Ui.text(this, when, 11.5f, Ui.TEXT_DIM);
+        time.setPadding(0, Ui.dp(this, 3), 0, Ui.dp(this, 8));
+        card.addView(time);
+
+        // 字段
+        if (!it.username.isEmpty()) card.addView(fieldRow("账号", it.username));
+        if (!it.email.isEmpty() && !it.email.equals(it.username)) {
+            card.addView(fieldRow("邮箱", it.email));
+        }
+        if (!it.phone.isEmpty()) card.addView(fieldRow("手机", it.phone));
+        if (!it.password.isEmpty()) card.addView(fieldRow("密码", it.password));
+
+        card.addView(Ui.spacer(this, 12));
+
+        // 两个按钮
+        LinearLayout btns = Ui.row(this);
+
+        TextView save = Ui.primaryButton(this, "存进可密");
+        Ui.pressable(save);
+        save.setOnClickListener(v -> askTitleThenSave(it));
+        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        btns.addView(save, lp1);
+
+        btns.addView(Ui.hspacer(this, 10));
+
+        TextView drop = Ui.secondaryButton(this, "丢掉");
+        Ui.pressable(drop);
+        drop.setOnClickListener(v -> {
+            store.remove(it);
+            refresh();
+            Toast.makeText(this, "已丢掉", Toast.LENGTH_SHORT).show();
+        });
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        btns.addView(drop, lp2);
+
+        card.addView(btns);
+        return card;
+    }
+
+    private LinearLayout fieldRow(String label, String value) {
+        LinearLayout row = Ui.row(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
+
+        TextView l = Ui.text(this, label, 12.5f, Ui.TEXT_DIM);
+        l.setMinWidth(Ui.dp(this, 44));
+        row.addView(l);
+
+        TextView v = Ui.text(this, value, 14f, Ui.TEXT);
+        v.setSingleLine(true);
+        v.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        row.addView(v, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return row;
+    }
+
+    /** 存之前让用户改个名字，不然一堆包名认不出是哪家 */
+    private void askTitleThenSave(PendingSave.Item it) {
+        android.widget.EditText input = Ui.input(this, "给这条起个名字");
+        String guess = it.title == null ? "" : it.title;
+        input.setText(guess);
+        if (input.getText().length() > 0) {
+            input.setSelection(input.getText().length());
+        }
+
+        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+            .setTitle("存成什么名字")
+            .setView(input)
+            .setPositiveButton("存", (d, w) -> {
+                String t = input.getText().toString().trim();
+                if (t.isEmpty()) t = guess;
+                if (t.isEmpty()) t = "未命名";
+                doSave(it, t);
+            })
+            .setNegativeButton("取消", null)
+            .show();
+    }
+
+    private void doSave(PendingSave.Item it, String title) {
+        Vault v = App.get().getVault();
+        if (v == null) {
+            Toast.makeText(this, "库已锁定", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        try {
+            // 已经有一模一样的条目就不重复添加，改成问要不要更新
+            Entry same = findByUsername(v, it.username, it.email);
+            if (same != null) {
+                askUpdate(v, same, it, title);
+                return;
+            }
+
+            Entry e = new Entry();
+            e.title = title;
+            e.type = Entry.TYPE_LOGIN;
+            e.username = nz(it.username);
+            e.email = nz(it.email);
+            e.phone = nz(it.phone);
+            e.password = nz(it.password);
+            if (it.url != null && !it.url.isEmpty()) {
+                e.urls.add(normalizeUrl(it.url));
+            }
+            v.save(e);
+            VaultStore.write(this, v.toFileBytes());
+
+            store.remove(it);
+            refresh();
+            Toast.makeText(this, "已存进可密", Toast.LENGTH_SHORT).show();
+
+        } catch (Exception ex) {
+            Toast.makeText(this, "存失败：" + ex.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** 库里已经有这个账号，问是更新密码还是另存一条 */
+    private void askUpdate(Vault v, Entry existing, PendingSave.Item it, String title) {
+        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+            .setTitle("已经有这条了")
+            .setMessage("可密里已经有一条「" + existing.title + "」，账号是 "
+                + (it.username.isEmpty() ? it.email : it.username) + "。\n\n"
+                + "要用这次抓到的新密码更新它吗？")
+            .setPositiveButton("更新密码", (d, w) -> {
+                try {
+                    if (!it.password.isEmpty()
+                            && !it.password.equals(existing.password)) {
+                        existing.changePassword(it.password);
+                    }
+                    if (!it.email.isEmpty()) existing.email = it.email;
+                    if (!it.phone.isEmpty()) existing.phone = it.phone;
+                    existing.updatedAt = System.currentTimeMillis();
+                    v.save(existing);
+                    VaultStore.write(this, v.toFileBytes());
+                    store.remove(it);
+                    refresh();
+                    Toast.makeText(this, "已更新", Toast.LENGTH_SHORT).show();
+                } catch (Exception ex) {
+                    Toast.makeText(this, "更新失败：" + ex.getMessage(),
+                        Toast.LENGTH_LONG).show();
+                }
+            })
+            .setNeutralButton("另存一条", (d, w) -> forceSaveNew(v, it, title))
+            .setNegativeButton("取消", null)
+            .show();
+    }
+
+    private void forceSaveNew(Vault v, PendingSave.Item it, String title) {
+        try {
+            Entry e = new Entry();
+            e.title = title + "（2）";
+            e.type = Entry.TYPE_LOGIN;
+            e.username = nz(it.username);
+            e.email = nz(it.email);
+            e.phone = nz(it.phone);
+            e.password = nz(it.password);
+            if (it.url != null && !it.url.isEmpty()) e.urls.add(normalizeUrl(it.url));
+            v.save(e);
+            VaultStore.write(this, v.toFileBytes());
+            store.remove(it);
+            refresh();
+            Toast.makeText(this, "已另存一条", Toast.LENGTH_SHORT).show();
+        } catch (Exception ex) {
+            Toast.makeText(this, "存失败：" + ex.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private Entry findByUsername(Vault v, String username, String email) {
+        String u = nz(username).toLowerCase();
+        String m = nz(email).toLowerCase();
+        for (Entry e : v.entries()) {
+            if (u.isEmpty() && m.isEmpty()) return null;
+            String eu = nz(e.username).toLowerCase();
+            String em = nz(e.email).toLowerCase();
+            if (!u.isEmpty() && u.equals(eu)) return e;
+            if (!m.isEmpty() && m.equals(em)) return e;
+        }
+        return null;
+    }
+
+    /** 抓到的 domain 可能没有协议头，补一个方便点开 */
+    private String normalizeUrl(String s) {
+        String t = s.trim();
+        if (t.isEmpty()) return t;
+        if (t.startsWith("http://") || t.startsWith("https://")) return t;
+        // 带点号像域名就补 https
+        if (t.contains(".")) return "https://" + t;
+        return t;
+    }
+
+    private static String nz(String s) {
+        return s == null ? "" : s;
+    }
+
+    @Override
+    public void onBackPressed() {
+        finish();
+    }
+}

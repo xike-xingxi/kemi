@@ -1,0 +1,1489 @@
+package com.kemi.vault.ui;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Color;
+import android.os.Bundle;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import com.kemi.vault.App;
+import com.kemi.vault.Prefs;
+import com.kemi.vault.crypto.Crypto;
+import com.kemi.vault.crypto.PasswordGenerator;
+import com.kemi.vault.crypto.Totp;
+import com.kemi.vault.data.Entry;
+import com.kemi.vault.data.FieldStore;
+import com.kemi.vault.data.Vault;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 新增 / 编辑一条密码。
+ *
+ * 宝宝列的那几样（名称、网址、账号、密码、邮箱）都在，
+ * 再补了手机号、TOTP、备注、自定义字段。
+ */
+public class EditActivity extends Activity {
+
+    private String entryId;
+    private Entry editing;
+    private boolean isNew;
+
+    // 输入控件
+    private EditText titleInput;
+    private EditText urlInput;
+    private EditText usernameInput;
+    private EditText emailInput;
+    private EditText phoneInput;
+    private EditText qqInput;
+    private EditText wechatInput;
+    /** 关联账号各字段的勾选框（勾上才能填） */
+    private android.widget.CheckBox emailCheck;
+    private android.widget.CheckBox phoneCheck;
+    private android.widget.CheckBox qqCheck;
+    private android.widget.CheckBox wechatCheck;
+    private EditText passwordInput;
+    private EditText totpInput;
+    private EditText notesInput;
+    private LinearLayout customContainer;
+    private int type = Entry.TYPE_LOGIN;
+    /** 当前选中的字段 id（FieldStore 那套） */
+    private String fieldId = FieldStore.ID_LOGIN;
+    /** 「字段」那一行右边显示当前字段名的控件 */
+    private TextView fieldValueView;
+    /** QQ/微信在自定义字段里的键名 */
+    private static final String KEY_QQ = "QQ";
+    private static final String KEY_WECHAT = "微信";
+    private TextView[] typeButtons;
+    private TextView strengthView;
+    private boolean passwordVisible = false;
+
+    /** 自定义字段的内存列表，界面重建时按它渲染 */
+    private final List<String[]> customs = new ArrayList<>();
+    /** 网址多条 */
+    private final List<String> urls = new ArrayList<>();
+    /** 「同站其他账号」区块，网址变化时重画 */
+    private LinearLayout otherAccountsBox;
+    /** 网址输入区容器 */
+    private LinearLayout urlBox;
+    /** 输入网址时的防抖任务：停手 400ms 才重算同站账号 */
+    private final Runnable otherRefresh = new Runnable() {
+        @Override
+        public void run() {
+            refreshOtherAccounts();
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        entryId = getIntent().getStringExtra("entryId");
+        isNew = entryId == null;
+
+        Vault vault = App.get().getVault();
+        if (vault == null) {
+            finish();
+            return;
+        }
+
+        if (!isNew) {
+            Entry found = vault.findById(entryId);
+            if (found == null) {
+                Toast.makeText(this, "找不到这条", Toast.LENGTH_SHORT).show();
+                finish();
+                return;
+            }
+            editing = found.copy();
+            type = editing.type;
+        } else {
+            editing = new Entry();
+        }
+
+        // 把已有的网址和自定义字段装进内存列表
+        urls.clear();
+        urls.addAll(editing.urls);
+        if (urls.isEmpty()) urls.add("");
+        customs.clear();
+        for (Map.Entry<String, String> e : editing.custom.entrySet()) {
+            // QQ / 微信有自己的勾选框，不再当普通自定义字段重复显示
+            if (KEY_QQ.equals(e.getKey()) || KEY_WECHAT.equals(e.getKey())) continue;
+            customs.add(new String[]{e.getKey(), e.getValue()});
+        }
+
+        // 从老库的数字 type 还原成字段 id
+        fieldId = FieldStore.idOfType(this, editing.type);
+        type = editing.type;
+
+        buildUi();
+        fillFromEntry();
+        refreshFieldRow();
+    }
+
+    /** 页根，onResume 里要重铺背景 */
+    private ScrollView scroll;
+    private LinearLayout outer;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (outer != null) {
+            com.kemi.vault.ui.Wallpaper.applyCurrent(outer, this);
+        }
+    }
+
+    private void buildUi() {
+        this.scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+
+        LinearLayout root = Ui.column(this);
+        int pad = Ui.dp(this, 18);
+        root.setPadding(pad, Ui.dp(this, 4), pad, Ui.dp(this, 32));
+        scroll.addView(root, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // ---- 顶栏 ----
+        LinearLayout top = Ui.row(this);
+        TextView cancel = Ui.text(this, "取消", 15f, Ui.TEXT_ON_BG_DIM);
+        cancel.setPadding(0, Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
+        Ui.pressable(cancel);
+        cancel.setOnClickListener(v -> onCancel());
+        top.addView(cancel);
+
+        // 保存挪到底部大按钮了，顶部只留「取消」和右边的「识别」。
+        // 中间用 flexible 把识别顶到最右 —— 标题由下面的叠层单独居中，
+        // 所以这里占掉的宽度不会把标题拉偏。
+        top.addView(Ui.flexible(this));
+
+        TextView paste = Ui.text(this, "识别", 15f, Ui.TEXT_ON_BG_DIM);
+        paste.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), 0, Ui.dp(this, 8));
+        Ui.pressable(paste);
+        paste.setOnClickListener(v -> showPasteDialog());
+        top.addView(paste);
+
+        // 真正的居中实现：外层 FrameLayout，底层是居中标题，
+        // 上层是左右按钮那一行。这样标题永远在屏幕正中，不会被
+        // 「取消」和「识别/保存」两边宽度差拉偏。
+        android.widget.FrameLayout topWrap = new android.widget.FrameLayout(this);
+
+        TextView titleLabel = Ui.labelOnBg(this, isNew ? "新增" : "编辑", 17f);
+        android.widget.FrameLayout.LayoutParams tlp =
+                new android.widget.FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.gravity = Gravity.CENTER;
+        topWrap.addView(titleLabel, tlp);
+
+        topWrap.addView(top, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        root.addView(Ui.spacer(this, 6));
+
+        // ---- 字段 ----
+        // 原来是「类型」四个写死的按钮。宝宝说那四个选项本身就是字段，
+        // 直接收进字段里当默认项，另外可以自己加（API / 工作 / 私人…）。
+        // 一条记录只归一个字段。
+        root.addView(Ui.label(this, "字段"));
+        LinearLayout fieldRow = Ui.row(this);
+        fieldRow.setBackground(Ui.roundRectStroke(0x1FFFFFFF, 10, 0x40FFFFFF, 1, this));
+        fieldRow.setGravity(Gravity.CENTER_VERTICAL);
+        int fp = Ui.dp(this, 12);
+        fieldRow.setPadding(fp, Ui.dp(this, 11), fp, Ui.dp(this, 11));
+        Ui.pressable(fieldRow);
+
+        fieldValueView = Ui.text(this, FieldStore.displayName(this, fieldId), 14f, Ui.TEXT);
+        fieldRow.addView(fieldValueView, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView arrow = Ui.text(this, "▾", 13f, Ui.TEXT_DIM);
+        fieldRow.addView(arrow);
+
+        fieldRow.setOnClickListener(v -> showFieldPicker());
+        root.addView(fieldRow);
+
+        root.addView(Ui.spacer(this, 6));
+
+        // ---- 标题 ----
+        root.addView(Ui.label(this, "名称"));
+        titleInput = Ui.input(this, "APP 名或网站名，比如 阿里云 / 招商银行");
+        root.addView(titleInput);
+
+        // ---- 网址（可多条） ----
+        root.addView(Ui.label(this, "网址"));
+        urlBox = Ui.column(this);
+        root.addView(urlBox);
+        renderUrls(urlBox);
+
+        TextView addUrl = Ui.text(this, "＋ 再添加一个网址", 13f, Ui.TEXT_ON_BG);
+        addUrl.setPadding(Ui.dp(this, 2), Ui.dp(this, 10), 0, Ui.dp(this, 4));
+        Ui.pressable(addUrl);
+        addUrl.setOnClickListener(v -> {
+            syncUrlInputs(urlBox);
+            urls.add("");
+            renderUrls(urlBox);
+        });
+        root.addView(addUrl);
+
+        // ---- 同一站点的其他账号 ----
+        // 一个网站常有多个账号（小号、公司号、家人共用），
+        // 分开存很麻烦，所以这里把它们找出来摊开，点一下就能跳过去改。
+        otherAccountsBox = Ui.column(this);
+        root.addView(otherAccountsBox);
+        refreshOtherAccounts();
+
+        // ---- 账号 ----
+        root.addView(Ui.label(this, "账号"));
+        usernameInput = Ui.input(this, "用户名 / 账号");
+        root.addView(usernameInput);
+
+        // ---- 关联账号 ----
+        // 有些站用邮箱登、有些用手机、有些绑 QQ/微信。
+        // 先把邮箱提上来紧跟账号，比原来放在手机号后面顺手。
+        // QQ/微信是新增的（存在自定义字段里，不动库文件格式）。
+        root.addView(Ui.label(this, "关联账号（选填，勾了才填）"));
+
+        emailCheck = Ui.check(this);
+        emailInput = buildOptionalField(root, emailCheck, "邮箱", "有些站只用邮箱登录");
+        emailInput.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+
+        phoneCheck = Ui.check(this);
+        phoneInput = buildOptionalField(root, phoneCheck, "手机号", "有些站用手机登录");
+        phoneInput.setInputType(InputType.TYPE_CLASS_PHONE);
+
+        qqCheck = Ui.check(this);
+        qqInput = buildOptionalField(root, qqCheck, "QQ", "QQ 号或 QQ 邮箱");
+
+        wechatCheck = Ui.check(this);
+        wechatInput = buildOptionalField(root, wechatCheck, "微信", "微信号");
+
+        // ---- 密码 ----
+        root.addView(Ui.label(this, "密码"));
+        LinearLayout pwRow = Ui.row(this);
+        passwordInput = Ui.input(this, "密码");
+        passwordInput.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        pwRow.addView(passwordInput, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView eye = Ui.text(this, "阴", 15f, Ui.TEXT_DIM);
+        eye.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 4), Ui.dp(this, 10));
+        Ui.pressable(eye);
+        eye.setOnClickListener(v -> {
+            passwordVisible = !passwordVisible;
+            // 这里原来两个分支写的是同一个常量（都是 VISIBLE_PASSWORD），
+            // 所以点了等于没点。改成按状态分别设成明文/密文。
+            passwordInput.setInputType(InputType.TYPE_CLASS_TEXT
+                | (passwordVisible
+                    ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                    : InputType.TYPE_TEXT_VARIATION_PASSWORD));
+            // 一个字就够：阴 = 藏着，阳 = 露出来
+            eye.setText(passwordVisible ? "阳" : "阴");
+            passwordInput.setSelection(passwordInput.getText().length());
+        });
+        pwRow.addView(eye);
+        root.addView(pwRow);
+
+        // 强度条
+        strengthView = Ui.text(this, "", 12f, Ui.TEXT_ON_BG_DIM);
+        strengthView.setPadding(Ui.dp(this, 2), Ui.dp(this, 6), 0, 0);
+        root.addView(strengthView);
+
+        // 密码工具行
+        LinearLayout pwTools = Ui.row(this);
+        TextView genBtn = Ui.secondaryButton(this, "生成密码");
+        Ui.pressable(genBtn);
+        genBtn.setOnClickListener(v -> showGeneratorDialog());
+        pwTools.addView(genBtn, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView copyPw = Ui.secondaryButton(this, "复制");
+        Ui.pressable(copyPw);
+        copyPw.setOnClickListener(v -> {
+            String p = passwordInput.getText().toString();
+            if (p.isEmpty()) {
+                Toast.makeText(this, "密码是空的", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(ClipData.newPlainText("密码", p));
+            Toast.makeText(this, "已复制", Toast.LENGTH_SHORT).show();
+        });
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        clp.leftMargin = Ui.dp(this, 10);
+        pwTools.addView(copyPw, clp);
+        root.addView(pwTools);
+
+        // ---- TOTP ----
+        root.addView(Ui.label(this, "动态验证码密钥（选填）"));
+        totpInput = Ui.input(this, "Base32 密钥，比如 JBSWY3DPEHPK3PXP");
+        root.addView(totpInput);
+
+        TextView totpHint = Ui.text(this,
+            "阿里云、GitHub 这类站「两步验证」给的那串密钥填这里，以后直接出码，不用另装验证器。",
+            12f, Ui.TEXT_DIM);
+        totpHint.setPadding(Ui.dp(this, 2), Ui.dp(this, 5), 0, 0);
+        totpHint.setLineSpacing(0, 1.2f);
+        root.addView(totpHint);
+
+        // ---- 备注 ----
+        root.addView(Ui.label(this, "备注"));
+        notesInput = Ui.multiline(this, "密保问题答案、其他要记的");
+        root.addView(notesInput);
+
+        // ---- 自定义字段 ----
+        root.addView(Ui.label(this, "自定义字段"));
+        customContainer = Ui.column(this);
+        root.addView(customContainer);
+        renderCustoms();
+
+        TextView addCustom = Ui.text(this, "＋ 再加一个字段", 13f, Ui.ACCENT);
+        addCustom.setPadding(Ui.dp(this, 2), Ui.dp(this, 10), 0, Ui.dp(this, 4));
+        Ui.pressable(addCustom);
+        addCustom.setOnClickListener(v -> {
+            syncCustomInputs();
+            customs.add(new String[]{"", ""});
+            renderCustoms();
+        });
+        root.addView(addCustom);
+
+        root.addView(Ui.spacer(this, 96));
+
+        // 删除按钮（只有编辑已有条目才显示）
+        if (!isNew) {
+            TextView del = Ui.dangerButton(this, "删除这一条");
+            Ui.pressable(del);
+            del.setOnClickListener(v -> confirmDelete());
+            root.addView(del, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        // ---- 底部保存大按钮 ----
+        // 填完一路滑到底顺手就能点，不用再滑回顶上去。
+        // 跟首页「新增一条」同一个样式，视觉统一。
+        LinearLayout bottomBar = Ui.row(this);
+        bottomBar.setPadding(Ui.dp(this, 18), Ui.dp(this, 10), Ui.dp(this, 18), Ui.dp(this, 18));
+        TextView saveBtn = Ui.primaryButton(this, "保存");
+        Ui.pressable(saveBtn);
+        saveBtn.setOnClickListener(v -> onSave());
+        bottomBar.addView(saveBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 叠层：顶栏固定在最上，内容在中间滚，大按钮压在底部
+        topWrap.setPadding(pad, Ui.dp(this, 16), pad, Ui.dp(this, 8));
+        outer = Ui.pinnedTop(this, topWrap, scroll);
+        outer.setBackground(com.kemi.vault.ui.Wallpaper.create(this,
+                com.kemi.vault.ui.Wallpaper.current(this)));
+
+        android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
+        frame.addView(outer, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        android.widget.FrameLayout.LayoutParams barLp = new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        barLp.gravity = Gravity.BOTTOM;
+        frame.addView(bottomBar, barLp);
+
+        setContentView(frame);
+
+        // ---- 避开系统栏 ----
+        // 跟首页同一套：内容是滚动的、底栏是压在下面的两层结构，
+        // 不能整体加内边距。
+        //   root 管顶部（躲开状态栏）
+        //   bottomBar 管底部（躲开导航栏）
+        // 不这么做的话，大按钮会被导航栏压掉半截，点不到。
+        Ui.applySystemBarInsets(outer);
+        Ui.applySystemBarInsets(bottomBar);
+        // scroll 不要再加一次 —— root 里已经让开状态栏了，
+        // 再给 scroll 加会顶出双倍空白，这就是顶部空一块的原因
+        Ui.useLightSystemBarIcons(this);
+
+        // 密码强度实时更新
+        passwordInput.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                updateStrength(s.toString());
+            }
+            @Override public void afterTextChanged(android.text.Editable s) {}
+        });
+    }
+
+    /** 字段变了就刷新那一行显示 */
+    private void refreshFieldRow() {
+        if (fieldValueView != null) {
+            fieldValueView.setText(FieldStore.displayName(this, fieldId));
+        }
+        type = FieldStore.typeOfId(this, fieldId);
+    }
+
+    /**
+     * 字段选择弹框。
+     *
+     * 列出所有字段，最后一行是「+ 新建字段」——
+     * 宝宝要的就是这个流程：点字段 -> 弹框里选，没有就当场加。
+     */
+    private void showFieldPicker() {
+        final java.util.List<FieldStore.Field> fields = FieldStore.all(this);
+        String[] names = new String[fields.size() + 1];
+        for (int i = 0; i < fields.size(); i++) {
+            String n = fields.get(i).name;
+            if (fields.get(i).id.equals(fieldId)) n = "✓ " + n;
+            names[i] = n;
+        }
+        names[fields.size()] = "＋ 新建字段";
+
+        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+            .setTitle("选字段")
+            .setItems(names, (d, which) -> {
+                if (which == fields.size()) {
+                    showNewFieldDialog();
+                } else {
+                    fieldId = fields.get(which).id;
+                    refreshFieldRow();
+                }
+            })
+            .setNegativeButton("取消", null)
+            .show();
+    }
+
+    /** 当场新建一个字段 */
+    private void showNewFieldDialog() {
+        final EditText in = new EditText(this);
+        Ui.disableAutofill(in);
+        in.setHint("比如 API / 工作 / 私人 / 游戏");
+        in.setHintTextColor(0xFF6B6B7A);
+        in.setTextColor(Ui.TEXT);
+        in.setTextSize(15f);
+        in.setBackground(Ui.roundRect(Ui.SURFACE_2, 10, this));
+        int p = Ui.dp(this, 12);
+        in.setPadding(p, Ui.dp(this, 10), p, Ui.dp(this, 10));
+
+        LinearLayout box = Ui.column(this);
+        int bp = Ui.dp(this, 18);
+        box.setPadding(bp, Ui.dp(this, 8), bp, Ui.dp(this, 8));
+        TextView tip = Ui.text(this, "新字段会加进列表，以后可以一直用。\n"
+                + "建好之后能在设置里改名或删除。", 12f, Ui.TEXT_DIM);
+        tip.setPadding(0, 0, 0, Ui.dp(this, 10));
+        box.addView(tip);
+        box.addView(in);
+
+        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+            .setTitle("新建字段")
+            .setView(box)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("建好", (d, w) -> {
+                String name = in.getText().toString().trim();
+                if (name.isEmpty()) {
+                    toast("字段名不能空");
+                    return;
+                }
+                String id = FieldStore.add(this, name);
+                if (id == null) {
+                    toast("这个名字已经有了");
+                    return;
+                }
+                fieldId = id;
+                refreshFieldRow();
+            })
+            .show();
+    }
+
+    private void renderUrls(LinearLayout box) {
+        box.removeAllViews();
+        for (int i = 0; i < urls.size(); i++) {
+            final int idx = i;
+
+            // 每条网址一个竖列：输入行 + 可能出现的建议条
+            LinearLayout one = Ui.column(this);
+
+            LinearLayout row = Ui.row(this);
+            final EditText in = Ui.input(this, "https://");
+            in.setText(urls.get(i));
+            in.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_URI);
+            row.addView(in, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            if (urls.size() > 1) {
+                TextView rm = Ui.text(this, "×", 18f, Ui.TEXT_DIM);
+                rm.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
+                Ui.pressable(rm);
+                rm.setOnClickListener(v -> {
+                    syncUrlInputs(box);
+                    if (idx < urls.size()) urls.remove(idx);
+                    renderUrls(box);
+                });
+                row.addView(rm);
+            }
+            one.addView(row);
+
+            // ---- 自动补全建议条 ----
+            // 记不住域名是常事，边输边给建议。点一下直接填进去。
+            final LinearLayout suggestBar = Ui.row(this);
+            suggestBar.setVisibility(View.GONE);
+            LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            sbLp.topMargin = Ui.dp(this, 6);
+            one.addView(suggestBar, sbLp);
+
+            in.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                    if (idx < urls.size()) urls.set(idx, s.toString());
+                }
+                @Override public void afterTextChanged(android.text.Editable s) {
+                    refreshSuggestions(suggestBar, in, s == null ? "" : s.toString(), idx);
+                    // 同站账号也顺手刷一下，但延后执行：
+                    // 每敲一个字就重建一片卡片会很卡，等停手 400ms 再算
+                    if (otherAccountsBox != null) {
+                        otherAccountsBox.removeCallbacks(otherRefresh);
+                        otherAccountsBox.postDelayed(otherRefresh, 400);
+                    }
+                }
+            });
+
+            // 打开编辑页时，已有内容也按一次建议逻辑
+            // （只有空的时候才给，避免一进页面就糊一片）
+            refreshSuggestions(suggestBar, in, urls.get(i), idx);
+
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) lp.topMargin = Ui.dp(this, 8);
+            box.addView(one, lp);
+        }
+    }
+
+    /**
+     * 把「同一个网站的其他账号」找出来显示。
+     *
+     * 思路：拿当前这条记录的网址算出主域名，
+     * 然后在库里找所有域名相同的其他记录，列出来。
+     * 不合并数据、不改格式 —— 每条账号还是独立的记录，
+     * 只是在这里被看见、被方便地跳过去。
+     */
+    /**
+     * 「从文字识别」：粘一段东西进来，自动拆成各字段。
+     *
+     * 这个是给"不想一个个敲"准备的。别人发来一句「淘宝账号 xxx 密码 yyy」、
+     * 或者从某个网站复制的注册信息，整段贴进来就能拆开。
+     *
+     * 拆完先给用户看一眼确认，不直接覆盖 —— 认错了还能改，
+     * 总比默默填错强。
+     */
+    private void showPasteDialog() {
+        LinearLayout box = Ui.column(this);
+        int pad = Ui.dp(this, 18);
+        box.setPadding(pad, Ui.dp(this, 8), pad, Ui.dp(this, 8));
+
+        TextView tip = Ui.text(this,
+                "把网址、账号、密码那段话整段粘进来，本鱼自动认。\n"
+                + "比如：淘宝账号 xingxi 密码 abc123", 12f, Ui.TEXT_DIM);
+        tip.setPadding(0, 0, 0, Ui.dp(this, 10));
+        box.addView(tip);
+
+        final EditText pasteInput = new EditText(this);
+        Ui.disableAutofill(pasteInput);
+        pasteInput.setHint("在这里粘贴");
+        pasteInput.setHintTextColor(0xFF6B6B7A);
+        pasteInput.setTextColor(Ui.TEXT);
+        pasteInput.setTextSize(14f);
+        pasteInput.setBackground(Ui.roundRect(Ui.SURFACE_2, 10, this));
+        pasteInput.setPadding(Ui.dp(this, 12), Ui.dp(this, 10),
+                Ui.dp(this, 12), Ui.dp(this, 10));
+        pasteInput.setMinLines(4);
+        pasteInput.setGravity(Gravity.TOP | Gravity.START);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 140));
+        box.addView(pasteInput, ilp);
+
+        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+            .setTitle("从文字识别")
+            .setView(box)
+            .setNegativeButton("取消", null)
+            .setNeutralButton("从剪贴板取", (d, w) -> {
+                android.content.ClipboardManager cm =
+                        (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (cm != null && cm.hasPrimaryClip()
+                        && cm.getPrimaryClip().getItemCount() > 0) {
+                    CharSequence t = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
+                    if (t != null && t.length() > 0) {
+                        pasteInput.setText(t);
+                        // 取完直接认，不用再点一次
+                        confirmParsed(t.toString());
+                        return;
+                    }
+                }
+                toast("剪贴板是空的");
+            })
+            .setPositiveButton("识别", (d, w) -> {
+                confirmParsed(pasteInput.getText().toString());
+            })
+            .show();
+    }
+
+    /** 认出结果，先给用户看一眼再决定填不填 */
+    /**
+     * 取消 / 返回时问一句。
+     *
+     * 以前直接 finish()，手指滑一下误碰就退出去，填了半天全没了。
+     * 只有真填过东西才问 —— 什么都没写的话直接退，不啰嗦。
+     */
+    private void onCancel() {
+        if (!hasAnyInput()) {
+            finish();
+            return;
+        }
+        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+            .setTitle("不保存了？")
+            .setMessage("这条还没存，退出去就没了。")
+            .setNegativeButton("继续填", null)
+            .setPositiveButton("退出", (d, w) -> finish())
+            .show();
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        // 返回键和「取消」走同一条路，别让误碰把填的东西弄丢
+        onCancel();
+    }
+
+    /** 有没有填过东西 */
+    private boolean hasAnyInput() {
+        return nonEmpty(titleInput) || nonEmpty(urlInput) || nonEmpty(usernameInput)
+                || nonEmpty(emailInput) || nonEmpty(phoneInput)
+                || nonEmpty(passwordInput) || nonEmpty(notesInput)
+                || nonEmpty(totpInput);
+    }
+
+    private boolean nonEmpty(EditText e) {
+        return e != null && e.getText() != null && e.getText().toString().trim().length() > 0;
+    }
+
+    private void confirmParsed(String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            toast("还没粘东西进来");
+            return;
+        }
+
+        final com.kemi.vault.util.PasteParser.Result r =
+                com.kemi.vault.util.PasteParser.parse(raw);
+
+        // CSV 的话单独走
+        if (raw.contains(",") && raw.contains("\n")) {
+            java.util.List<String[]> rows = com.kemi.vault.util.PasteParser.parseCsv(raw);
+            if (rows.size() >= 2) {
+                askCsvImport(rows);
+                return;
+            }
+        }
+
+        if (r.isEmpty()) {
+            toast("没认出东西来，看看是不是粘错了");
+            return;
+        }
+
+        // 拼一段预览
+        StringBuilder sb = new StringBuilder();
+        if (!r.title.isEmpty()) sb.append("名称：").append(r.title).append("\n");
+        if (!r.url.isEmpty()) sb.append("网址：").append(r.url).append("\n");
+        if (!r.username.isEmpty()) sb.append("账号：").append(r.username).append("\n");
+        if (!r.email.isEmpty()) sb.append("邮箱：").append(r.email).append("\n");
+        if (!r.phone.isEmpty()) sb.append("手机：").append(r.phone).append("\n");
+        if (!r.password.isEmpty()) sb.append("密码：").append(r.password).append("\n");
+        if (!r.notes.isEmpty()) sb.append("备注：").append(r.notes).append("\n");
+
+        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+            .setTitle("认出来这些，对吗")
+            .setMessage(sb.toString().trim())
+            .setNegativeButton("重来", null)
+            .setPositiveButton("填进去", (d, w) -> applyParsed(r))
+            .show();
+    }
+
+    /** 把识别结果填进界面（空的不覆盖已填的） */
+    private void applyParsed(com.kemi.vault.util.PasteParser.Result r) {
+        if (!r.title.isEmpty()) titleInput.setText(r.title);
+        if (!r.username.isEmpty()) usernameInput.setText(r.username);
+        if (!r.email.isEmpty()) {
+            emailCheck.setChecked(true);
+            emailInput.setText(r.email);
+        }
+        if (!r.phone.isEmpty()) {
+            phoneCheck.setChecked(true);
+            phoneInput.setText(r.phone);
+        }
+        if (!r.password.isEmpty()) {
+            passwordInput.setText(r.password);
+            updateStrength(r.password);
+        }
+        if (!r.notes.isEmpty()) notesInput.setText(r.notes);
+        if (!r.url.isEmpty()) {
+            // 填到第一个网址框，没有就加一个
+            if (urls.isEmpty()) urls.add(r.url);
+            else urls.set(0, r.url);
+            if (urlBox != null) renderUrls(urlBox);
+        }
+        toast("填好了，核对一下再保存");
+    }
+
+    /** CSV 有多条，问要不要一次全导进来 */
+    private void askCsvImport(final java.util.List<String[]> rows) {
+        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+            .setTitle("这是一个批量清单")
+            .setMessage("认出来 " + rows.size() + " 条账号。\n\n"
+                    + "导进去会覆盖当前正在编辑的这条，新增 " + rows.size() + " 条。")
+            .setNegativeButton("不了", null)
+            .setPositiveButton("全部导入", (d, w) -> doCsvImport(rows))
+            .show();
+    }
+
+    private void doCsvImport(java.util.List<String[]> rows) {
+        com.kemi.vault.data.Vault vault = com.kemi.vault.App.get().getVault();
+        if (vault == null) {
+            toast("库已锁定");
+            return;
+        }
+        int ok = 0;
+        for (String[] row : rows) {
+            String title = row[0] == null ? "" : row[0].trim();
+            String url = row[1] == null ? "" : row[1].trim();
+            String user = row[2] == null ? "" : row[2].trim();
+            String pass = row[3] == null ? "" : row[3].trim();
+            String note = row.length > 4 && row[4] != null ? row[4].trim() : "";
+            if (title.isEmpty() && user.isEmpty()) continue;
+
+            com.kemi.vault.data.Entry e = new com.kemi.vault.data.Entry();
+            e.type = com.kemi.vault.data.Entry.TYPE_LOGIN;
+            e.title = title.isEmpty() ? url : title;
+            if (!url.isEmpty()) e.urls.add(url);
+            e.username = user;
+            e.password = pass;
+            e.notes = note;
+            vault.save(e);
+            ok++;
+        }
+
+        try {
+            byte[] bytes = vault.toFileBytes();
+            com.kemi.vault.data.VaultStore.write(this, bytes);
+        } catch (Exception ex) {
+            toast("保存失败：" + ex.getMessage());
+            return;
+        }
+        toast("导进 " + ok + " 条");
+        finish();
+    }
+
+    /** 一句话提示 */
+    private void toast(String msg) {
+        android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    private void refreshOtherAccounts() {
+        if (otherAccountsBox == null) return;
+        otherAccountsBox.removeAllViews();
+
+        // 正在编辑新记录、还没网址，没什么可比的
+        java.util.List<String> mine = new ArrayList<>();
+        for (String u : urls) {
+            String t = u == null ? "" : u.trim();
+            if (!t.isEmpty()) mine.add(t);
+        }
+        if (mine.isEmpty()) return;
+
+        java.util.List<String> myKeys =
+                com.kemi.vault.util.DomainUtil.domainKeys(mine);
+        if (myKeys.isEmpty()) return;
+
+        com.kemi.vault.data.Vault v = com.kemi.vault.App.get().getVault();
+        if (v == null) return;
+
+        // 找同站的其他记录
+        java.util.List<com.kemi.vault.data.Entry> same = new ArrayList<>();
+        for (com.kemi.vault.data.Entry e : v.entriesSorted()) {
+            if (e.id != null && e.id.equals(editing.id)) continue;   // 自己不算
+            java.util.List<String> keys =
+                    com.kemi.vault.util.DomainUtil.domainKeys(e.urls);
+            boolean hit = false;
+            for (String k : keys) {
+                if (myKeys.contains(k)) { hit = true; break; }
+            }
+            if (hit) same.add(e);
+        }
+        if (same.isEmpty()) return;
+
+        // 标题
+        TextView head = Ui.text(this,
+                "这个网站你还有 " + same.size() + " 个账号", 12f, Ui.TEXT_DIM);
+        head.setPadding(Ui.dp(this, 2), Ui.dp(this, 12), 0, Ui.dp(this, 2));
+        otherAccountsBox.addView(head);
+
+        for (com.kemi.vault.data.Entry e : same) {
+            LinearLayout card = Ui.card(this);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            clp.topMargin = Ui.dp(this, 6);
+
+            LinearLayout row = Ui.row(this);
+            LinearLayout texts = Ui.column(this);
+            String who = !e.username.isEmpty() ? e.username
+                    : (!e.email.isEmpty() ? e.email
+                    : (!e.phone.isEmpty() ? e.phone : "（没填账号）"));
+            texts.addView(Ui.text(this, who, 14f, Ui.TEXT));
+            String sub = e.title == null || e.title.isEmpty() ? "未命名" : e.title;
+            texts.addView(Ui.text(this, sub, 11f, Ui.TEXT_DIM));
+            row.addView(texts, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            // 复制密码 —— 最常见的需求就是「我要用另一个号登」
+            TextView cp = Ui.text(this, "复制密码", 12f, Ui.ACCENT);
+            cp.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
+            Ui.pressable(cp);
+            cp.setOnClickListener(x -> {
+                android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                        getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("密码", e.password));
+                    toast("已复制「" + sub + "」的密码");
+                }
+            });
+            row.addView(cp);
+
+            card.addView(row);
+            otherAccountsBox.addView(card, clp);
+        }
+    }
+
+    /**
+     * 浏览器那种下拉列表式的网址补全。
+     *
+     * 和之前横排小标签的区别：
+     *   - 竖着排，一行一个网址，能看清楚完整域名（标签太窄只能写名字）
+     *   - 最多 6 条，不够就模糊匹配往下找
+     *   - 每条显示「显示名」+ 右边灰色「域名」，跟浏览器一致
+     *   - 自己存过的站标个「用过」，排最前面
+     *
+     * 顺序：自己用过的 > 内置常见站。宝宝记不全网址，
+     * 最想看到的就是「我以前记过的那个」。
+     */
+    private void refreshSuggestions(LinearLayout bar, EditText input,
+                                    String typed, int idx) {
+        bar.removeAllViews();
+
+        java.util.List<String[]> list = new ArrayList<>();
+        java.util.List<String[]> mine = new ArrayList<>();
+
+        // 1) 自己存过的站
+        java.util.List<String[]> known = collectKnownSites();
+        java.util.List<String[]> fromMine =
+                com.kemi.vault.util.DomainUtil.suggestFromKnown(typed, known, null, 4);
+        mine.addAll(fromMine);
+        list.addAll(fromMine);
+
+        // 2) 内置常见站补齐
+        java.util.List<String[]> common =
+                com.kemi.vault.util.DomainUtil.suggest(typed, 8);
+        for (String[] c : common) {
+            if (list.size() >= 6) break;
+            boolean dup = false;
+            for (String[] x : list) {
+                if (x[1] != null && x[1].equals(c[1])) { dup = true; break; }
+            }
+            if (!dup) list.add(c);
+        }
+
+        if (list.isEmpty()) {
+            bar.setVisibility(View.GONE);
+            return;
+        }
+
+        // 下拉面板的底色和细边，像一个真的列表
+        bar.setBackground(Ui.cardStardust(this));
+        int pad = Ui.dp(this, 4);
+        bar.setPadding(pad, pad, pad, pad);
+
+        for (int n = 0; n < list.size(); n++) {
+            final String[] site = list.get(n);
+            boolean usedBefore = containsSite(mine, site);
+
+            LinearLayout item = Ui.row(this);
+            item.setPadding(Ui.dp(this, 10), Ui.dp(this, 10),
+                    Ui.dp(this, 10), Ui.dp(this, 10));
+            // 按下有反馈
+            Ui.pressable(item);
+
+            // 左边：显示名（自己用过的后面加个浅色「用过」）
+            LinearLayout left = Ui.column(this);
+            TextView name = Ui.text(this, site[1], 14f,
+                    usedBefore ? Ui.OK : Ui.TEXT);
+            left.addView(name);
+            TextView dom = Ui.text(this, site[0], 11f, Ui.TEXT_DIM);
+            left.addView(dom);
+            item.addView(left, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            if (usedBefore) {
+                TextView tag = Ui.text(this, "用过", 10f, Ui.OK);
+                tag.setPadding(Ui.dp(this, 7), Ui.dp(this, 2),
+                        Ui.dp(this, 7), Ui.dp(this, 2));
+                tag.setBackground(Ui.roundRect(0x2230A46C, 7, this));
+                item.addView(tag);
+            }
+
+            final int pos = n;
+            item.setOnClickListener(v -> {
+                input.setText(site[0]);
+                input.setSelection(input.getText().length());
+                if (idx < urls.size()) urls.set(idx, site[0]);
+                // 选完就收起列表，跟浏览器一样
+                bar.setVisibility(View.GONE);
+            });
+
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (n > 0) lp.topMargin = Ui.dp(this, 1);
+            bar.addView(item, lp);
+
+            // 条目之间的细分隔线
+            if (n < list.size() - 1) {
+                View div = new View(this);
+                div.setBackgroundColor(0x26FFFFFF);
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 1));
+                dlp.leftMargin = Ui.dp(this, 10);
+                dlp.rightMargin = Ui.dp(this, 10);
+                bar.addView(div, dlp);
+            }
+        }
+
+        bar.setVisibility(View.VISIBLE);
+    }
+
+    private boolean containsSite(java.util.List<String[]> list, String[] site) {
+        for (String[] x : list) {
+            if (x.length >= 2 && x[1] != null && x[1].equals(site[1])) return true;
+        }
+        return false;
+    }
+
+    /**
+     * 把库里已有记录的站点收集起来，按域名去重，出现次数多的排前面。
+     * 返回 [网站名, 主域名] 对。
+     */
+    private java.util.List<String[]> collectKnownSites() {
+        java.util.List<String[]> out = new ArrayList<>();
+        com.kemi.vault.data.Vault v = com.kemi.vault.App.get().getVault();
+        if (v == null) return out;
+
+        java.util.Map<String, String[]> seen = new java.util.LinkedHashMap<>();
+        java.util.Map<String, Integer> count = new java.util.HashMap<>();
+
+        for (com.kemi.vault.data.Entry e : v.entriesSorted()) {
+            if (e.id != null && e.id.equals(editing.id)) continue;   // 自己不算
+            for (String u : e.urls) {
+                String t = u == null ? "" : u.trim();
+                if (t.isEmpty()) continue;
+                String d = com.kemi.vault.util.DomainUtil.rootDomain(t);
+                if (d.isEmpty()) continue;
+                if (!seen.containsKey(d)) {
+                    // 优先用记录标题当标签，没有就用域名
+                    String name = e.title == null || e.title.isEmpty() ? d : e.title;
+                    seen.put(d, new String[]{name, d});
+                    count.put(d, 1);
+                } else {
+                    count.put(d, count.get(d) + 1);
+                }
+            }
+        }
+
+        // 按出现次数从多到少排
+        java.util.List<String> keys = new ArrayList<>(seen.keySet());
+        java.util.Collections.sort(keys, (a, b) ->
+                count.get(b) - count.get(a));
+
+        for (String k : keys) out.add(seen.get(k));
+        return out;
+    }
+
+    /** 从界面控件把网址读回内存列表 */
+    private void syncUrlInputs(LinearLayout box) {
+        // 已经在 TextWatcher 里实时同步了，这里不用再扫一遍
+    }
+
+    /**
+     * 一个「可选」字段：左边勾选框 + 标题，右边输入框。
+     *
+     * 没勾的时候整个字段变暗、输入框不可编辑 —— 视觉上一眼看出"这项没启用"，
+     * 也不会误点进去打字。勾上才亮起来、才能填。
+     *
+     * 已有内容的字段创建时会自动勾上，不用每次手动点。
+     */
+    private EditText buildOptionalField(LinearLayout parent,
+                                        final android.widget.CheckBox box,
+                                        String title, String hint) {
+        LinearLayout row = Ui.row(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        int pv = Ui.dp(this, 4);
+        row.setPadding(0, pv, 0, pv);
+
+        // 勾选框 + 标题
+        LinearLayout left = Ui.row(this);
+        left.setGravity(Gravity.CENTER_VERTICAL);
+        left.addView(box, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final TextView label = Ui.text(this, title, 13f, Ui.TEXT_DIM);
+        label.setPadding(Ui.dp(this, 4), 0, Ui.dp(this, 8), 0);
+        left.addView(label);
+
+        row.addView(left, new LinearLayout.LayoutParams(
+                Ui.dp(this, 92), ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final EditText input = Ui.input(this, hint);
+        input.setEnabled(false);
+        input.setAlpha(0.4f);
+        row.addView(input, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // 点标题也能切换勾选，手指不用非要点那个小方框
+        View.OnClickListener toggle = v -> {
+            box.setChecked(!box.isChecked());
+            applyOptionalState(box, input, label);
+        };
+        left.setOnClickListener(toggle);
+
+        box.setOnCheckedChangeListener((b, checked) -> {
+            applyOptionalState(box, input, label);
+            if (checked) input.requestFocus();
+        });
+
+        parent.addView(row);
+
+        // 创建时先按当前内容定状态（编辑已有记录时用得上）
+        applyOptionalState(box, input, label);
+        return input;
+    }
+
+    /** 勾选态 -> 输入框可编辑 / 变暗 */
+    private void applyOptionalState(android.widget.CheckBox box, EditText input, TextView label) {
+        boolean on = box.isChecked();
+        input.setEnabled(on);
+        input.setAlpha(on ? 1f : 0.4f);
+        label.setTextColor(on ? Ui.TEXT : Ui.TEXT_DIM);
+        // 取消勾选时把内容清掉，免得存进去一个"没启用但有值"的怪状态
+        if (!on && input.getText().length() > 0) {
+            input.setText("");
+        }
+    }
+
+    private void renderCustoms() {
+        if (customContainer == null) return;
+        customContainer.removeAllViews();
+        for (int i = 0; i < customs.size(); i++) {
+            final int idx = i;
+            String[] kv = customs.get(i);
+
+            LinearLayout row = Ui.row(this);
+            EditText keyIn = Ui.input(this, "字段名");
+            keyIn.setText(kv[0]);
+            row.addView(keyIn, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.38f));
+
+            row.addView(Ui.hspacer(this, 8));
+
+            EditText valIn = Ui.input(this, "值");
+            valIn.setText(kv[1]);
+            row.addView(valIn, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.62f));
+
+            TextView rm = Ui.text(this, "×", 18f, Ui.TEXT_DIM);
+            rm.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), 0, Ui.dp(this, 6));
+            Ui.pressable(rm);
+            rm.setOnClickListener(v -> {
+                syncCustomInputs();
+                if (idx < customs.size()) customs.remove(idx);
+                renderCustoms();
+            });
+            row.addView(rm);
+
+            keyIn.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                    if (idx < customs.size()) customs.get(idx)[0] = s.toString();
+                }
+                @Override public void afterTextChanged(android.text.Editable s) {}
+            });
+            valIn.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                    if (idx < customs.size()) customs.get(idx)[1] = s.toString();
+                }
+                @Override public void afterTextChanged(android.text.Editable s) {}
+            });
+
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) lp.topMargin = Ui.dp(this, 8);
+            customContainer.addView(row, lp);
+        }
+    }
+
+    private void syncCustomInputs() {
+        // 同理，TextWatcher 已实时同步
+    }
+
+    private void fillFromEntry() {
+        titleInput.setText(editing.title);
+        usernameInput.setText(editing.username);
+        // 有内容就自动勾上，不用每次手点
+        if (!editing.email.isEmpty()) {
+            emailCheck.setChecked(true);
+            emailInput.setText(editing.email);
+        }
+        if (!editing.phone.isEmpty()) {
+            phoneCheck.setChecked(true);
+            phoneInput.setText(editing.phone);
+        }
+        String qq = editing.custom.get(KEY_QQ);
+        if (qq != null && !qq.isEmpty()) {
+            qqCheck.setChecked(true);
+            qqInput.setText(qq);
+        }
+        String wx = editing.custom.get(KEY_WECHAT);
+        if (wx != null && !wx.isEmpty()) {
+            wechatCheck.setChecked(true);
+            wechatInput.setText(wx);
+        }
+        passwordInput.setText(editing.password);
+        totpInput.setText(editing.totpSecret);
+        notesInput.setText(editing.notes);
+        updateStrength(editing.password);
+    }
+
+    private void updateStrength(String pw) {
+        if (strengthView == null) return;
+        if (pw == null || pw.isEmpty()) {
+            strengthView.setText("");
+            return;
+        }
+        int score = PasswordGenerator.strength(pw);
+        String label;
+        int color;
+        if (score < 30) { label = "弱"; color = Ui.DANGER; }
+        else if (score < 60) { label = "一般"; color = Ui.WARN; }
+        else if (score < 80) { label = "够用"; color = 0xFF3E9EFF; }
+        else { label = "强"; color = Ui.OK; }
+        strengthView.setText("强度：" + label + "  " + score + "/100");
+        strengthView.setTextColor(color);
+    }
+
+    private void showGeneratorDialog() {
+        LinearLayout box = Ui.column(this);
+        int pad = Ui.dp(this, 20);
+        box.setPadding(pad, pad, pad, pad);
+
+
+        final EditText result = Ui.input(this, "");
+        result.setText(PasswordGenerator.generate(20, true, true, true, true, true));
+        result.setTextSize(17f);
+        box.addView(result);
+
+        // 长度滑条
+        TextView lenLabel = Ui.text(this, "长度：20", 13f, Ui.TEXT_DIM);
+        lenLabel.setPadding(0, Ui.dp(this, 14), 0, 0);
+        box.addView(lenLabel);
+
+        android.widget.SeekBar lenBar = new android.widget.SeekBar(this);
+        lenBar.setMax(44);   // 8~52
+        lenBar.setProgress(12); // 20
+        box.addView(lenBar);
+
+        final boolean[] lower = {true};
+        final boolean[] upper = {true};
+        final boolean[] digits = {true};
+        final boolean[] symbols = {true};
+        final boolean[] noAmb = {true};
+
+        LinearLayout opts = Ui.row(this);
+        opts.setPadding(0, Ui.dp(this, 12), 0, 0);
+        String[] names = {"小写", "大写", "数字", "符号"};
+        boolean[][] state = {lower, upper, digits, symbols};
+        for (int i = 0; i < names.length; i++) {
+            final boolean[] st = state[i];
+            final TextView chip = Ui.text(this, names[i], 12f, Color.WHITE);
+            chip.setGravity(Gravity.CENTER);
+            int pv = Ui.dp(this, 8);
+            chip.setPadding(0, pv, 0, pv);
+            chip.setBackground(Ui.roundRect(Ui.ACCENT, 9, this));
+            Ui.pressable(chip);
+            chip.setOnClickListener(v -> {
+                st[0] = !st[0];
+                chip.setBackground(st[0]
+                    ? Ui.roundRect(Ui.ACCENT, 9, this)
+                    : Ui.roundRectStroke(0x26FFFFFF, 9, 0x66FFFFFF, 1, this));
+                chip.setTextColor(st[0] ? Color.WHITE : Ui.TEXT_DIM);
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) lp.leftMargin = Ui.dp(this, 8);
+            opts.addView(chip, lp);
+        }
+        box.addView(opts);
+
+        // 易混字符开关
+        final TextView ambChip = Ui.text(this, "排除易混字符（0O1lI）", 12f, Color.WHITE);
+        ambChip.setGravity(Gravity.CENTER);
+        int pv2 = Ui.dp(this, 9);
+        ambChip.setPadding(0, pv2, 0, pv2);
+        ambChip.setBackground(Ui.roundRect(Ui.ACCENT, 9, this));
+        LinearLayout.LayoutParams ambLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ambLp.topMargin = Ui.dp(this, 8);
+        box.addView(ambChip, ambLp);
+        Ui.pressable(ambChip);
+        ambChip.setOnClickListener(v -> {
+            noAmb[0] = !noAmb[0];
+            ambChip.setBackground(noAmb[0]
+                ? Ui.roundRect(Ui.ACCENT, 9, this)
+                : Ui.roundRectStroke(0x26FFFFFF, 9, 0x66FFFFFF, 1, this));
+            ambChip.setTextColor(noAmb[0] ? Color.WHITE : Ui.TEXT_DIM);
+        });
+
+        // 重新生成
+        TextView regen = Ui.secondaryButton(this, "换一个");
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rLp.topMargin = Ui.dp(this, 14);
+        box.addView(regen, rLp);
+        Ui.pressable(regen);
+        regen.setOnClickListener(v -> {
+            int len = 8 + lenBar.getProgress();
+            result.setText(PasswordGenerator.generate(
+                len, lower[0], upper[0], digits[0], symbols[0], noAmb[0]));
+        });
+
+        lenBar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(android.widget.SeekBar sb, int p, boolean u) {
+                lenLabel.setText("长度：" + (8 + p));
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar sb) {}
+            @Override public void onStopTrackingTouch(android.widget.SeekBar sb) {
+                int len = 8 + sb.getProgress();
+                result.setText(PasswordGenerator.generate(
+                    len, lower[0], upper[0], digits[0], symbols[0], noAmb[0]));
+            }
+        });
+
+        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+            .setTitle("生成密码")
+            .setView(box)
+            .setPositiveButton("用这个", (d, w) -> {
+                passwordInput.setText(result.getText().toString());
+            })
+            .setNegativeButton("取消", null)
+            .show();
+    }
+
+    private void onSave() {
+        String title = titleInput.getText().toString().trim();
+        if (title.isEmpty()) {
+            Toast.makeText(this, "给它起个名字", Toast.LENGTH_SHORT).show();
+            titleInput.requestFocus();
+            return;
+        }
+
+        editing.title = title;
+        editing.type = type;
+
+        // 网址：去掉空行
+        editing.urls.clear();
+        for (String u : urls) {
+            String t = u == null ? "" : u.trim();
+            if (!t.isEmpty()) editing.urls.add(t);
+        }
+
+        editing.username = usernameInput.getText().toString().trim();
+        // 没勾选的字段一律存空 —— 勾选框就是"这项要不要"的开关
+        editing.email = emailCheck.isChecked()
+                ? emailInput.getText().toString().trim() : "";
+        editing.phone = phoneCheck.isChecked()
+                ? phoneInput.getText().toString().trim() : "";
+
+        // QQ / 微信先记在临时变量里，等下面 custom.clear() 重建完之后再写进去。
+        // 直接 put 会被 clear() 擦掉 —— 这个顺序踩过一次坑。
+        final String qqVal = qqCheck.isChecked()
+                ? qqInput.getText().toString().trim() : "";
+        final String wxVal = wechatCheck.isChecked()
+                ? wechatInput.getText().toString().trim() : "";
+        editing.notes = notesInput.getText().toString();
+
+        String newPw = passwordInput.getText().toString();
+        if (isNew) {
+            editing.password = newPw;
+        } else {
+            editing.changePassword(newPw);
+        }
+
+        // TOTP 密钥校验
+        String totp = totpInput.getText().toString().trim();
+        if (!totp.isEmpty() && !Totp.isValidSecret(totp)) {
+            Toast.makeText(this, "动态验证码密钥格式不对，检查一下", Toast.LENGTH_LONG).show();
+            return;
+        }
+        editing.totpSecret = totp;
+
+        // 自定义字段：去掉空键
+        editing.custom.clear();
+        for (String[] kv : customs) {
+            String k = kv[0] == null ? "" : kv[0].trim();
+            String v = kv[1] == null ? "" : kv[1];
+            if (!k.isEmpty()) editing.custom.put(k, v);
+        }
+        // 现在才写 QQ/微信（必须在 clear() 之后）
+        if (!qqVal.isEmpty()) editing.custom.put(KEY_QQ, qqVal);
+        if (!wxVal.isEmpty()) editing.custom.put(KEY_WECHAT, wxVal);
+
+        Vault vault = App.get().getVault();
+        if (vault == null) {
+            Toast.makeText(this, "库已锁定", Toast.LENGTH_SHORT).show();
+            finish();
+            return;
+        }
+
+        // ---- 查重 ----
+        // 之前存两条一模一样的记录也能过，列表里就出现两个「补天 / 星稀」。
+        // 这里拦一下，但**问过再决定**：真有人就是要存两条一样的（比如故意留两个
+        // 不同的密码做对比），所以不能直接拒，给个选择。
+        final Entry dup = findDuplicate(vault);
+        if (dup != null) {
+            askDuplicate(dup, vault);
+            return;
+        }
+
+        vault.save(editing);
+
+        // 落盘
+        try {
+            byte[] bytes = vault.toFileBytes();
+            com.kemi.vault.data.VaultStore.write(this, bytes);
+        } catch (Exception e) {
+            Toast.makeText(this, "保存到文件失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
+        finish();
+    }
+
+    /**
+     * 找出和当前编辑内容重复的记录。
+     *
+     * 「重复」的判定：标题相同 + 账号（账号/邮箱/手机号任一）相同。
+     * 只比标题不够 —— 同一个人在不同站也可能叫同一个名字；
+     * 只比账号也不够 —— 同一个账号在不同站都有记录很正常。
+     * 两个都要撞上才算重复。
+     *
+     * 编辑已有记录时，不跟自己比。
+     */
+    private Entry findDuplicate(Vault vault) {
+        String t = editing.title == null ? "" : editing.title.trim();
+        if (t.isEmpty()) return null;
+
+        String u = editing.username == null ? "" : editing.username.trim();
+        String m = editing.email == null ? "" : editing.email.trim();
+        String p = editing.phone == null ? "" : editing.phone.trim();
+        // 三个账号字段全是空，没法判断是不是同一个人，不拦
+        if (u.isEmpty() && m.isEmpty() && p.isEmpty()) return null;
+
+        for (Entry e : vault.entries()) {
+            if (e.id != null && e.id.equals(editing.id)) continue;
+
+            String et = e.title == null ? "" : e.title.trim();
+            if (!et.equalsIgnoreCase(t)) continue;
+
+            boolean sameUser = !u.isEmpty() && u.equals(e.username == null ? "" : e.username.trim());
+            boolean sameMail = !m.isEmpty() && m.equalsIgnoreCase(e.email == null ? "" : e.email.trim());
+            boolean samePhone = !p.isEmpty() && p.equals(e.phone == null ? "" : e.phone.trim());
+
+            if (sameUser || sameMail || samePhone) return e;
+        }
+        return null;
+    }
+
+    /** 发现重复了，问清楚再决定 */
+    private void askDuplicate(final Entry dup, final Vault vault) {
+        String who = !dup.username.isEmpty() ? dup.username
+                : (!dup.email.isEmpty() ? dup.email : dup.phone);
+        String pwSame = dup.password != null && dup.password.equals(
+                passwordInput.getText().toString()) ? "，密码也一模一样" : "";
+
+        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+            .setTitle("这条好像已经存过了")
+            .setMessage("库里已经有一条「" + dup.title + " / " + who + "」" + pwSame + "。\n\n"
+                    + "要是重复了，可以取消这条，直接去改原来那条。")
+            .setNegativeButton("取消", (d, w) -> { })
+            .setNeutralButton("仍然存一条", (d, w) -> {
+                vault.save(editing);
+                persistAndFinish(vault);
+            })
+            .setPositiveButton("去改原来那条", (d, w) -> {
+                android.content.Intent it = new android.content.Intent(
+                        EditActivity.this, EditActivity.class);
+                it.putExtra("entryId", dup.id);
+                startActivity(it);
+                finish();
+            })
+            .show();
+    }
+
+    /** 落盘并退出（从查重分支复用的） */
+    private void persistAndFinish(Vault vault) {
+        try {
+            byte[] bytes = vault.toFileBytes();
+            com.kemi.vault.data.VaultStore.write(this, bytes);
+        } catch (Exception e) {
+            Toast.makeText(this, "保存到文件失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+            return;
+        }
+        Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
+        finish();
+    }
+
+    private void confirmDelete() {
+        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+            .setTitle("删除")
+            .setMessage("确定删除「" + editing.title + "」？删了就找不回来了。")
+            .setPositiveButton("删除", (d, w) -> {
+                Vault vault = App.get().getVault();
+                if (vault != null) {
+                    vault.delete(editing.id);
+                    try {
+                        com.kemi.vault.data.VaultStore.write(this, vault.toFileBytes());
+                    } catch (Exception ignored) {
+                    }
+                }
+                finish();
+            })
+            .setNegativeButton("取消", null)
+            .show();
+    }
+}

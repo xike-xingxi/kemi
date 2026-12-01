@@ -1,0 +1,369 @@
+package com.kemi.vault.ui;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.graphics.Color;
+import android.os.Bundle;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import com.kemi.vault.App;
+import com.kemi.vault.Prefs;
+import com.kemi.vault.data.Vault;
+import com.kemi.vault.data.VaultStore;
+
+/**
+ * 入口页：第一次用是"创建保险库"，之后每次打开都是"解锁"。
+ *
+ * 这一页就是宝宝要的那个"每次打开 APP 验证密码"。
+ */
+public class UnlockActivity extends Activity {
+
+    private EditText pwInput;
+    private EditText pwConfirm;
+    private TextView errorView;
+    private TextView actionButton;
+    private TextView fingerprintButton;
+    /** 自动弹过了就不再弹，免得 onResume 反复触发 */
+    private boolean autoPrompted;
+    private boolean isCreating;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        isCreating = !VaultStore.exists(this);
+        buildUi();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // 背景可能在设置里改过，回来重铺一次
+        if (scroll != null) {
+            com.kemi.vault.ui.Wallpaper.applyCurrent(scroll, this);
+        }
+        App.get().requireReauthIfNeeded();   // 本页就是解锁页，不用跳
+        // 如果回来时库被自动锁了，刷新成解锁状态
+        if (App.get().hasVault()) {
+            goToMain();
+            return;
+        }
+
+        // ---- 进页面直接弹识别框，不用先点一下 ----
+        // 放在这里而不是 onCreate：从后台切回来、从别的页面退回来，
+        // 同样应该立刻能扫脸；只在 onCreate 弹的话回来还得手点一次。
+        // autoPrompted 挡住重复弹 —— onResume 会被反复调用，
+        // 不拦着就弹个没完，用户想取消都取消不掉。
+        if (autoPrompted) return;
+        if (isCreating) return;
+        if (scroll == null) return;
+        if (!com.kemi.vault.crypto.BiometricVault.isSupported(this)) return;
+        if (!com.kemi.vault.crypto.BiometricVault.isEnabled(this)) return;
+
+        autoPrompted = true;
+        // 立刻弹会和入场动画撞一起，系统框常被盖掉，等布局画完再弹
+        scroll.postDelayed(new Runnable() {
+            @Override public void run() {
+                startFingerprintUnlock();
+            }
+        }, 260);
+    }
+
+    /** 页根，onResume 里要重铺背景 */
+    private ScrollView scroll;
+
+    private void buildUi() {
+        this.scroll = new ScrollView(this);
+        scroll.setBackground(com.kemi.vault.ui.Wallpaper.create(this, com.kemi.vault.ui.Wallpaper.current(this)));
+        scroll.setFillViewport(true);
+
+        LinearLayout root = Ui.column(this);
+        root.setPadding(Ui.dp(this, 24), Ui.dp(this, 48),
+                        Ui.dp(this, 24), Ui.dp(this, 24));
+        root.setGravity(Gravity.CENTER_HORIZONTAL);
+        scroll.addView(root, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 头像
+        int iconSize = Ui.dp(this, 96);
+        android.widget.ImageView avatar = new android.widget.ImageView(this);
+        // 用 getIdentifier 而不是 R.drawable.avatar：
+        // 构建脚本是先编译 Java 再处理资源，R 类那会儿还没生成。
+        int avatarRes = getResources().getIdentifier(
+                "avatar", "drawable", getPackageName());
+        if (avatarRes != 0) {
+            avatar.setImageResource(avatarRes);
+        }
+        avatar.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+        avatar.setBackground(Ui.cardStardust(this));
+        avatar.setClipToOutline(true);
+        LinearLayout.LayoutParams iconLp =
+                new LinearLayout.LayoutParams(iconSize, iconSize);
+        iconLp.topMargin = Ui.dp(this, 16);
+        iconLp.gravity = Gravity.CENTER_HORIZONTAL;
+        root.addView(avatar, iconLp);
+
+        TextView title = Ui.text(this, "可密", 30f, Ui.TEXT);
+        title.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tLp.topMargin = Ui.dp(this, 18);
+        root.addView(title, tLp);
+
+        TextView subtitle = Ui.text(this,
+                isCreating ? "第一次使用，先给你的保险库设一个主密码" : "输入主密码解锁",
+                14f, Ui.TEXT_ON_BG_DIM);
+        subtitle.setTypeface(subtitle.getTypeface(), android.graphics.Typeface.BOLD);
+        subtitle.setGravity(Gravity.CENTER);
+        subtitle.setPadding(0, Ui.dp(this, 8), 0, 0);
+        root.addView(subtitle);
+
+        root.addView(Ui.spacer(this, 36));
+
+        // 主密码输入
+        LinearLayout card = Ui.card(this);
+        card.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        card.addView(Ui.label(this, "主密码"));
+        EditText[] pwOut = new EditText[1];
+        card.addView(Ui.passwordRow(this, "输入主密码", pwOut));
+        pwInput = pwOut[0];
+
+        if (isCreating) {
+            card.addView(Ui.label(this, "再输一次"));
+            EditText[] cfOut = new EditText[1];
+            card.addView(Ui.passwordRow(this, "重复输入，确认没打错", cfOut));
+            pwConfirm = cfOut[0];
+
+            TextView hint = Ui.text(this,
+                "这个密码是唯一的钥匙。忘了就真的打不开库里的东西，谁也帮不了——包括我。",
+                12f, Ui.WARN);
+            hint.setPadding(0, Ui.dp(this, 12), 0, 0);
+            hint.setLineSpacing(0, 1.25f);
+            card.addView(hint);
+        }
+
+        root.addView(card);
+
+        // 错误提示
+        errorView = Ui.text(this, "", 13f, Ui.DANGER);
+        errorView.setPadding(Ui.dp(this, 4), Ui.dp(this, 12), 0, 0);
+        errorView.setVisibility(View.GONE);
+        root.addView(errorView);
+
+        root.addView(Ui.spacer(this, 20));
+
+        // 主按钮
+        actionButton = Ui.primaryButton(this, isCreating ? "创建保险库" : "解锁");
+        Ui.pressable(actionButton);
+        actionButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                onAction();
+            }
+        });
+        root.addView(actionButton, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // ---- 指纹解锁入口 ----
+        // 只在「已有库 + 设备支持 + 用户开启过」时才出现。
+        // 创建库的时候当然没有，所以 isCreating 时一律不显示。
+        if (!isCreating
+                && com.kemi.vault.crypto.BiometricVault.isSupported(this)
+                && com.kemi.vault.crypto.BiometricVault.isEnabled(this)) {
+            fingerprintButton = Ui.text(this, bioLabel(), 15f,
+                    com.kemi.vault.ui.Ui.TEXT_ON_BG);
+            fingerprintButton.setGravity(Gravity.CENTER);
+            fingerprintButton.setPadding(0, Ui.dp(this, 22), 0, Ui.dp(this, 6));
+            Ui.pressable(fingerprintButton);
+            fingerprintButton.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    startFingerprintUnlock();
+                }
+            });
+            root.addView(fingerprintButton);
+        }
+
+        setContentView(scroll);
+        Ui.applySystemBarInsets(scroll);
+        Ui.useLightSystemBarIcons(this);
+    }
+
+    /**
+     * 按钮文案按设备实际情况说。
+     *
+     * 原来写死「用手指解锁」，可宝宝这台机有人脸也有指纹，
+     * 系统弹的是哪个由系统决定——写死「手指」会让人以为只有指纹。
+     */
+    private String bioLabel() {
+        try {
+            android.content.pm.PackageManager pm = getPackageManager();
+            boolean hasFace = pm.hasSystemFeature("android.hardware.biometrics.face");
+            boolean hasFinger = pm.hasSystemFeature("android.hardware.fingerprint");
+            if (hasFace && hasFinger) return "用指纹或人脸解锁";
+            if (hasFace) return "用人脸解锁";
+            if (hasFinger) return "用指纹解锁";
+        } catch (Exception ignored) {
+        }
+        return "验证身份解锁";
+    }
+
+    private void onAction() {
+        errorView.setVisibility(View.GONE);
+
+        String pw = pwInput.getText().toString();
+        if (pw.isEmpty()) {
+            showError("先输入主密码");
+            return;
+        }
+
+        if (isCreating) {
+            if (pw.length() < 8) {
+                showError("主密码至少 8 位，短了不安全");
+                return;
+            }
+            String confirm = pwConfirm.getText().toString();
+            if (!pw.equals(confirm)) {
+                showError("两次输入不一样，再对一下");
+                return;
+            }
+            createVault(pw.toCharArray());
+        } else {
+            if (pw.length() < 8) {
+                showError("主密码至少 8 位");
+                return;
+            }
+            openVault(pw.toCharArray());
+        }
+    }
+
+    private void createVault(char[] pw) {
+        try {
+            Vault v = Vault.create(pw.clone());
+            byte[] bytes = v.toFileBytes();
+            VaultStore.write(this, bytes);
+            App.get().setVault(v);
+
+            // 创建库这里**不再自动托管给指纹**。
+            // 原因：托管必须先过指纹认证（密钥要求），
+            // 刚设完密码就弹一个指纹框太唐突，也容易让人懵。
+            // 需要的话去 设置 → 安全 → 指纹解锁 里开，那边有完整说明。
+            goToMain();
+        } catch (Exception e) {
+            showError("创建失败：" + e.getMessage());
+        } finally {
+            com.kemi.vault.crypto.Crypto.wipe(pw);
+        }
+    }
+
+    private void openVault(char[] pw) {
+        actionButton.setText("正在解锁…");
+        actionButton.setEnabled(false);
+
+        new Thread(() -> {
+            Exception err = null;
+            try {
+                byte[] bytes = VaultStore.read(UnlockActivity.this);
+                if (bytes == null) {
+                    throw new Exception("找不到库文件");
+                }
+                Vault v = Vault.open(bytes, pw);
+                App.get().setVault(v);
+            } catch (Vault.WrongPasswordException e) {
+                err = e;
+            } catch (Exception e) {
+                err = e;
+            } finally {
+                com.kemi.vault.crypto.Crypto.wipe(pw);
+            }
+
+            final Exception finalErr = err;
+            runOnUiThread(() -> {
+                actionButton.setText("解锁");
+                actionButton.setEnabled(true);
+                if (finalErr == null) {
+                    goToMain();
+                } else if (finalErr instanceof Vault.WrongPasswordException) {
+                    showError("主密码不对");
+                    pwInput.setText("");
+                } else {
+                    showError("打不开：" + finalErr.getMessage());
+                }
+            });
+        }).start();
+    }
+
+    /**
+     * 走指纹解锁。
+     *
+     * 和开启时对称：先准备好待认证的解密 Cipher，交给指纹框，
+     * 认证通过后系统把解锁好的 Cipher 还回来，那时候才能解密。
+     * 顺序反了就是 UserNotAuthenticatedException。
+     */
+    private void startFingerprintUnlock() {
+        errorView.setVisibility(View.GONE);
+
+        if (!com.kemi.vault.crypto.BiometricPromptHelper.isAvailable()) {
+            showError("系统版本太低，用不了指纹");
+            return;
+        }
+
+        final javax.crypto.Cipher cipher;
+        try {
+            cipher = com.kemi.vault.crypto.BiometricVault.prepareDecryptCipher(this);
+        } catch (Exception e) {
+            showError("准备密钥失败");
+            return;
+        }
+        if (cipher == null) {
+            showError("指纹记录不见了，请输入主密码");
+            return;
+        }
+
+        com.kemi.vault.crypto.BiometricPromptHelper.show(
+                this, "解锁可密", "验证指纹后就能打开保险库",
+                cipher,
+                new com.kemi.vault.crypto.BiometricPromptHelper.Callback() {
+                    @Override
+                    public void onSuccess(javax.crypto.Cipher unlocked) {
+                        char[] pw = com.kemi.vault.crypto.BiometricVault
+                                .loadWithCipher(UnlockActivity.this, unlocked);
+                        if (pw == null) {
+                            showError("指纹记录失效了，请输入主密码");
+                            return;
+                        }
+                        openVault(pw);
+                    }
+
+                    @Override
+                    public void onFailed(String reason) {
+                        if (reason != null && reason.contains("取消")) return;
+                        showError(reason == null ? "指纹验证没通过" : reason);
+                    }
+                });
+    }
+
+    private void showError(String msg) {
+        errorView.setText(msg);
+        errorView.setVisibility(View.VISIBLE);
+    }
+
+    private void goToMain() {
+        startActivity(new Intent(this, MainActivity.class));
+        finish();
+    }
+
+    @Override
+    public void onBackPressed() {
+        // 解锁页按返回就退出整个应用，不留后台
+        moveTaskToBack(true);
+    }
+}

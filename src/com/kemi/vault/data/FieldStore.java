@@ -1,0 +1,249 @@
+package com.kemi.vault.data;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 字段（分类）管理。
+ *
+ * 宝宝原来的「类型」只有登录/银行卡/笔记/身份四个硬编码选项，
+ * 不够用 —— 申请 API 的网站想标记成 API，工作号想标记成工作。
+ *
+ * 现在改成可自定义的字段列表：
+ *   - 内置四个默认项（登录/银行卡/笔记/身份），不能删，但能改名
+ *   - 可以自己加，比如「API」「工作」「私人」「游戏」
+ *   - 一条记录只归一个字段（宝宝定的：分细致点就行）
+ *
+ * ## 关键设计：记录里存 id，不存名字
+ *
+ * 每条记录存的是字段的 **id**（比如 "f_api"），不是「API」这三个字。
+ * 这样宝宝把「API」改名成「接口」，所有记录自动跟着变，
+ * 不用去改几百条记录。删字段时记录会回退到默认字段。
+ *
+ * 字段定义本身存 SharedPreferences —— 它不是敏感数据，
+ * 而且要在锁屏状态下也能读（列表页要按字段筛选）。
+ */
+public final class FieldStore {
+
+    private static final String FILE = "fields";
+    private static final String KEY_ORDER = "order";        // id 列表，逗号分隔
+    private static final String KEY_NAME_PREFIX = "name_";  // name_<id> = 显示名
+    private static final String KEY_BUILTIN_PREFIX = "bi_"; // bi_<id> = 是否内置
+
+    /** 内置字段的 id —— 和老的 Entry.type 一一对应，保证老数据能接上 */
+    public static final String ID_LOGIN = "builtin_login";
+    public static final String ID_CARD = "builtin_card";
+    public static final String ID_NOTE = "builtin_note";
+    public static final String ID_IDENTITY = "builtin_identity";
+
+    private FieldStore() {}
+
+    /** 一个字段 */
+    public static final class Field {
+        public String id;
+        public String name;
+        public boolean builtin;
+
+        public Field(String id, String name, boolean builtin) {
+            this.id = id;
+            this.name = name;
+            this.builtin = builtin;
+        }
+    }
+
+    private static SharedPreferences sp(Context c) {
+        return c.getApplicationContext()
+                .getSharedPreferences(FILE, Context.MODE_PRIVATE);
+    }
+
+    /** 首次使用时写入内置字段 */
+    private static void ensureDefaults(Context c) {
+        SharedPreferences p = sp(c);
+        if (p.contains(KEY_ORDER)) return;
+        SharedPreferences.Editor e = p.edit();
+        e.putString(KEY_ORDER, ID_LOGIN + "," + ID_CARD + "," + ID_IDENTITY);
+        e.putString(KEY_NAME_PREFIX + ID_LOGIN, "登录");
+        e.putString(KEY_NAME_PREFIX + ID_CARD, "银行卡");
+        e.putString(KEY_NAME_PREFIX + ID_IDENTITY, "身份");
+        e.putBoolean(KEY_BUILTIN_PREFIX + ID_LOGIN, true);
+        e.putBoolean(KEY_BUILTIN_PREFIX + ID_CARD, true);
+        e.putBoolean(KEY_BUILTIN_PREFIX + ID_IDENTITY, true);
+        e.apply();
+    }
+
+    /**
+     * 把「笔记」从字段列表里摘掉。
+     *
+     * ensureDefaults 只在第一次运行时装字段，装过的人早就有 KEY_ORDER 了，
+     * 光改默认值对老用户无效。所以这里做一次迁移。
+     *
+     * 注意只摘字段、不动记录：库里的笔记记录 type 还是 2，
+     * 打开照样能看能改，只是新建时不再提供这个分类。
+     * 真要删数据得用户自己决定，不能替人家下手。
+     */
+    private static void dropNoteField(Context c) {
+        SharedPreferences p = sp(c);
+        String order = p.getString(KEY_ORDER, "");
+        if (order == null || !order.contains(ID_NOTE)) return;
+
+        StringBuilder sb = new StringBuilder();
+        for (String id : order.split(",")) {
+            String t = id.trim();
+            if (t.isEmpty() || t.equals(ID_NOTE)) continue;
+            if (sb.length() > 0) sb.append(',');
+            sb.append(t);
+        }
+        p.edit().putString(KEY_ORDER, sb.toString()).apply();
+    }
+
+    /** 所有字段，按用户排的顺序 */
+    public static List<Field> all(Context c) {
+        ensureDefaults(c);
+        dropNoteField(c);
+        SharedPreferences p = sp(c);
+        List<Field> out = new ArrayList<>();
+        String order = p.getString(KEY_ORDER, "");
+        if (order == null || order.isEmpty()) return out;
+        for (String id : order.split(",")) {
+            String t = id.trim();
+            if (t.isEmpty()) continue;
+            String name = p.getString(KEY_NAME_PREFIX + t, "");
+            if (name == null || name.isEmpty()) continue;
+            out.add(new Field(t, name, p.getBoolean(KEY_BUILTIN_PREFIX + t, false)));
+        }
+        return out;
+    }
+
+    /** 按 id 取名字，找不到返回空 */
+    public static String nameOf(Context c, String id) {
+        if (id == null || id.isEmpty()) return "";
+        ensureDefaults(c);
+        return sp(c).getString(KEY_NAME_PREFIX + id, "");
+    }
+
+    /** 界面显示用：id 对应的名字，取不到就给个兜底 */
+    public static String displayName(Context c, String id) {
+        String n = nameOf(c, id);
+        return n.isEmpty() ? "未分类" : n;
+    }
+
+    /** 新增一个字段，返回它的 id */
+    public static String add(Context c, String name) {
+        ensureDefaults(c);
+        String clean = name == null ? "" : name.trim();
+        if (clean.isEmpty()) return null;
+        // 重名就不加了，返回已有的那个
+        for (Field f : all(c)) {
+            if (f.name.equalsIgnoreCase(clean)) return f.id;
+        }
+        String id = "f_" + System.currentTimeMillis();
+        SharedPreferences p = sp(c);
+        String order = p.getString(KEY_ORDER, "");
+        p.edit()
+                .putString(KEY_NAME_PREFIX + id, clean)
+                .putBoolean(KEY_BUILTIN_PREFIX + id, false)
+                .putString(KEY_ORDER, order.isEmpty() ? id : order + "," + id)
+                .apply();
+        // 编号一旦分配就固定，删别的字段不会影响它
+        allocNumber(c, id);
+        return id;
+    }
+
+    /**
+     * 改名。
+     *
+     * 记录里存的是 id，所以这里只要改名字，所有记录自动跟着变 —— 
+     * 不需要遍历记录。（这正是用 id 而不是存名字的原因）
+     */
+    public static void rename(Context c, String id, String newName) {
+        String clean = newName == null ? "" : newName.trim();
+        if (clean.isEmpty() || id == null || id.isEmpty()) return;
+        sp(c).edit().putString(KEY_NAME_PREFIX + id, clean).apply();
+    }
+
+    /** 删除一个字段（内置的不许删） */
+    public static boolean remove(Context c, String id) {
+        if (id == null || id.isEmpty()) return false;
+        SharedPreferences p = sp(c);
+        if (p.getBoolean(KEY_BUILTIN_PREFIX + id, false)) return false;
+
+        String order = p.getString(KEY_ORDER, "");
+        StringBuilder sb = new StringBuilder();
+        for (String t : order.split(",")) {
+            String s = t.trim();
+            if (s.isEmpty() || s.equals(id)) continue;
+            if (sb.length() > 0) sb.append(",");
+            sb.append(s);
+        }
+        p.edit()
+                .putString(KEY_ORDER, sb.toString())
+                .remove(KEY_NAME_PREFIX + id)
+                .remove(KEY_BUILTIN_PREFIX + id)
+                .apply();
+        return true;
+    }
+
+    // ---------------- 和 Entry 的映射 ----------------
+    //
+    // 老库里每条记录存的是数字 type（0 登录 / 1 银行卡 / 2 笔记 / 3 身份）。
+    // 为了不动库文件格式，这里在数字和字段 id 之间做双向映射。
+    //
+    // 自定义字段**不能按序号映射**（1000 + 第几个）：
+    // 删掉中间一个字段，后面所有字段的序号会前移，
+    // 已有记录就会串到别的字段里去。所以每个自定义字段
+    // 在创建时就把自己的编号**固定**下来存进偏好里。
+
+    private static final String KEY_NUM_PREFIX = "num_";   // num_<id> = 固定编号
+    private static final String KEY_NEXT_NUM = "nextNum";  // 下一个可用编号
+
+    /** 数字 type -> 字段 id */
+    public static String idOfType(Context c, int type) {
+        switch (type) {
+            case Entry.TYPE_LOGIN: return ID_LOGIN;
+            case Entry.TYPE_CARD: return ID_CARD;
+            case Entry.TYPE_NOTE: return ID_NOTE;
+            case Entry.TYPE_IDENTITY: return ID_IDENTITY;
+            default: break;
+        }
+        // 自定义字段：按固定编号反查
+        for (Field f : all(c)) {
+            if (f.builtin) continue;
+            if (numberOf(c, f.id) == type) return f.id;
+        }
+        return ID_LOGIN;
+    }
+
+    /** 字段 id -> 数字 type（写进库的那个） */
+    public static int typeOfId(Context c, String id) {
+        if (id == null) return Entry.TYPE_LOGIN;
+        switch (id) {
+            case ID_LOGIN: return Entry.TYPE_LOGIN;
+            case ID_CARD: return Entry.TYPE_CARD;
+            case ID_NOTE: return Entry.TYPE_NOTE;
+            case ID_IDENTITY: return Entry.TYPE_IDENTITY;
+            default: break;
+        }
+        int n = numberOf(c, id);
+        return n > 0 ? n : Entry.TYPE_LOGIN;
+    }
+
+    /** 取某个自定义字段的固定编号，没有返回 -1 */
+    private static int numberOf(Context c, String id) {
+        if (id == null || id.isEmpty()) return -1;
+        return sp(c).getInt(KEY_NUM_PREFIX + id, -1);
+    }
+
+    /** 给新字段分配一个不会重复的编号（1000 起） */
+    private static int allocNumber(Context c, String id) {
+        SharedPreferences p = sp(c);
+        int next = p.getInt(KEY_NEXT_NUM, 1000);
+        p.edit()
+                .putInt(KEY_NEXT_NUM, next + 1)
+                .putInt(KEY_NUM_PREFIX + id, next)
+                .apply();
+        return next;
+    }
+}

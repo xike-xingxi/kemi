@@ -1,0 +1,192 @@
+package com.kemi.vault.ui;
+
+import android.app.Activity;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import com.kemi.vault.App;
+import com.kemi.vault.data.Entry;
+import com.kemi.vault.data.Vault;
+import com.kemi.vault.qr.QrEncoder;
+import com.kemi.vault.transfer.QrPayload;
+
+/**
+ * 把一条记录显示成二维码，用另一台设备扫走。
+ *
+ * 走的是「一条一条传」的路子。整库传还是走导出的加密文件。
+ */
+public class QrActivity extends Activity {
+
+    public static final String EXTRA_ENTRY_ID = "entryId";
+
+    /** 二维码在屏幕上画多大（dp） */
+    private static final int QR_SIZE_DP = 260;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        String id = getIntent().getStringExtra(EXTRA_ENTRY_ID);
+        Vault v = App.get().getVault();
+        if (v == null) { finish(); return; }
+        Entry e = id == null ? null : v.findById(id);
+        if (e == null) { finish(); return; }
+
+        buildUi(e);
+    }
+
+    private void buildUi(Entry e) {
+        ScrollView scroll = new ScrollView(this);
+
+        LinearLayout root = Ui.column(this);
+        int pad = Ui.dp(this, 18);
+        root.setPadding(pad, Ui.dp(this, 4), pad, Ui.dp(this, 32));
+        root.setGravity(Gravity.CENTER_HORIZONTAL);
+        scroll.addView(root, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 顶栏：固定在滚动区外面，标题居中
+        TextView back = Ui.text(this, "‹ 返回", 15f, Ui.TEXT_ON_BG_DIM);
+        back.setTypeface(back.getTypeface(), android.graphics.Typeface.BOLD);
+        back.setPadding(0, Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
+        Ui.pressable(back);
+        back.setOnClickListener(x -> finish());
+        View top = Ui.topBar(this, back, "传一条", null);
+        top.setPadding(pad, Ui.dp(this, 16), pad, Ui.dp(this, 8));
+
+        root.addView(Ui.spacer(this, 6));
+
+        // 标题
+        String title = e.title.isEmpty() ? "这条记录" : e.title;
+        TextView t = Ui.text(this, title, 19f, Ui.TEXT);
+        root.addView(t);
+
+        String sub = !e.username.isEmpty() ? e.username : e.email;
+        if (!sub.isEmpty()) {
+            TextView st = Ui.text(this, sub, 13f, Ui.TEXT_DIM);
+            st.setPadding(0, Ui.dp(this, 4), 0, 0);
+            root.addView(st);
+        }
+
+        root.addView(Ui.spacer(this, 20));
+
+        // 二维码
+        String payload = QrPayload.encode(e);
+
+        LinearLayout qrCard = Ui.card(this);
+        qrCard.setBackground(Ui.roundRect(0xFFFFFFFF, 16, this));
+        int qp = Ui.dp(this, 14);
+        qrCard.setPadding(qp, qp, qp, qp);
+        qrCard.setGravity(Gravity.CENTER);
+
+        ImageView iv = new ImageView(this);
+        try {
+            boolean[][] modules = QrEncoder.encode(payload);
+            int sizePx = Ui.dp(this, QR_SIZE_DP);
+            Bitmap bmp = renderQr(modules, sizePx);
+            iv.setImageBitmap(bmp);
+            int dim = Ui.dp(this, QR_SIZE_DP);
+            qrCard.addView(iv, new LinearLayout.LayoutParams(dim, dim));
+        } catch (Exception ex) {
+            // 内容太长放不进二维码
+            TextView err = Ui.text(this,
+                "这条内容太长，塞不进一个二维码。\n改用「导出加密库」整个传吧。", 13f, Ui.DANGER);
+            err.setGravity(Gravity.CENTER);
+            qrCard.addView(err);
+        }
+
+        int qrCardWidth = Ui.dp(this, QR_SIZE_DP + 28);
+        LinearLayout.LayoutParams qcLp = new LinearLayout.LayoutParams(
+                qrCardWidth, ViewGroup.LayoutParams.WRAP_CONTENT);
+        qcLp.gravity = Gravity.CENTER_HORIZONTAL;
+        root.addView(qrCard, qcLp);
+
+        root.addView(Ui.spacer(this, 16));
+
+        TextView hint = Ui.text(this,
+            "在新设备上打开可密的「扫一扫」，对着这个码扫一下就能收到。",
+            12.5f, Ui.TEXT_DIM);
+        hint.setGravity(Gravity.CENTER);
+        hint.setLineSpacing(0, 1.35f);
+        root.addView(hint);
+
+        root.addView(Ui.spacer(this, 20));
+
+        // 明示内容里有什么
+        LinearLayout infoCard = Ui.card(this);
+        infoCard.addView(Ui.label(this, "这个码里装了什么"));
+        StringBuilder sb = new StringBuilder();
+        if (!e.username.isEmpty()) sb.append("· 账号\n");
+        if (!e.email.isEmpty()) sb.append("· 邮箱\n");
+        if (!e.phone.isEmpty()) sb.append("· 手机\n");
+        if (!e.password.isEmpty()) sb.append("· 密码\n");
+        if (!e.urls.isEmpty()) sb.append("· ").append(e.urls.size()).append(" 个网址\n");
+        if (!e.notes.isEmpty()) sb.append("· 备注\n");
+        TextView info = Ui.text(this, sb.length() == 0 ? "（无内容）" : sb.toString().trim(),
+            13f, Ui.TEXT);
+        info.setLineSpacing(0, 1.45f);
+        info.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 2));
+        infoCard.addView(info);
+
+        TextView warn = Ui.text(this,
+            "注意：二维码里的内容是明文的。别人扫了就能看到，\n"
+            + "别在有摄像头的场合打开，也别截图发出去。",
+            12f, Ui.WARN);
+        warn.setPadding(0, Ui.dp(this, 10), 0, 0);
+        warn.setLineSpacing(0, 1.35f);
+        infoCard.addView(warn);
+
+        root.addView(infoCard);
+
+        LinearLayout outer = Ui.pinnedTop(this, top, scroll);
+        outer.setBackground(com.kemi.vault.ui.Wallpaper.create(this,
+                com.kemi.vault.ui.Wallpaper.current(this)));
+        setContentView(outer);
+        Ui.applySystemBarInsets(outer);
+        Ui.useLightSystemBarIcons(this);
+    }
+
+    /** 把模块矩阵画成位图。每个模块用整数像素，画出来边缘才不会糊。 */
+    private Bitmap renderQr(boolean[][] modules, int sizePx) {
+        int n = modules.length;
+        // 留 2 个模块的静默区（规范要求至少 4，这里凑整后够看）
+        int total = n + 8;
+        int scale = Math.max(1, sizePx / total);
+        int dim = total * scale;
+
+        Bitmap bmp = Bitmap.createBitmap(dim, dim, Bitmap.Config.ARGB_8888);
+        int[] pixels = new int[dim * dim];
+        for (int i = 0; i < pixels.length; i++) pixels[i] = Color.WHITE;
+
+        int off = 4 * scale;
+        for (int y = 0; y < n; y++) {
+            for (int x = 0; x < n; x++) {
+                if (!modules[y][x]) continue;
+                int px = off + x * scale;
+                int py = off + y * scale;
+                for (int dy = 0; dy < scale; dy++) {
+                    int row = (py + dy) * dim;
+                    for (int dx = 0; dx < scale; dx++) {
+                        pixels[row + px + dx] = Color.BLACK;
+                    }
+                }
+            }
+        }
+        bmp.setPixels(pixels, 0, dim, 0, 0, dim, dim);
+        return bmp;
+    }
+
+    @Override
+    public void onBackPressed() {
+        finish();
+    }
+}

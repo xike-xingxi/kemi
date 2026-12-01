@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  告诉系统这个自动填充服务能填什么。
+
+  loginCollection / passwordCollection 用的是 android:importantForAutofill 那套
+  settings 标签，声明"我能处理登录和密码场景"。
+-->
+<autofill-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:settingsActivity="com.kemi.vault.ui.SettingsActivity" />

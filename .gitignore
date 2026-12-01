@@ -1,0 +1,40 @@
+# ---- 签名 ----
+# 绝对不要提交，泄露了别人就能签出跟你一样的包
+keys/
+*.keystore
+*.jks
+
+# 密码写在环境变量或本地文件里
+.env
+*.env
+
+# ---- 构建产物 ----
+build/
+*.class
+*.dex
+*.apk
+*.ap_
+*.idsig
+!release/*.apk
+
+# 生成的 R.java
+gen/
+
+# ---- 工具链 ----
+# android.jar 有 27MB，不进仓库
+toolchain/
+
+# ---- 编辑器 / 系统 ----
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+*.swp
+*~
+
+# ---- 临时 ----
+*.bak
+*.bak-*
+*.orig
+*.rej
+*.log

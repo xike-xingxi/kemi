@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 图标背景色：取自那张图的底色黄 -->
+    <color name="icon_bg">#F2D024</color>
+</resources>

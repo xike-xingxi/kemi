@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    对话框背景 —— 透光毛玻璃。
+
+    之前是 92% 白，看着就是一块纯白板子，跟页面的彩色渐变完全脱节。
+    现在降到 78%：身后的渐变能透上来一点，颜色跟着背景走，
+    又不会透到字看不清（对话框背后的内容本来就是压暗的）。
+
+    三个要素：
+      1. 半透明白　—— 透出背景色
+      2. 亮白描边  —— 玻璃边缘反光
+      3. 大圆角    —— 浮层的层级暗示
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:startColor="#D9FFFFFF"
+        android:endColor="#BFFFFFFF"
+        android:angle="270" />
+    <corners android:radius="28dp" />
+    <stroke android:width="1.5dp" android:color="#99FFFFFF" />
+</shape>
