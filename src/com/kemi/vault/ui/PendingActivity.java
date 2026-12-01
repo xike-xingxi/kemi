@@ -41,6 +41,9 @@ public class PendingActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // 这一页直接列明文账号密码，不许截图/进最近任务缩略图
+        getWindow().setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE,
+                android.view.WindowManager.LayoutParams.FLAG_SECURE);
         store = new PendingSave(this);
         buildUi();
     }
@@ -255,11 +258,19 @@ public class PendingActivity extends Activity {
                 e.urls.add(normalizeUrl(it.url));
             }
             v.save(e);
-            VaultStore.write(this, v.toFileBytes());
-
-            store.remove(it);
-            refresh();
-            Toast.makeText(this, "已存进可密", Toast.LENGTH_SHORT).show();
+            com.kemi.vault.data.VaultSaver.saveAsync(this, v,
+                new com.kemi.vault.data.VaultSaver.Done() {
+                    @Override public void onSaved() {
+                        store.remove(it);
+                        refresh();
+                        Toast.makeText(PendingActivity.this, "已存进可密",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                    @Override public void onError(String msg) {
+                        Toast.makeText(PendingActivity.this, "存失败：" + msg,
+                                Toast.LENGTH_LONG).show();
+                    }
+                });
 
         } catch (Exception ex) {
             Toast.makeText(this, "存失败：" + ex.getMessage(), Toast.LENGTH_LONG).show();
@@ -274,23 +285,27 @@ public class PendingActivity extends Activity {
                 + (it.username.isEmpty() ? it.email : it.username) + "。\n\n"
                 + "要用这次抓到的新密码更新它吗？")
             .setPositiveButton("更新密码", (d, w) -> {
-                try {
-                    if (!it.password.isEmpty()
-                            && !it.password.equals(existing.password)) {
-                        existing.changePassword(it.password);
-                    }
-                    if (!it.email.isEmpty()) existing.email = it.email;
-                    if (!it.phone.isEmpty()) existing.phone = it.phone;
-                    existing.updatedAt = System.currentTimeMillis();
-                    v.save(existing);
-                    VaultStore.write(this, v.toFileBytes());
-                    store.remove(it);
-                    refresh();
-                    Toast.makeText(this, "已更新", Toast.LENGTH_SHORT).show();
-                } catch (Exception ex) {
-                    Toast.makeText(this, "更新失败：" + ex.getMessage(),
-                        Toast.LENGTH_LONG).show();
+                if (!it.password.isEmpty()
+                        && !it.password.equals(existing.password)) {
+                    existing.changePassword(it.password);
                 }
+                if (!it.email.isEmpty()) existing.email = it.email;
+                if (!it.phone.isEmpty()) existing.phone = it.phone;
+                existing.updatedAt = System.currentTimeMillis();
+                v.save(existing);
+                com.kemi.vault.data.VaultSaver.saveAsync(this, v,
+                    new com.kemi.vault.data.VaultSaver.Done() {
+                        @Override public void onSaved() {
+                            store.remove(it);
+                            refresh();
+                            Toast.makeText(PendingActivity.this, "已更新",
+                                    Toast.LENGTH_SHORT).show();
+                        }
+                        @Override public void onError(String msg) {
+                            Toast.makeText(PendingActivity.this, "更新失败：" + msg,
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    });
             })
             .setNeutralButton("另存一条", (d, w) -> forceSaveNew(v, it, title))
             .setNegativeButton("取消", null)
@@ -298,23 +313,28 @@ public class PendingActivity extends Activity {
     }
 
     private void forceSaveNew(Vault v, PendingSave.Item it, String title) {
-        try {
-            Entry e = new Entry();
-            e.title = title + "（2）";
-            e.type = Entry.TYPE_LOGIN;
-            e.username = nz(it.username);
-            e.email = nz(it.email);
-            e.phone = nz(it.phone);
-            e.password = nz(it.password);
-            if (it.url != null && !it.url.isEmpty()) e.urls.add(normalizeUrl(it.url));
-            v.save(e);
-            VaultStore.write(this, v.toFileBytes());
-            store.remove(it);
-            refresh();
-            Toast.makeText(this, "已另存一条", Toast.LENGTH_SHORT).show();
-        } catch (Exception ex) {
-            Toast.makeText(this, "存失败：" + ex.getMessage(), Toast.LENGTH_LONG).show();
-        }
+        Entry e = new Entry();
+        e.title = title + "（2）";
+        e.type = Entry.TYPE_LOGIN;
+        e.username = nz(it.username);
+        e.email = nz(it.email);
+        e.phone = nz(it.phone);
+        e.password = nz(it.password);
+        if (it.url != null && !it.url.isEmpty()) e.urls.add(normalizeUrl(it.url));
+        v.save(e);
+        com.kemi.vault.data.VaultSaver.saveAsync(this, v,
+            new com.kemi.vault.data.VaultSaver.Done() {
+                @Override public void onSaved() {
+                    store.remove(it);
+                    refresh();
+                    Toast.makeText(PendingActivity.this, "已另存一条",
+                            Toast.LENGTH_SHORT).show();
+                }
+                @Override public void onError(String msg) {
+                    Toast.makeText(PendingActivity.this, "存失败：" + msg,
+                            Toast.LENGTH_LONG).show();
+                }
+            });
     }
 
     private Entry findByUsername(Vault v, String username, String email) {

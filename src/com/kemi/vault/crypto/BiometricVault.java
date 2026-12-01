@@ -161,6 +161,13 @@ public final class BiometricVault {
             }
             sb.append(" prompt可用=").append(Build.VERSION.SDK_INT >= 28);
             sb.append(" 已开启=").append(isEnabled(ctx));
+            int lvl = prefs(ctx).getInt(PREF_KEY_LEVEL, 0);
+            sb.append(" 建钥等级=").append(lvl == 0 ? "未知" : String.valueOf(lvl));
+            SecretKey cur = getKey();
+            if (cur != null) {
+                Boolean need = keyRequiresAuth(cur);
+                sb.append(" 密钥需认证=").append(need == null ? "查不到" : String.valueOf(need));
+            }
         } catch (Exception e) {
             sb.append(" 异常:").append(e.getClass().getSimpleName());
         }
@@ -174,7 +181,7 @@ public final class BiometricVault {
 
     /** 关掉：清密文 + 删密钥 */
     public static void disable(Context ctx) {
-        prefs(ctx).edit().remove(PREF_BLOB).apply();
+        prefs(ctx).edit().remove(PREF_BLOB).remove(PREF_KEY_LEVEL).apply();
         deleteKey();
     }
 
@@ -206,7 +213,7 @@ public final class BiometricVault {
         // 先清掉可能残留的旧密钥（仅在没存密文时才会真删）
         dropLegacyKeyIfNeeded(ctx);
 
-        SecretKey key = getOrCreateKey();
+        SecretKey key = getOrCreateKey(ctx);
         Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
         // init 只是配置，不会真正用密钥做事，所以这里不会抛
         c.init(Cipher.ENCRYPT_MODE, key);
@@ -338,39 +345,6 @@ public final class BiometricVault {
         return cls + (msg.isEmpty() ? "" : ": " + msg);
     }
 
-    /**
-     * 取回主密码。**必须先通过指纹验证**，否则 Keystore 会拒绝。
-     * @return char[]，失败返回 null
-     */
-    public static char[] load(Context ctx) {
-        String b64 = prefs(ctx).getString(PREF_BLOB, null);
-        if (b64 == null) return null;
-        try {
-            byte[] blob = Base64.decode(b64, Base64.NO_WRAP);
-            if (blob.length <= 12) return null;
-
-            byte[] iv = Arrays.copyOfRange(blob, 0, 12);
-            byte[] ct = Arrays.copyOfRange(blob, 12, blob.length);
-
-            SecretKey key = getKey();
-            if (key == null) return null;
-
-            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
-            c.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, iv));
-            byte[] plain = c.doFinal(ct);
-            char[] pw = toChars(plain);
-            Arrays.fill(plain, (byte) 0);
-            return pw;
-        } catch (KeyPermanentlyInvalidatedException e) {
-            // 指纹变了，密钥作废。清掉密文，逼回主密码
-            disable(ctx);
-            return null;
-        } catch (Exception e) {
-            // 解密失败多半是没通过认证，不能就此删掉用户的设置
-            return null;
-        }
-    }
-
     // ---------------- Keystore ----------------
 
     private static SecretKey getKey() {
@@ -384,52 +358,98 @@ public final class BiometricVault {
         }
     }
 
-    private static SecretKey getOrCreateKey() throws Exception {
+    /** prefs 里记的建钥等级 key（1~4，diagnose 用） */
+    private static final String PREF_KEY_LEVEL = "keyLevel";
+
+    /**
+     * 这把已存在的密钥到底要不要用户认证。
+     * 老版本有一级兜底会建「不绑任何认证」的密钥且静默永久生效——
+     * 用 KeyInfo 查出来，是这种降级密钥就不能留。
+     * 查不了（个别厂商实现）返回 null，调用方按「保留」处理。
+     */
+    private static Boolean keyRequiresAuth(SecretKey key) {
+        try {
+            java.security.spec.KeySpec spec = KeyFactoryHolder.FACTORY
+                    .getKeySpec(key, android.security.keystore.KeyInfo.class);
+            return ((android.security.keystore.KeyInfo) spec)
+                    .isUserAuthenticationRequired();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 小持有者，免得每次都写一长串 KeyFactory.getInstance */
+    private static final class KeyFactoryHolder {
+        static final java.security.KeyFactory FACTORY;
+        static {
+            java.security.KeyFactory f = null;
+            try {
+                f = java.security.KeyFactory.getInstance(
+                        KeyProperties.KEY_ALGORITHM_AES, KEYSTORE);
+            } catch (Exception ignored) {
+            }
+            FACTORY = f;
+        }
+    }
+
+    private static SecretKey getOrCreateKey(Context ctx) throws Exception {
         SecretKey existing = getKey();
-        if (existing != null) return existing;
+        if (existing != null) {
+            Boolean needsAuth = keyRequiresAuth(existing);
+            if (needsAuth != null && !needsAuth) {
+                // 历史降级密钥（不绑认证）：删钥 + 清托管密文，逼用户重新开启。
+                // 继续留着等于指纹解锁只有壳、没有锁。
+                android.util.Log.w("KemiBio", "发现不绑认证的历史密钥，作废重建");
+                deleteKey();
+                prefs(ctx).edit().remove(PREF_BLOB).remove(PREF_KEY_LEVEL).apply();
+            } else {
+                return existing;
+            }
+        }
 
         // 逐级尝试建钥。厂商的 Keystore 实现差异很大，
         // 一条路走不通不代表这台机器不支持指纹，换个参数组合常常就成了。
         // 每一步都记下结果，全失败时能给出一句话原因。
+        // 注意：**不再有「不绑认证」的兜底级**——建不出要认证的密钥，
+        // 就明确告诉用户这台机用不了指纹，而不是静默降级。
         StringBuilder tried = new StringBuilder();
 
         // 1) 现代写法：限时长 + 强生物识别
         try {
-            return generate(AUTH_VALID_SECONDS, KeyProperties.AUTH_BIOMETRIC_STRONG, -1);
+            SecretKey k = generate(AUTH_VALID_SECONDS, KeyProperties.AUTH_BIOMETRIC_STRONG, -1);
+            prefs(ctx).edit().putInt(PREF_KEY_LEVEL, 1).apply();
+            return k;
         } catch (Exception e) {
             tried.append("\n1:").append(describe(e));
         }
 
         // 2) 现代写法：允许设备密码兜底
         try {
-            return generate(AUTH_VALID_SECONDS,
+            SecretKey k = generate(AUTH_VALID_SECONDS,
                     KeyProperties.AUTH_BIOMETRIC_STRONG
                             | KeyProperties.AUTH_DEVICE_CREDENTIAL, -1);
+            prefs(ctx).edit().putInt(PREF_KEY_LEVEL, 2).apply();
+            return k;
         } catch (Exception e) {
             tried.append("\n2:").append(describe(e));
         }
 
         // 3) 老写法：setUserAuthenticationValidityDurationSeconds
         try {
-            return generateLegacy(AUTH_VALID_SECONDS, -1);
+            SecretKey k = generateLegacy(AUTH_VALID_SECONDS, -1);
+            prefs(ctx).edit().putInt(PREF_KEY_LEVEL, 3).apply();
+            return k;
         } catch (Exception e) {
             tried.append("\n3:").append(describe(e));
         }
 
         // 4) 最宽：每次用都要重新验证（时长 0），老写法
         try {
-            return generateLegacy(-1, -1);
+            SecretKey k = generateLegacy(-1, -1);
+            prefs(ctx).edit().putInt(PREF_KEY_LEVEL, 4).apply();
+            return k;
         } catch (Exception e) {
             tried.append("\n4:").append(describe(e));
-        }
-
-        // 5) 完全不要求用户认证 —— 最后的兜底。
-        //    安全性降一档（不再强制指纹才能解密），但至少功能能用，
-        //    界面会明确告诉用户这个降级。
-        try {
-            return generateNoAuth();
-        } catch (Exception e) {
-            tried.append("\n5:").append(describe(e));
         }
 
         lastError = tried.toString().trim();
@@ -476,20 +496,6 @@ public final class BiometricVault {
 
         // 统一用 0：每次使用都要认证
         b.setUserAuthenticationValidityDurationSeconds(0);
-        kg.init(b.build());
-        return kg.generateKey();
-    }
-
-    /** 兜底：不绑用户认证。功能能用，安全性靠单独的开关提示告知用户 */
-    private static SecretKey generateNoAuth() throws Exception {
-        KeyGenerator kg = KeyGenerator.getInstance(
-                KeyProperties.KEY_ALGORITHM_AES, KEYSTORE);
-        KeyGenParameterSpec.Builder b = new KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256);
         kg.init(b.build());
         return kg.generateKey();
     }

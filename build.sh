@@ -6,14 +6,16 @@ cd "$(dirname "$0")"
 # ---------------- 版本号 ----------------
 # 只有 AndroidManifest.xml 里的 versionName 是「唯一真相源」。
 # versionCode 由它自动算出来，不用手动维护两个数。
+# （Manifest 里也写了一份当前 versionCode，是为了不用本脚本打包时
+#   不会打出 code=1 的包；--bump 成功后脚本会把新 code 一并写回。）
 #
-# 算法规矩：major * 1000000 + minor * 10000 + patch
+# 算法规矩：major * 1000000 + minor * 10000 + patch * 100
 #   1.0.0  -> 1000000
-#   1.0.1  -> 1000001
-#   1.0.10 -> 1000010
+#   1.0.1  -> 1000100
+#   1.0.10 -> 1001000
 #   1.1.0  -> 1010000
 #
-# 这样保证 versionCode 永远单调递增（系统靠它判断是不是升级），
+# 每一位都 < 100 时 versionCode 严格单调递增（系统靠它判断是不是升级），
 # 而且跟 versionName 一一对应，不会出现「名字改了码没改」的情况。
 # 用法：
 #   bash build.sh          按当前 versionName 构建
@@ -57,11 +59,11 @@ V_PATCH=$(echo "$VERSION_NAME" | cut -d. -f3)
 [ -z "$V_PATCH" ] && V_PATCH=0
 # versionCode 必须严格单调递增，且能和十进制版本号对上：
 #   1.0.0 -> 1000000
-#   1.0.9 -> 1000009
-#   1.1.0 -> 1000100     ← 比 1.0.9 大，符合十进制直觉
-#   1.9.9 -> 1000909
+#   1.0.9 -> 1000900
+#   1.1.0 -> 1010000     ← 比 1.0.9 大
+#   1.9.9 -> 1090900
 #   2.0.0 -> 2000000
-# 也就是每个位按 100 进制进位，而不是 10000。
+# 公式：major * 1000000 + minor * 10000 + patch * 100（每一位 < 100 才成立）。
 VERSION_CODE=$(( V_MAJOR * 1000000 + V_MINOR * 10000 + V_PATCH * 100 ))
 echo "版本 $VERSION_NAME (code $VERSION_CODE)"
 
@@ -106,7 +108,17 @@ if [ -z "$KS" ]; then
     echo "            -alias kemi -keyalg RSA -keysize 2048 -validity 10000"
     exit 1
 fi
-KSPASS="${KSPASS:-kemi2026}"
+# 签名口令：只从环境变量 KSPASS 或仓库外的 ~/.kemi_pass（权限 600）读。
+# **脚本里绝不写默认值**——口令进仓库等于把签名钥匙贴在门上。
+if [ -z "$KSPASS" ] && [ -f "$HOME/.kemi_pass" ]; then
+  KSPASS="$(head -n 1 "$HOME/.kemi_pass" | tr -d '\r\n')"
+fi
+if [ -z "$KSPASS" ]; then
+  echo "缺签名口令，二选一："
+  echo "  A. export KSPASS='你的口令'"
+  echo "  B. 把口令写进 ~/.kemi_pass 并 chmod 600 ~/.kemi_pass"
+  exit 1
+fi
 
 echo "=== 1/7 清理 ==="
 rm -rf build/all-classes build/apk build/gen
@@ -166,7 +178,9 @@ echo
 if [ -n "$BUMP_PENDING" ]; then
   OLD_NAME=$(grep -oP 'android:versionName="\K[^"]+' AndroidManifest.xml | head -1)
   sed -i "s|android:versionName=\"$OLD_NAME\"|android:versionName=\"$BUMP_PENDING\"|" AndroidManifest.xml
-  echo "版本号已提交: $OLD_NAME -> $BUMP_PENDING"
+  # versionCode 也同步写回，保持 Manifest 里那份是真的（不用本脚本打包时不至于打出 code=1）
+  sed -i "s|android:versionCode=\"[0-9]*\"|android:versionCode=\"$VERSION_CODE\"|" AndroidManifest.xml
+  echo "版本号已提交: $OLD_NAME -> $BUMP_PENDING (code $VERSION_CODE)"
 fi
 
 echo "构建成功  v$VERSION_NAME (code $VERSION_CODE)"

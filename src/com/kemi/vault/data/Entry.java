@@ -43,6 +43,12 @@ public final class Entry {
     public String password = "";
     /** TOTP 密钥，Base32；有了它就能直接出动态码 */
     public String totpSecret = "";
+    /** TOTP 哈希算法：SHA1 / SHA256 / SHA512（格式 v2 起才有，老数据默认 SHA1） */
+    public String totpAlgo = "SHA1";
+    /** TOTP 位数（格式 v2 起才有，老数据默认 6） */
+    public int totpDigits = 6;
+    /** TOTP 周期秒数（格式 v2 起才有，老数据默认 30） */
+    public int totpPeriod = 30;
     /** 备注：密保问题答案之类 */
     public String notes = "";
     /** 自定义键值对，装那些奇怪的额外字段 */
@@ -147,35 +153,108 @@ public final class Entry {
         updatedAt = System.currentTimeMillis();
     }
 
-    /** 序列化到字节流，字段顺序固定 */
+    /**
+     * 写一个字符串：4 字节长度 + UTF-8 原始字节。
+     *
+     * 格式 v2 起不用 writeUTF——它有 65535 字节上限，长备注、
+     * 粘了大段文本的自定义字段会直接抛 UTFDataFormatException，
+     * 整个保存失败。这里只留一个足够大的 sanity 上限防坏数据。
+     */
+    private static final int MAX_STR_BYTES = 16 * 1024 * 1024;
+
+    private static void writeStr(DataOutputStream out, String s) throws Exception {
+        byte[] b = nz(s).getBytes(StandardCharsets.UTF_8);
+        out.writeInt(b.length);
+        out.write(b);
+    }
+
+    private static String readStr(DataInputStream in) throws Exception {
+        int len = in.readInt();
+        if (len < 0 || len > MAX_STR_BYTES) throw new IllegalArgumentException("字符串长度异常");
+        byte[] b = new byte[len];
+        in.readFully(b);
+        return new String(b, StandardCharsets.UTF_8);
+    }
+
+    /** 序列化到字节流（格式 v2），字段顺序固定 */
     public void write(DataOutputStream out) throws Exception {
-        out.writeUTF(id);
-        out.writeUTF(nz(title));
+        writeStr(out, id);
+        writeStr(out, title);
         out.writeInt(type);
         out.writeInt(urls.size());
-        for (String u : urls) out.writeUTF(nz(u));
-        out.writeUTF(nz(username));
-        out.writeUTF(nz(email));
-        out.writeUTF(nz(phone));
-        out.writeUTF(nz(password));
-        out.writeUTF(nz(totpSecret));
-        out.writeUTF(nz(notes));
+        for (String u : urls) writeStr(out, u);
+        writeStr(out, username);
+        writeStr(out, email);
+        writeStr(out, phone);
+        writeStr(out, password);
+        writeStr(out, totpSecret);
+        writeStr(out, totpAlgo);
+        out.writeInt(totpDigits);
+        out.writeInt(totpPeriod);
+        writeStr(out, notes);
         out.writeInt(custom.size());
         for (Map.Entry<String, String> e : custom.entrySet()) {
-            out.writeUTF(nz(e.getKey()));
-            out.writeUTF(nz(e.getValue()));
+            writeStr(out, e.getKey());
+            writeStr(out, e.getValue());
         }
         out.writeInt(history.size());
         for (PasswordHistory h : history) {
-            out.writeUTF(nz(h == null ? "" : h.password));
+            writeStr(out, h == null ? "" : h.password);
             out.writeLong(h == null ? 0L : h.changedAt);
         }
         out.writeLong(createdAt);
         out.writeLong(updatedAt);
     }
 
-    /** 从字节流读回一条 */
-    public static Entry read(DataInputStream in) throws Exception {
+    /** 从字节流读回一条（按整库格式版本分发） */
+    public static Entry read(DataInputStream in, int fmt) throws Exception {
+        return fmt >= 2 ? readV2(in) : readV1(in);
+    }
+
+    /** 格式 v2 的读法：长度前缀字符串 + TOTP 参数 */
+    private static Entry readV2(DataInputStream in) throws Exception {
+        Entry e = new Entry();
+        e.id = readStr(in);
+        e.title = readStr(in);
+        e.type = in.readInt();
+        int urlCount = in.readInt();
+        if (urlCount < 0 || urlCount > 1000) throw new IllegalArgumentException("网址数量异常");
+        e.urls.clear();
+        for (int i = 0; i < urlCount; i++) e.urls.add(readStr(in));
+        e.username = readStr(in);
+        e.email = readStr(in);
+        e.phone = readStr(in);
+        e.password = readStr(in);
+        e.totpSecret = readStr(in);
+        e.totpAlgo = readStr(in);
+        if (e.totpAlgo == null || e.totpAlgo.isEmpty()) e.totpAlgo = "SHA1";
+        e.totpDigits = in.readInt();
+        if (e.totpDigits < 6 || e.totpDigits > 8) e.totpDigits = 6;
+        e.totpPeriod = in.readInt();
+        if (e.totpPeriod <= 0 || e.totpPeriod > 300) e.totpPeriod = 30;
+        e.notes = readStr(in);
+        int customCount = in.readInt();
+        if (customCount < 0 || customCount > 1000) throw new IllegalArgumentException("自定义字段数量异常");
+        e.custom.clear();
+        for (int i = 0; i < customCount; i++) {
+            e.custom.put(readStr(in), readStr(in));
+        }
+        int histCount = in.readInt();
+        if (histCount < 0 || histCount > 1000) throw new IllegalArgumentException("历史数量异常");
+        e.history.clear();
+        for (int i = 0; i < histCount; i++) {
+            PasswordHistory h = new PasswordHistory();
+            h.password = readStr(in);
+            h.changedAt = in.readLong();
+            e.history.add(h);
+        }
+        e.createdAt = in.readLong();
+        e.updatedAt = in.readLong();
+        return e;
+    }
+
+    /** 格式 v1 的读法（writeUTF），只为读老库保留，TOTP 参数取默认 */
+    private static Entry readV1(DataInputStream in) throws Exception {
         Entry e = new Entry();
         e.id = in.readUTF();
         e.title = in.readUTF();
@@ -222,6 +301,9 @@ public final class Entry {
         e.phone = phone;
         e.password = password;
         e.totpSecret = totpSecret;
+        e.totpAlgo = totpAlgo;
+        e.totpDigits = totpDigits;
+        e.totpPeriod = totpPeriod;
         e.notes = notes;
         e.custom = new LinkedHashMap<>(custom);
         e.history = new ArrayList<>();
@@ -248,21 +330,22 @@ public final class Entry {
         return bos.toByteArray();
     }
 
-    /** 反序列化整个条目列表 */
+    /** 反序列化整个条目列表。v1（writeUTF、无 TOTP 参数）和 v2 都能读 */
     public static List<Entry> deserializeAll(byte[] data) throws Exception {
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(data));
         int fmt = in.readInt();
-        if (fmt != VaultFormat.ENTRY_FORMAT_VERSION) {
+        if (fmt != 1 && fmt != VaultFormat.ENTRY_FORMAT_VERSION) {
             throw new IllegalArgumentException("条目数据版本不支持：" + fmt);
         }
         int count = in.readInt();
         if (count < 0 || count > 100_000) throw new IllegalArgumentException("条目数量异常");
         List<Entry> list = new ArrayList<>(count);
-        for (int i = 0; i < count; i++) list.add(Entry.read(in));
+        for (int i = 0; i < count; i++) list.add(Entry.read(in, fmt));
         return list;
     }
 
     private static final class VaultFormat {
-        static final int ENTRY_FORMAT_VERSION = 1;
+        /** v2：长度前缀字符串（去掉 writeUTF 的 64KB 上限）+ TOTP 算法/位数/周期 */
+        static final int ENTRY_FORMAT_VERSION = 2;
     }
 }

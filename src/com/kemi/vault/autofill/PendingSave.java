@@ -2,12 +2,26 @@ package com.kemi.vault.autofill;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
+import android.util.Log;
+
+import com.kemi.vault.crypto.Crypto;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.security.KeyStore;
 import java.util.ArrayList;
 import java.util.List;
+
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
 
 /**
  * 待确认的自动保存。
@@ -15,18 +29,35 @@ import java.util.List;
  * 系统回调 onSaveRequest 时，本鱼不能当场弹确认框（面板盖在别人应用上），
  * 也不能不问就存（可能是打错的密码）。所以先搁这儿，
  * 等用户下次打开可密时再问一句。
+ *
+ * 落盘格式（1.7.5 起）：账号密码先序列化成字节，再用 Android Keystore 里
+ * 一把独立密钥（alias kemi_pending_key）做 AES-256-GCM 加密，Base64 后
+ * 才写 SharedPreferences。以前这里是明文 JSON——对密码箱是设计级倒退，
+ * 这次改掉。老版本的明文数据会在第一次读取时自动迁移成加密格式，
+ * 迁完即删明文。
+ *
+ * 这把密钥不绑生物认证：Autofill 服务在库锁着的时候也要能写暂存，
+ * 没法要求用户先验指纹。它防的是「暂存文件被单独拷走/被备份读走」，
+ * 密钥留在 Keystore 里不随文件走。
  */
 public class PendingSave {
 
+    private static final String TAG = "KemiPending";
     private static final String FILE = "pending_save";
-    private static final String KEY = "items";
+    /** 老版本的明文 key，只用于一次性迁移，迁完删除 */
+    private static final String KEY_LEGACY = "items";
+    /** 加密后的 key */
+    private static final String KEY_ENC = "items_enc";
+    private static final String KEY_ALIAS = "kemi_pending_key";
     /** 最多攒这么多，太多说明用户根本没在管，别无限堆 */
     private static final int MAX = 20;
 
     private final SharedPreferences sp;
+    private final Context appCtx;
 
     public PendingSave(Context ctx) {
-        sp = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE);
+        appCtx = ctx.getApplicationContext();
+        sp = appCtx.getSharedPreferences(FILE, Context.MODE_PRIVATE);
     }
 
     /** 一条待确认记录 */
@@ -63,9 +94,37 @@ public class PendingSave {
     }
 
     public List<Item> all() {
+        String enc = sp.getString(KEY_ENC, null);
+        if (enc != null) {
+            try {
+                byte[] blob = Base64.decode(enc, Base64.NO_WRAP);
+                byte[] plain = Crypto.decrypt(getOrCreateKey(), blob);
+                try {
+                    return itemsFromBytes(plain);
+                } finally {
+                    Crypto.wipe(plain);
+                }
+            } catch (Exception e) {
+                // 密钥没了/数据坏了：这批暂存解不开，清掉重来，别一直报错
+                Log.w(TAG, "暂存解密失败，清掉重来：" + e.getClass().getSimpleName());
+                sp.edit().remove(KEY_ENC).apply();
+                return new ArrayList<>();
+            }
+        }
+
+        // 老版本明文：读出来 → 立刻加密重存 → 删明文
+        String legacy = sp.getString(KEY_LEGACY, null);
+        if (legacy != null) {
+            List<Item> items = parseLegacyJson(legacy);
+            persist(items);
+            return items;
+        }
+        return new ArrayList<>();
+    }
+
+    /** 解析老版本的明文 JSON（只为迁移保留） */
+    private List<Item> parseLegacyJson(String raw) {
         List<Item> out = new ArrayList<>();
-        String raw = sp.getString(KEY, null);
-        if (raw == null) return out;
         try {
             JSONArray arr = new JSONArray(raw);
             for (int i = 0; i < arr.length(); i++) {
@@ -80,7 +139,8 @@ public class PendingSave {
                 it.capturedAt = o.optLong("at", 0);
                 out.add(it);
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            Log.w(TAG, "老暂存解析失败：" + e.getClass().getSimpleName());
         }
         return out;
     }
@@ -130,7 +190,7 @@ public class PendingSave {
     }
 
     public void clear() {
-        sp.edit().remove(KEY).apply();
+        sp.edit().remove(KEY_ENC).remove(KEY_LEGACY).apply();
     }
 
     public int count() {
@@ -139,21 +199,82 @@ public class PendingSave {
 
     private void persist(List<Item> list) {
         try {
-            JSONArray arr = new JSONArray();
-            for (Item it : list) {
-                JSONObject o = new JSONObject();
-                o.put("t", nz(it.title));
-                o.put("u", nz(it.url));
-                o.put("n", nz(it.username));
-                o.put("p", nz(it.password));
-                o.put("e", nz(it.email));
-                o.put("m", nz(it.phone));
-                o.put("at", it.capturedAt);
-                arr.put(o);
+            byte[] plain = itemsToBytes(list);
+            byte[] blob;
+            try {
+                blob = Crypto.encrypt(getOrCreateKey(), plain);
+            } finally {
+                Crypto.wipe(plain);
             }
-            sp.edit().putString(KEY, arr.toString()).apply();
-        } catch (Exception ignored) {
+            sp.edit()
+                    .putString(KEY_ENC, Base64.encodeToString(blob, Base64.NO_WRAP))
+                    .remove(KEY_LEGACY)
+                    .apply();
+        } catch (Exception e) {
+            // 只记异常类名，绝不把内容打进日志
+            Log.w(TAG, "暂存写入失败：" + e.getClass().getSimpleName());
         }
+    }
+
+    // ---------------- 序列化（纯 Java，单测直接测这层） ----------------
+
+    /** 条目列表 -> 字节：count + 每项 6 个 writeUTF + capturedAt */
+    public static byte[] itemsToBytes(List<Item> list) throws Exception {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(bos);
+        out.writeInt(list.size());
+        for (Item it : list) {
+            out.writeUTF(nz(it.title));
+            out.writeUTF(nz(it.url));
+            out.writeUTF(nz(it.username));
+            out.writeUTF(nz(it.password));
+            out.writeUTF(nz(it.email));
+            out.writeUTF(nz(it.phone));
+            out.writeLong(it.capturedAt);
+        }
+        out.flush();
+        return bos.toByteArray();
+    }
+
+    /** 字节 -> 条目列表，itemsToBytes 的逆操作 */
+    public static List<Item> itemsFromBytes(byte[] data) throws Exception {
+        List<Item> out = new ArrayList<>();
+        DataInputStream in = new DataInputStream(new ByteArrayInputStream(data));
+        int count = in.readInt();
+        if (count < 0 || count > 1000) throw new IllegalArgumentException("暂存条数异常");
+        for (int i = 0; i < count; i++) {
+            Item it = new Item();
+            it.title = in.readUTF();
+            it.url = in.readUTF();
+            it.username = in.readUTF();
+            it.password = in.readUTF();
+            it.email = in.readUTF();
+            it.phone = in.readUTF();
+            it.capturedAt = in.readLong();
+            out.add(it);
+        }
+        return out;
+    }
+
+    // ---------------- Keystore 密钥 ----------------
+
+    /** 取暂存加密密钥，没有就建一把。不绑用户认证，理由见类注释 */
+    private SecretKey getOrCreateKey() throws Exception {
+        KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+        ks.load(null);
+        java.security.Key k = ks.getKey(KEY_ALIAS, null);
+        if (k instanceof SecretKey) return (SecretKey) k;
+
+        KeyGenerator kg = KeyGenerator.getInstance(
+                KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        kg.init(new KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build());
+        return kg.generateKey();
     }
 
     private static String nz(String s) {

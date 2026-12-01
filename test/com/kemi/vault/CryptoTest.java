@@ -39,6 +39,17 @@ public class CryptoTest {
                 Crypto.deriveKey("错密码".toCharArray(), salt, ITER).getEncoded()));
         System.out.println("  派生耗时 " + cost + "ms（正式 310000 次约 " + (cost * 310 / 100) + "ms）");
 
+        // 已知向量（跨实现一致性）：固定盐 0x00..0x1F + 上面的中文测试密码 + 100000 次。
+        // 期望值由桌面 SunJCE 实跑得到，并与 Python hashlib.pbkdf2_hmac(UTF-8 编码)
+        // 独立实现核对一致——证明本实现把密码字符按 UTF-8 编码。
+        // 哪天换了派生编码（比如真机 Conscrypt 行为不同），这条会立刻红，
+        // 提醒「整库打不开」级别的兼容事故。**改 deriveKey 前先想清楚这条。**
+        byte[] fixedSalt = new byte[32];
+        for (int i = 0; i < fixedSalt.length; i++) fixedSalt[i] = (byte) i;
+        String vecHex = Crypto.hex(Crypto.deriveKey(PWD, fixedSalt, ITER).getEncoded());
+        check("PBKDF2 已知向量（UTF-8 编码，跨实现核对过）",
+            "fbad27e44087682307d9316cae830361d2e7ee3d0988e09922b8f2d144d45953".equals(vecHex));
+
         System.out.println("== 2. 加解密往返 ==");
         String plain = "阿里云控制台 账号 admin 密码 k#9Vx!mQ2$Lp7Rt";
         byte[] blob = Crypto.encrypt(k1, plain.getBytes("UTF-8"));

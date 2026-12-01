@@ -45,6 +45,23 @@ public final class Totp {
         return out.toByteArray();
     }
 
+    /** 算法名（Entry 里存的就是这几个字符串） */
+    public static final String ALGO_SHA1 = "SHA1";
+    public static final String ALGO_SHA256 = "SHA256";
+    public static final String ALGO_SHA512 = "SHA512";
+
+    /** 把算法名翻译成 JCE 的 Mac 名；不认识的一律按 SHA1 */
+    public static String macName(String algo) {
+        if (ALGO_SHA256.equals(algo)) return "HmacSHA256";
+        if (ALGO_SHA512.equals(algo)) return "HmacSHA512";
+        return "HmacSHA1";
+    }
+
+    /** 算法名是否合法 */
+    public static boolean isKnownAlgo(String algo) {
+        return ALGO_SHA1.equals(algo) || ALGO_SHA256.equals(algo) || ALGO_SHA512.equals(algo);
+    }
+
     /**
      * 计算某个时刻的动态码。
      *
@@ -55,8 +72,20 @@ public final class Totp {
      */
     public static String generate(String secretBase32, long timeMillis,
                                   int digits, int period) throws Exception {
+        return generate(secretBase32, timeMillis, digits, period, ALGO_SHA1);
+    }
+
+    /**
+     * 带算法的版本。用 SHA256/SHA512 的站点（部分银行、Steam 类）靠这个。
+     *
+     * 位数上限收到 8：以前 clamp 到 10，但取模用的是 (int) Math.pow(10, digits)，
+     * 10^10 超出 int 范围会溢出成错数，码必然算错。现在取模全程用 long，
+     * 并把上限收回 RFC 常用的 8。
+     */
+    public static String generate(String secretBase32, long timeMillis,
+                                  int digits, int period, String algo) throws Exception {
         if (digits < 6) digits = 6;
-        if (digits > 10) digits = 10;
+        if (digits > 8) digits = 8;
         if (period <= 0) period = 30;
 
         byte[] key = base32Decode(secretBase32);
@@ -71,20 +100,23 @@ public final class Totp {
             c >>= 8;
         }
 
-        Mac mac = Mac.getInstance("HmacSHA1");
-        mac.init(new SecretKeySpec(key, "HmacSHA1"));
+        String macAlgo = macName(algo);
+        Mac mac = Mac.getInstance(macAlgo);
+        mac.init(new SecretKeySpec(key, macAlgo));
         byte[] hash = mac.doFinal(data);
 
         // 动态截断（RFC 4226 第 5.3 节）
         int offset = hash[hash.length - 1] & 0x0F;
-        int binary =
-                ((hash[offset] & 0x7F) << 24) |
-                ((hash[offset + 1] & 0xFF) << 16) |
-                ((hash[offset + 2] & 0xFF) << 8) |
+        long binary =
+                ((long) (hash[offset] & 0x7F) << 24) |
+                ((long) (hash[offset + 1] & 0xFF) << 16) |
+                ((long) (hash[offset + 2] & 0xFF) << 8) |
                 (hash[offset + 3] & 0xFF);
 
-        int otp = binary % (int) Math.pow(10, digits);
-        String s = Integer.toString(otp);
+        long mod = 1;
+        for (int i = 0; i < digits; i++) mod *= 10L;
+        long otp = binary % mod;
+        String s = Long.toString(otp);
         while (s.length() < digits) s = "0" + s;
         return s;
     }
@@ -112,6 +144,99 @@ public final class Totp {
         if (code.length() == 6) return code.substring(0, 3) + " " + code.substring(3);
         if (code.length() == 8) return code.substring(0, 4) + " " + code.substring(4);
         return code;
+    }
+
+    /** otpauth:// 链接拆出来的参数 */
+    public static final class OtpAuth {
+        public String secret = "";
+        public String algo = ALGO_SHA1;
+        public int digits = 6;
+        public int period = 30;
+        /** 标签（发行方:账号），给界面提示用 */
+        public String label = "";
+    }
+
+    /**
+     * 解析 otpauth://totp/... 链接。
+     *
+     * 用户从网站复制到的往往是整条链接：
+     *   otpauth://totp/GitHub:me?secret=XXXX&issuer=GitHub&algorithm=SHA256&digits=8&period=30
+     * 以前只能把 secret 手抠出来。现在整条粘进来就能拆。
+     * 解析不了返回 null。
+     */
+    public static OtpAuth parseOtpAuth(String text) {
+        if (text == null) return null;
+        String s = text.trim();
+        if (!s.toLowerCase(java.util.Locale.ROOT).startsWith("otpauth://")) return null;
+
+        try {
+            OtpAuth out = new OtpAuth();
+
+            // 标签：otpauth://totp/<label>?<params>
+            int labelStart = s.indexOf("://") + 3;
+            int slash = s.indexOf('/', labelStart);
+            int q = s.indexOf('?');
+            if (slash >= 0 && (q < 0 || slash < q)) {
+                out.label = urlDecode(s.substring(slash + 1, q < 0 ? s.length() : q));
+            }
+
+            if (q >= 0) {
+                String query = s.substring(q + 1);
+                for (String pair : query.split("&")) {
+                    int eq = pair.indexOf('=');
+                    if (eq < 0) continue;
+                    String k = pair.substring(0, eq).trim().toLowerCase(java.util.Locale.ROOT);
+                    String v = urlDecode(pair.substring(eq + 1).trim());
+                    switch (k) {
+                        case "secret":
+                            out.secret = v.replace(" ", "");
+                            break;
+                        case "algorithm": {
+                            String a = v.toUpperCase(java.util.Locale.ROOT);
+                            if (isKnownAlgo(a)) out.algo = a;
+                            break;
+                        }
+                        case "digits": {
+                            int d = Integer.parseInt(v);
+                            if (d >= 6 && d <= 8) out.digits = d;
+                            break;
+                        }
+                        case "period": {
+                            int p = Integer.parseInt(v);
+                            if (p > 0 && p <= 300) out.period = p;
+                            break;
+                        }
+                        default:
+                            break;
+                    }
+                }
+            }
+            if (out.secret.isEmpty() || !isValidSecret(out.secret)) return null;
+            return out;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 最小限度的 URL 解码（%XX + 加号转空格），够拆 otpauth 参数用 */
+    private static String urlDecode(String s) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '+') {
+                sb.append(' ');
+            } else if (c == '%' && i + 2 < s.length()) {
+                try {
+                    sb.append((char) Integer.parseInt(s.substring(i + 1, i + 3), 16));
+                    i += 2;
+                } catch (Exception e) {
+                    sb.append(c);
+                }
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
     }
 
     /** 校验用户输入的 Base32 密钥是否可用 */

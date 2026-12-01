@@ -37,6 +37,9 @@ public class UnlockActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // 主密码输入页不许截图/进最近任务缩略图
+        getWindow().setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE,
+                android.view.WindowManager.LayoutParams.FLAG_SECURE);
         isCreating = !VaultStore.exists(this);
         buildUi();
     }
@@ -219,6 +222,15 @@ public class UnlockActivity extends Activity {
     private void onAction() {
         errorView.setVisibility(View.GONE);
 
+        // 解锁失败限流：连错 5 次起递增等待，等待没到不许再试
+        if (!isCreating) {
+            int wait = Prefs.unlockWaitSeconds(this);
+            if (wait > 0) {
+                showError("密码连错太多次，等 " + wait + " 秒再试");
+                return;
+            }
+        }
+
         String pw = pwInput.getText().toString();
         if (pw.isEmpty()) {
             showError("先输入主密码");
@@ -246,22 +258,38 @@ public class UnlockActivity extends Activity {
     }
 
     private void createVault(char[] pw) {
-        try {
-            Vault v = Vault.create(pw.clone());
-            byte[] bytes = v.toFileBytes();
-            VaultStore.write(this, bytes);
-            App.get().setVault(v);
+        // PBKDF2 31 万次在主线程跑会卡 0.5~1 秒，和 openVault 一样走后台线程
+        actionButton.setText("正在创建…");
+        actionButton.setEnabled(false);
 
-            // 创建库这里**不再自动托管给指纹**。
-            // 原因：托管必须先过指纹认证（密钥要求），
-            // 刚设完密码就弹一个指纹框太唐突，也容易让人懵。
-            // 需要的话去 设置 → 安全 → 指纹解锁 里开，那边有完整说明。
-            goToMain();
-        } catch (Exception e) {
-            showError("创建失败：" + e.getMessage());
-        } finally {
-            com.kemi.vault.crypto.Crypto.wipe(pw);
-        }
+        new Thread(() -> {
+            Exception err = null;
+            try {
+                Vault v = Vault.create(pw.clone());
+                byte[] bytes = v.toFileBytes();
+                VaultStore.write(this, bytes);
+                App.get().setVault(v);
+            } catch (Exception e) {
+                err = e;
+            } finally {
+                com.kemi.vault.crypto.Crypto.wipe(pw);
+            }
+
+            final Exception finalErr = err;
+            runOnUiThread(() -> {
+                actionButton.setText("创建保险库");
+                actionButton.setEnabled(true);
+                if (finalErr == null) {
+                    // 创建库这里**不再自动托管给指纹**。
+                    // 原因：托管必须先过指纹认证（密钥要求），
+                    // 刚设完密码就弹一个指纹框太唐突，也容易让人懵。
+                    // 需要的话去 设置 → 安全 → 指纹解锁 里开，那边有完整说明。
+                    goToMain();
+                } else {
+                    showError("创建失败：" + finalErr.getMessage());
+                }
+            });
+        }).start();
     }
 
     private void openVault(char[] pw) {
@@ -270,12 +298,27 @@ public class UnlockActivity extends Activity {
 
         new Thread(() -> {
             Exception err = null;
+            boolean recovered = false;
             try {
                 byte[] bytes = VaultStore.read(UnlockActivity.this);
                 if (bytes == null) {
                     throw new Exception("找不到库文件");
                 }
-                Vault v = Vault.open(bytes, pw);
+                Vault v;
+                try {
+                    v = Vault.open(bytes, pw);
+                } catch (Vault.WrongPasswordException e) {
+                    // 能解析、解不开 = 密码错（或文件被篡改），不回退：
+                    // .bak 是上一次写入的版本，密码可能已经不一样了，
+                    // 拿它试只会把「密码不对」搅成别的错。
+                    throw e;
+                } catch (Exception parseErr) {
+                    // 主库解析都过不去（损坏/写一半）：回退上次的 .bak
+                    byte[] bak = VaultStore.readBackup(UnlockActivity.this);
+                    if (bak == null) throw parseErr;
+                    v = Vault.open(bak, pw);
+                    recovered = true;
+                }
                 App.get().setVault(v);
             } catch (Vault.WrongPasswordException e) {
                 err = e;
@@ -286,13 +329,24 @@ public class UnlockActivity extends Activity {
             }
 
             final Exception finalErr = err;
+            final boolean finalRecovered = recovered;
             runOnUiThread(() -> {
                 actionButton.setText("解锁");
                 actionButton.setEnabled(true);
                 if (finalErr == null) {
+                    Prefs.resetUnlockFails(UnlockActivity.this);
+                    if (finalRecovered) {
+                        android.widget.Toast.makeText(UnlockActivity.this,
+                                "主库文件损坏，已用上次的备份打开",
+                                android.widget.Toast.LENGTH_LONG).show();
+                    }
                     goToMain();
                 } else if (finalErr instanceof Vault.WrongPasswordException) {
-                    showError("主密码不对");
+                    Prefs.recordUnlockFail(UnlockActivity.this);
+                    int left = Prefs.unlockWaitSeconds(UnlockActivity.this);
+                    showError(left > 0
+                            ? "主密码不对。连错太多次，等 " + left + " 秒再试"
+                            : "主密码不对");
                     pwInput.setText("");
                 } else {
                     showError("打不开：" + finalErr.getMessage());

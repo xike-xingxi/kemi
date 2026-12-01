@@ -97,6 +97,46 @@ public final class Prefs {
         sp(c).edit().putInt("wallpaper", kind).apply();
     }
 
+    // ---------------- 解锁失败限流 ----------------
+    //
+    // PBKDF2 本身约 0.5 秒是第一层刹车；这里再记连续失败次数，
+    // 解锁页据此做递增等待，抬高「借到手机连猜」的门槛。
+
+    /** 连续输错主密码的次数（成功一次清零） */
+    public static int getUnlockFailCount(Context c) {
+        return sp(c).getInt("unlockFailCount", 0);
+    }
+
+    /** 最近一次输错的时间戳（毫秒） */
+    public static long getUnlockFailAt(Context c) {
+        return sp(c).getLong("unlockFailAt", 0L);
+    }
+
+    public static void recordUnlockFail(Context c) {
+        sp(c).edit()
+                .putInt("unlockFailCount", getUnlockFailCount(c) + 1)
+                .putLong("unlockFailAt", System.currentTimeMillis())
+                .apply();
+    }
+
+    public static void resetUnlockFails(Context c) {
+        sp(c).edit().remove("unlockFailCount").remove("unlockFailAt").apply();
+    }
+
+    /**
+     * 现在还要等多少秒才能再试。连错不到 5 次不等待；
+     * 之后 2、4、8…秒递增，封顶 60 秒。
+     */
+    public static int unlockWaitSeconds(Context c) {
+        int n = getUnlockFailCount(c);
+        if (n < 5) return 0;
+        int wait = 1 << Math.min(n - 4, 6);   // 5 次起 2 秒，之后翻倍，最大 64
+        if (wait > 60) wait = 60;
+        long elapsed = (System.currentTimeMillis() - getUnlockFailAt(c)) / 1000L;
+        long left = wait - elapsed;
+        return left > 0 ? (int) left : 0;
+    }
+
     /** 上次导出/导入的目录提示 */
     public static String getLastDir(Context c) {
         return sp(c).getString("lastDir", null);

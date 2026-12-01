@@ -58,6 +58,12 @@ public class EditActivity extends Activity {
     private android.widget.CheckBox wechatCheck;
     private EditText passwordInput;
     private EditText totpInput;
+    /** TOTP 非默认参数时的一行小字提示（算法/位数/周期） */
+    private TextView totpParamsView;
+    /** 当前条目的 TOTP 参数，随 otpauth 粘贴或原条目带入 */
+    private String totpAlgo = "SHA1";
+    private int totpDigits = 6;
+    private int totpPeriod = 30;
     private EditText notesInput;
     private LinearLayout customContainer;
     private int type = Entry.TYPE_LOGIN;
@@ -91,6 +97,9 @@ public class EditActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // 编辑页全是明文凭据，不许截图/进最近任务缩略图
+        getWindow().setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE,
+                android.view.WindowManager.LayoutParams.FLAG_SECURE);
 
         entryId = getIntent().getStringExtra("entryId");
         isNew = entryId == null;
@@ -131,7 +140,88 @@ public class EditActivity extends Activity {
 
         buildUi();
         fillFromEntry();
+        // 旋转/被系统回收重建时，把上次没保存的输入恢复回来
+        if (savedInstanceState != null) restoreInputs(savedInstanceState);
         refreshFieldRow();
+    }
+
+    /**
+     * 保存界面输入，治「横竖屏一切/切后台被回收，整页白填」。
+     * 网址和自定义字段的内存列表由 TextWatcher 实时同步，直接序列化它们；
+     * 其余读输入框当前值。
+     */
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        if (titleInput == null) return;   // buildUi 还没跑完就被回收，没什么可存
+        out.putString("title", titleInput.getText().toString());
+        out.putString("username", usernameInput.getText().toString());
+        out.putString("email", emailInput.getText().toString());
+        out.putString("phone", phoneInput.getText().toString());
+        out.putString("qq", qqInput.getText().toString());
+        out.putString("wechat", wechatInput.getText().toString());
+        out.putString("password", passwordInput.getText().toString());
+        out.putString("totp", totpInput.getText().toString());
+        out.putString("notes", notesInput.getText().toString());
+        out.putBoolean("emailCheck", emailCheck.isChecked());
+        out.putBoolean("phoneCheck", phoneCheck.isChecked());
+        out.putBoolean("qqCheck", qqCheck.isChecked());
+        out.putBoolean("wechatCheck", wechatCheck.isChecked());
+        out.putStringArrayList("urls", new ArrayList<>(urls));
+        ArrayList<String> flat = new ArrayList<>();
+        for (String[] kv : customs) {
+            flat.add(kv[0]);
+            flat.add(kv[1]);
+        }
+        out.putStringArrayList("customs", flat);
+        out.putString("fieldId", fieldId);
+        out.putString("totpAlgo", totpAlgo);
+        out.putInt("totpDigits", totpDigits);
+        out.putInt("totpPeriod", totpPeriod);
+    }
+
+    /** onSaveInstanceState 的逆操作，在 fillFromEntry 之后覆盖输入框 */
+    private void restoreInputs(Bundle b) {
+        titleInput.setText(b.getString("title", ""));
+        usernameInput.setText(b.getString("username", ""));
+        emailInput.setText(b.getString("email", ""));
+        phoneInput.setText(b.getString("phone", ""));
+        qqInput.setText(b.getString("qq", ""));
+        wechatInput.setText(b.getString("wechat", ""));
+        passwordInput.setText(b.getString("password", ""));
+        totpInput.setText(b.getString("totp", ""));
+        notesInput.setText(b.getString("notes", ""));
+        emailCheck.setChecked(b.getBoolean("emailCheck", false));
+        phoneCheck.setChecked(b.getBoolean("phoneCheck", false));
+        qqCheck.setChecked(b.getBoolean("qqCheck", false));
+        wechatCheck.setChecked(b.getBoolean("wechatCheck", false));
+
+        ArrayList<String> savedUrls = b.getStringArrayList("urls");
+        if (savedUrls != null) {
+            urls.clear();
+            urls.addAll(savedUrls);
+            if (urls.isEmpty()) urls.add("");
+            if (urlBox != null) renderUrls(urlBox);
+        }
+        ArrayList<String> flat = b.getStringArrayList("customs");
+        if (flat != null) {
+            customs.clear();
+            for (int i = 0; i + 1 < flat.size(); i += 2) {
+                customs.add(new String[]{flat.get(i), flat.get(i + 1)});
+            }
+            renderCustoms();
+        }
+        String fid = b.getString("fieldId", null);
+        if (fid != null) {
+            fieldId = fid;
+            type = FieldStore.typeOfId(this, fid);
+        }
+        totpAlgo = b.getString("totpAlgo", "SHA1");
+        totpDigits = b.getInt("totpDigits", 6);
+        totpPeriod = b.getInt("totpPeriod", 30);
+        updateTotpParamsHint();
+        updateStrength(passwordInput.getText().toString());
+        refreshOtherAccounts();
     }
 
     /** 页根，onResume 里要重铺背景 */
@@ -319,8 +409,8 @@ public class EditActivity extends Activity {
                 Toast.makeText(this, "密码是空的", Toast.LENGTH_SHORT).show();
                 return;
             }
-            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            cm.setPrimaryClip(ClipData.newPlainText("密码", p));
+            // 以前这里复制完不安排清理，密码能在剪贴板躺一天；统一走 ClipboardUtil
+            com.kemi.vault.util.ClipboardUtil.copy(this, "密码", p);
             Toast.makeText(this, "已复制", Toast.LENGTH_SHORT).show();
         });
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
@@ -335,11 +425,16 @@ public class EditActivity extends Activity {
         root.addView(totpInput);
 
         TextView totpHint = Ui.text(this,
-            "阿里云、GitHub 这类站「两步验证」给的那串密钥填这里，以后直接出码，不用另装验证器。",
+            "阿里云、GitHub 这类站「两步验证」给的那串密钥填这里，以后直接出码，不用另装验证器。也可以整条粘 otpauth:// 链接，会自动拆出密钥和参数。",
             12f, Ui.TEXT_DIM);
         totpHint.setPadding(Ui.dp(this, 2), Ui.dp(this, 5), 0, 0);
         totpHint.setLineSpacing(0, 1.2f);
         root.addView(totpHint);
+
+        totpParamsView = Ui.text(this, "", 12f, Ui.ACCENT);
+        totpParamsView.setPadding(Ui.dp(this, 2), Ui.dp(this, 3), 0, 0);
+        totpParamsView.setVisibility(View.GONE);
+        root.addView(totpParamsView);
 
         // ---- 备注 ----
         root.addView(Ui.label(this, "备注"));
@@ -779,15 +874,17 @@ public class EditActivity extends Activity {
             ok++;
         }
 
-        try {
-            byte[] bytes = vault.toFileBytes();
-            com.kemi.vault.data.VaultStore.write(this, bytes);
-        } catch (Exception ex) {
-            toast("保存失败：" + ex.getMessage());
-            return;
-        }
-        toast("导进 " + ok + " 条");
-        finish();
+        final int okCount = ok;
+        com.kemi.vault.data.VaultSaver.saveAsync(this, vault,
+            new com.kemi.vault.data.VaultSaver.Done() {
+                @Override public void onSaved() {
+                    toast("导进 " + okCount + " 条");
+                    finish();
+                }
+                @Override public void onError(String msg) {
+                    toast("保存失败：" + msg);
+                }
+            });
     }
 
     /** 一句话提示 */
@@ -857,12 +954,8 @@ public class EditActivity extends Activity {
             cp.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
             Ui.pressable(cp);
             cp.setOnClickListener(x -> {
-                android.content.ClipboardManager cm = (android.content.ClipboardManager)
-                        getSystemService(android.content.Context.CLIPBOARD_SERVICE);
-                if (cm != null) {
-                    cm.setPrimaryClip(android.content.ClipData.newPlainText("密码", e.password));
-                    toast("已复制「" + sub + "」的密码");
-                }
+                com.kemi.vault.util.ClipboardUtil.copy(this, "密码", e.password);
+                toast("已复制「" + sub + "」的密码");
             });
             row.addView(cp);
 
@@ -1175,8 +1268,25 @@ public class EditActivity extends Activity {
         }
         passwordInput.setText(editing.password);
         totpInput.setText(editing.totpSecret);
+        totpAlgo = editing.totpAlgo == null ? "SHA1" : editing.totpAlgo;
+        totpDigits = editing.totpDigits;
+        totpPeriod = editing.totpPeriod;
+        updateTotpParamsHint();
         notesInput.setText(editing.notes);
         updateStrength(editing.password);
+    }
+
+    /** TOTP 参数非默认时显示一行小字，让用户知道这条用的是什么参数 */
+    private void updateTotpParamsHint() {
+        if (totpParamsView == null) return;
+        boolean nonDefault = !"SHA1".equals(totpAlgo) || totpDigits != 6 || totpPeriod != 30;
+        if (nonDefault) {
+            totpParamsView.setText("参数：" + totpAlgo + " · " + totpDigits
+                    + " 位 · " + totpPeriod + " 秒");
+            totpParamsView.setVisibility(View.VISIBLE);
+        } else {
+            totpParamsView.setVisibility(View.GONE);
+        }
     }
 
     private void updateStrength(String pw) {
@@ -1343,13 +1453,35 @@ public class EditActivity extends Activity {
             editing.changePassword(newPw);
         }
 
-        // TOTP 密钥校验
-        String totp = totpInput.getText().toString().trim();
+        // TOTP：整条 otpauth:// 链接粘进来就自动拆；普通密钥直接校验
+        String totpRaw = totpInput.getText().toString().trim();
+        String totp = totpRaw;
+        if (!totpRaw.isEmpty()
+                && totpRaw.toLowerCase(java.util.Locale.ROOT).startsWith("otpauth://")) {
+            Totp.OtpAuth parsed = Totp.parseOtpAuth(totpRaw);
+            if (parsed == null) {
+                Toast.makeText(this, "这个 otpauth 链接拆不出有效密钥，检查一下",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            totp = parsed.secret;
+            totpAlgo = parsed.algo;
+            totpDigits = parsed.digits;
+            totpPeriod = parsed.period;
+        } else if (!totpRaw.isEmpty() && !totpRaw.equals(editing.totpSecret)) {
+            // 手填了新密钥：参数回到默认，别把上一条的 SHA256/8 位误带过来
+            totpAlgo = "SHA1";
+            totpDigits = 6;
+            totpPeriod = 30;
+        }
         if (!totp.isEmpty() && !Totp.isValidSecret(totp)) {
             Toast.makeText(this, "动态验证码密钥格式不对，检查一下", Toast.LENGTH_LONG).show();
             return;
         }
         editing.totpSecret = totp;
+        editing.totpAlgo = totpAlgo;
+        editing.totpDigits = totpDigits;
+        editing.totpPeriod = totpPeriod;
 
         // 自定义字段：去掉空键
         editing.custom.clear();
@@ -1381,17 +1513,18 @@ public class EditActivity extends Activity {
 
         vault.save(editing);
 
-        // 落盘
-        try {
-            byte[] bytes = vault.toFileBytes();
-            com.kemi.vault.data.VaultStore.write(this, bytes);
-        } catch (Exception e) {
-            Toast.makeText(this, "保存到文件失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
-            return;
-        }
-
-        Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
-        finish();
+        // 落盘（统一走 VaultSaver，后台线程写）
+        com.kemi.vault.data.VaultSaver.saveAsync(this, vault,
+            new com.kemi.vault.data.VaultSaver.Done() {
+                @Override public void onSaved() {
+                    Toast.makeText(EditActivity.this, "已保存", Toast.LENGTH_SHORT).show();
+                    finish();
+                }
+                @Override public void onError(String msg) {
+                    Toast.makeText(EditActivity.this, "保存到文件失败：" + msg,
+                            Toast.LENGTH_LONG).show();
+                }
+            });
     }
 
     /**
@@ -1457,15 +1590,17 @@ public class EditActivity extends Activity {
 
     /** 落盘并退出（从查重分支复用的） */
     private void persistAndFinish(Vault vault) {
-        try {
-            byte[] bytes = vault.toFileBytes();
-            com.kemi.vault.data.VaultStore.write(this, bytes);
-        } catch (Exception e) {
-            Toast.makeText(this, "保存到文件失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
-            return;
-        }
-        Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
-        finish();
+        com.kemi.vault.data.VaultSaver.saveAsync(this, vault,
+            new com.kemi.vault.data.VaultSaver.Done() {
+                @Override public void onSaved() {
+                    Toast.makeText(EditActivity.this, "已保存", Toast.LENGTH_SHORT).show();
+                    finish();
+                }
+                @Override public void onError(String msg) {
+                    Toast.makeText(EditActivity.this, "保存到文件失败：" + msg,
+                            Toast.LENGTH_LONG).show();
+                }
+            });
     }
 
     private void confirmDelete() {
@@ -1476,12 +1611,21 @@ public class EditActivity extends Activity {
                 Vault vault = App.get().getVault();
                 if (vault != null) {
                     vault.delete(editing.id);
-                    try {
-                        com.kemi.vault.data.VaultStore.write(this, vault.toFileBytes());
-                    } catch (Exception ignored) {
-                    }
+                    // 以前这里落盘失败是静默吞掉的，现在走 VaultSaver 会报出来
+                    com.kemi.vault.data.VaultSaver.saveAsync(this, vault,
+                        new com.kemi.vault.data.VaultSaver.Done() {
+                            @Override public void onSaved() {
+                                finish();
+                            }
+                            @Override public void onError(String msg) {
+                                Toast.makeText(EditActivity.this, "删除后保存失败：" + msg,
+                                        Toast.LENGTH_LONG).show();
+                                finish();
+                            }
+                        });
+                } else {
+                    finish();
                 }
-                finish();
             })
             .setNegativeButton("取消", null)
             .show();

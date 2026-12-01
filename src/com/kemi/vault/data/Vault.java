@@ -16,7 +16,9 @@ import java.util.List;
  * 内存中的保险库。
  *
  * 生命周期：创建/打开 -> 拿在手里用 -> 锁定（清空）。
- * 锁定之后内存里不留任何明文，密钥也丢掉。
+ * 锁定会丢掉密钥引用、清掉条目列表，并尽力擦掉可擦的字节副本。
+ * 说句实话：String 和 SecretKey 对象内部的字节受 JVM 实现限制，
+ * 没法保证彻底擦除——锁定是「不再持有、任其回收」，不是物理清零。
  */
 public final class Vault {
 
@@ -31,8 +33,6 @@ public final class Vault {
     private int iterations;
     /** 是否已解锁 */
     private boolean unlocked;
-    /** 上次保存时的库文件字节，用于判断是否有未保存改动 */
-    private int savedEntryCount = -1;
 
     public Vault() {
     }
@@ -74,7 +74,6 @@ public final class Vault {
         v.entries.clear();
         v.entries.addAll(Entry.deserializeAll(plain));
         Crypto.wipe(plain);
-        v.savedEntryCount = v.entries.size();
         return v;
     }
 
@@ -97,7 +96,11 @@ public final class Vault {
         }
     }
 
-    /** 锁定：丢掉密钥和所有明文条目 */
+    /**
+     * 锁定：丢掉密钥和所有明文条目。
+     * 注意 wipe(key.getEncoded()) 擦的是 getEncoded 返回的副本，
+     * SecretKeySpec 内部那份擦不到——这是 Java 平台的通病，如实标注。
+     */
     public void lock() {
         if (key != null) {
             try {

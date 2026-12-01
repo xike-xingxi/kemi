@@ -113,7 +113,7 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
             int shown = 0;
             for (Entry e : candidates) {
                 if (shown >= 8) break;
-                Dataset ds = buildDataset(this, e, usernameId, passwordId, emailId, phoneId);
+                Dataset ds = buildAuthDataset(this, e, usernameId, passwordId, emailId, phoneId);
                 if (ds != null) {
                     resp.addDataset(ds);
                     shown++;
@@ -137,6 +137,9 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
             callback.onSuccess(resp.build());
 
         } catch (Exception e) {
+            // 只记异常类名，不记任何页面内容/凭据
+            android.util.Log.w("KemiAutofill", "onFillRequest: "
+                    + e.getClass().getSimpleName());
             callback.onSuccess(null);
         }
     }
@@ -162,6 +165,11 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
 
         AutofillId id = node.getAutofillId();
         if (id != null) {
+            // 保存回调要靠这个取值。以前 walk 只记了字段类型、从没读过值，
+            // onSaveRequest 拿到的永远是 null，保存功能等于没做过。
+            AutofillValue av = node.getAutofillValue();
+            CharSequence nodeValue = (av != null && av.isText()) ? av.getTextValue() : null;
+
             int inputType = node.getInputType();
             String hint = safe(node.getHint());
             String idEntry = safe(node.getIdEntry());
@@ -177,6 +185,7 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
                 FieldInfo f = new FieldInfo();
                 f.id = id;
                 f.inputType = inputType;
+                f.value = nodeValue;
 
                 int variation = inputType & InputType.TYPE_MASK_VARIATION;
                 int klass = inputType & InputType.TYPE_MASK_CLASS;
@@ -264,64 +273,93 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
     /**
      * 在库里找匹配的条目。
      *
-     * 匹配规则：网址/标题里含 query → 排前面；
-     * 其余有条目的也列出来（用户可能想手动选一个别的）。
+     * 匹配规则（1.7.5 收紧）：只认 DomainUtil.siteMatches 的**注册域等值**——
+     * 页面域名和条目网址各取 rootDomain 后相等才算命中。
+     * 以前是双向子串包含：库里存 bank.com，钓鱼页 evilbank.com 也能命中；
+     * 而且未命中的条目还会凑满 8 条塞进任何登录框，点错就把别家密码送出去。
+     * 现在未命中一律不进候选；query 是应用包名时条目里没有可比对的数据源，
+     * 同样不命中（宁可不填，不能错填）。
      */
     private List<Entry> findCandidates(Vault vault, String query) {
         List<Entry> matched = new ArrayList<>();
-        List<Entry> rest = new ArrayList<>();
-        String q = query == null ? "" : query.toLowerCase();
+        if (query == null || query.isEmpty()) return matched;
 
         for (Entry e : vault.entriesSorted()) {
             if (e.type != Entry.TYPE_LOGIN && e.type != Entry.TYPE_IDENTITY) continue;
-
-            boolean hit = false;
-            if (!q.isEmpty()) {
-                if (e.title != null && e.title.toLowerCase().contains(q)) hit = true;
-                for (String u : e.urls) {
-                    if (u != null && u.toLowerCase().contains(q)) { hit = true; break; }
-                }
-                // 反过来也算：库里的网址是 query 的一部分，或者 query 是它的一部分
-                if (!hit && !q.isEmpty()) {
-                    for (String u : e.urls) {
-                        if (u == null) continue;
-                        String ul = u.toLowerCase();
-                        if (ul.contains(q) || q.contains(ul.replace("https://", "")
-                                .replace("http://", "").replace("www.", ""))) {
-                            hit = true;
-                            break;
-                        }
-                    }
-                }
+            if (com.kemi.vault.util.DomainUtil.siteMatches(query, e.urls)) {
+                matched.add(e);
+                if (matched.size() >= 8) break;
             }
-            if (hit) matched.add(e);
-            else rest.add(e);
         }
-
-        List<Entry> result = new ArrayList<>(matched);
-        // 匹配不上的也放几个在后面，方便用户自己挑
-        for (Entry e : rest) {
-            if (result.size() >= 8) break;
-            if (e.username.isEmpty() && e.email.isEmpty() && e.password.isEmpty()) continue;
-            result.add(e);
-        }
-        return result;
+        return matched;
     }
 
-    /** 把一条记录做成可点的填充选项 */
-    private Dataset buildDataset(android.content.Context ctx, Entry e,
-                                 AutofillId usernameId, AutofillId passwordId,
-                                 AutofillId emailId, AutofillId phoneId) {
+    /** 卡片上显示的文字：标题 · 账号 */
+    private static String displayLabel(Entry e) {
+        String label = e.title.isEmpty() ? e.subtitle() : e.title;
+        if (label.isEmpty()) label = "可密";
+        String sub = e.username.isEmpty() ? e.email : e.username;
+        return sub.isEmpty() ? label : (label + "  ·  " + sub);
+    }
+
+    /**
+     * 做「待认证」的填充选项：只有展示、没有真实值，
+     * 并挂 setAuthentication。用户点了之后系统先拉起 AutofillAuthActivity，
+     * 在那边确认过，才把 buildFilledDataset 的结果真正填进去。
+     * 这样填充不再是「列表摆出来点一下就走」，多一道本人确认。
+     */
+    private Dataset buildAuthDataset(android.content.Context ctx, Entry e,
+                                     AutofillId usernameId, AutofillId passwordId,
+                                     AutofillId emailId, AutofillId phoneId) {
+        try {
+            android.widget.RemoteViews presentation =
+                    buildPresentation(ctx, displayLabel(e));
+            Dataset.Builder b = new Dataset.Builder(presentation);
+
+            boolean any = false;
+            if (usernameId != null) { b.setValue(usernameId, null); any = true; }
+            if (emailId != null) { b.setValue(emailId, null); any = true; }
+            if (phoneId != null) { b.setValue(phoneId, null); any = true; }
+            if (passwordId != null) { b.setValue(passwordId, null); any = true; }
+            if (!any) return null;
+
+            android.content.Intent intent = new android.content.Intent(
+                    ctx, com.kemi.vault.ui.AutofillAuthActivity.class);
+            intent.putExtra(com.kemi.vault.ui.AutofillAuthActivity.EXTRA_ENTRY_ID, e.id);
+            if (usernameId != null) intent.putExtra(
+                    com.kemi.vault.ui.AutofillAuthActivity.EXTRA_USERNAME_ID, usernameId);
+            if (passwordId != null) intent.putExtra(
+                    com.kemi.vault.ui.AutofillAuthActivity.EXTRA_PASSWORD_ID, passwordId);
+            if (emailId != null) intent.putExtra(
+                    com.kemi.vault.ui.AutofillAuthActivity.EXTRA_EMAIL_ID, emailId);
+            if (phoneId != null) intent.putExtra(
+                    com.kemi.vault.ui.AutofillAuthActivity.EXTRA_PHONE_ID, phoneId);
+
+            android.app.PendingIntent pi = android.app.PendingIntent.getActivity(
+                    ctx, e.id.hashCode(), intent,
+                    android.app.PendingIntent.FLAG_MUTABLE
+                            | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+            b.setAuthentication(pi.getIntentSender());
+            return b.build();
+        } catch (Exception ex) {
+            android.util.Log.w("KemiAutofill", "buildAuthDataset: "
+                    + ex.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    /**
+     * 把一条记录做成带真实值的填充 Dataset。
+     * 只由 AutofillAuthActivity 在用户确认后调用（认证结果回传给系统）。
+     */
+    public static Dataset buildFilledDataset(android.content.Context ctx, Entry e,
+                                             AutofillId usernameId, AutofillId passwordId,
+                                             AutofillId emailId, AutofillId phoneId) {
         try {
             Dataset.Builder b = new Dataset.Builder();
 
-            // 卡片上显示的标题
-            String label = e.title.isEmpty() ? e.subtitle() : e.title;
-            if (label.isEmpty()) label = "可密";
-            String sub = e.username.isEmpty() ? e.email : e.username;
-            String display = sub.isEmpty() ? label : (label + "  ·  " + sub);
-
-            android.widget.RemoteViews presentation = buildPresentation(ctx, display);
+            android.widget.RemoteViews presentation =
+                    buildPresentation(ctx, displayLabel(e));
 
             boolean setAny = false;
 
@@ -368,7 +406,7 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
      *
      * 用 "android" 这个包名，系统就会去 framework 里取，这才是对的。
      */
-    private android.widget.RemoteViews buildPresentation(android.content.Context ctx, String text) {
+    private static android.widget.RemoteViews buildPresentation(android.content.Context ctx, String text) {
         android.widget.RemoteViews rv = new android.widget.RemoteViews(
                 "android", android.R.layout.simple_list_item_1);
         rv.setTextViewText(android.R.id.text1, text);
@@ -445,6 +483,8 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
             callback.onSuccess();
 
         } catch (Exception e) {
+            android.util.Log.w("KemiAutofill", "onSaveRequest: "
+                    + e.getClass().getSimpleName());
             callback.onSuccess();
         }
     }

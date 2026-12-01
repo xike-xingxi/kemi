@@ -37,6 +37,8 @@ public class SettingsActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        getWindow().setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE,
+                android.view.WindowManager.LayoutParams.FLAG_SECURE);
         buildUi();
     }
 
@@ -853,8 +855,8 @@ public class SettingsActivity extends Activity {
             .setTitle("修改主密码")
             .setView(box)
             .setPositiveButton("确定", (d, w) -> {
-                String o = oldPw.getText().toString();
-                String n = newPw.getText().toString();
+                final String o = oldPw.getText().toString();
+                final String n = newPw.getText().toString();
                 String c = confirmPw.getText().toString();
 
                 if (n.length() < 8) {
@@ -866,23 +868,56 @@ public class SettingsActivity extends Activity {
                     return;
                 }
 
-                try {
-                    // 先用旧密码验证
-                    byte[] file = VaultStore.read(this);
-                    if (file == null) throw new Exception("找不到库文件");
-                    Vault test = Vault.open(file, o.toCharArray());
+                // PBKDF2 要跑两轮（验旧密码 + 派生新密钥），主线程会冻 1~3 秒，
+                // 照 UnlockActivity 的范式走后台线程
+                Toast.makeText(this, "正在修改…", Toast.LENGTH_SHORT).show();
+                new Thread(() -> {
+                    Exception err = null;
+                    boolean wrongPw = false;
+                    final boolean bioWasOn =
+                            com.kemi.vault.crypto.BiometricVault.isEnabled(this);
+                    try {
+                        // 先用旧密码验证
+                        byte[] file = VaultStore.read(this);
+                        if (file == null) throw new Exception("找不到库文件");
+                        Vault test = Vault.open(file, o.toCharArray());
+                        test.lock();
 
-                    // 验证通过，改密码
-                    Vault cur = App.get().getVault();
-                    if (cur == null) throw new Exception("库已锁定");
-                    cur.changeMasterPassword(n.toCharArray());
-                    VaultStore.write(this, cur.toFileBytes());
-                    Toast.makeText(this, "主密码已改", Toast.LENGTH_SHORT).show();
-                } catch (Vault.WrongPasswordException e) {
-                    Toast.makeText(this, "当前主密码不对", Toast.LENGTH_SHORT).show();
-                } catch (Exception e) {
-                    Toast.makeText(this, "改失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
-                }
+                        // 验证通过，改密码
+                        Vault cur = App.get().getVault();
+                        if (cur == null) throw new Exception("库已锁定");
+                        cur.changeMasterPassword(n.toCharArray());
+                        com.kemi.vault.data.VaultSaver.save(this, cur);
+
+                        // 托管里存的还是旧主密码：改密必须作废一切旧凭据副本，
+                        // 否则指纹解锁解出旧密码必然失败、还误报「主密码不对」
+                        if (bioWasOn) {
+                            com.kemi.vault.crypto.BiometricVault.disable(this);
+                        }
+                    } catch (Vault.WrongPasswordException e) {
+                        wrongPw = true;
+                    } catch (Exception e) {
+                        err = e;
+                    }
+
+                    final Exception fErr = err;
+                    final boolean fWrong = wrongPw;
+                    runOnUiThread(() -> {
+                        if (fWrong) {
+                            Toast.makeText(this, "当前主密码不对", Toast.LENGTH_SHORT).show();
+                        } else if (fErr != null) {
+                            Toast.makeText(this, "改失败：" + fErr.getMessage(),
+                                    Toast.LENGTH_LONG).show();
+                        } else if (bioWasOn) {
+                            Toast.makeText(this,
+                                    "主密码已改。指纹解锁已关闭，需要在设置里重新开启",
+                                    Toast.LENGTH_LONG).show();
+                            buildUi();
+                        } else {
+                            Toast.makeText(this, "主密码已改", Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                }).start();
             })
             .setNegativeButton("取消", null)
             .show();
@@ -964,53 +999,73 @@ public class SettingsActivity extends Activity {
             .setTitle("这个库文件的主密码")
             .setView(pw)
             .setPositiveButton("导入", (d, w) -> {
-                String p = pw.getText().toString();
+                final String p = pw.getText().toString();
                 if (p.isEmpty()) {
                     Toast.makeText(this, "密码不能空", Toast.LENGTH_SHORT).show();
                     return;
                 }
 
-                try {
-                    byte[] bytes = VaultStore.readAll(
-                        getContentResolver().openInputStream(uri));
-                    Vault incoming = Vault.open(bytes, p.toCharArray());
+                // 解密导入库 + 合并 + 落盘都在后台线程，别在主线程跑 PBKDF2
+                Toast.makeText(this, "正在导入…", Toast.LENGTH_SHORT).show();
+                new Thread(() -> {
+                    String okMsg = null;
+                    Exception err = null;
+                    boolean wrongPw = false;
+                    try {
+                        byte[] bytes = VaultStore.readAll(
+                            getContentResolver().openInputStream(uri));
+                        Vault incoming = Vault.open(bytes, p.toCharArray());
 
-                    Vault cur = App.get().getVault();
-                    if (cur == null) {
-                        Toast.makeText(this, "当前库已锁定", Toast.LENGTH_SHORT).show();
-                        return;
+                        Vault cur = App.get().getVault();
+                        if (cur == null) {
+                            throw new Exception("当前库已锁定");
+                        }
+
+                        if (replace) {
+                            // 覆盖：用导入的条目替换
+                            java.util.List<com.kemi.vault.data.Entry> copy =
+                                new java.util.ArrayList<>();
+                            for (com.kemi.vault.data.Entry e : incoming.entries()) {
+                                copy.add(e.copy());
+                            }
+                            // 清空当前库再加进去
+                            java.util.List<String> ids = new java.util.ArrayList<>();
+                            for (com.kemi.vault.data.Entry e : cur.entries()) ids.add(e.id);
+                            for (String id : ids) cur.delete(id);
+                            for (com.kemi.vault.data.Entry e : copy) cur.save(e);
+                            okMsg = "已覆盖，共 " + copy.size() + " 条";
+                        } else {
+                            java.util.List<com.kemi.vault.data.Entry> list =
+                                new java.util.ArrayList<>();
+                            for (com.kemi.vault.data.Entry e : incoming.entries()) {
+                                list.add(e.copy());
+                            }
+                            Vault.MergeResult mr = cur.merge(list);
+                            okMsg = mr.describe();
+                        }
+
+                        com.kemi.vault.data.VaultSaver.save(this, cur);
+                    } catch (Vault.WrongPasswordException e) {
+                        wrongPw = true;
+                    } catch (Exception e) {
+                        err = e;
                     }
 
-                    if (replace) {
-                        // 覆盖：用导入的条目替换
-                        java.util.List<com.kemi.vault.data.Entry> copy =
-                            new java.util.ArrayList<>();
-                        for (com.kemi.vault.data.Entry e : incoming.entries()) {
-                            copy.add(e.copy());
+                    final String fOk = okMsg;
+                    final Exception fErr = err;
+                    final boolean fWrong = wrongPw;
+                    runOnUiThread(() -> {
+                        if (fWrong) {
+                            Toast.makeText(this, "那个库文件的密码不对",
+                                    Toast.LENGTH_LONG).show();
+                        } else if (fErr != null) {
+                            Toast.makeText(this, "导入失败：" + fErr.getMessage(),
+                                    Toast.LENGTH_LONG).show();
+                        } else {
+                            Toast.makeText(this, fOk, Toast.LENGTH_LONG).show();
                         }
-                        // 清空当前库再加进去
-                        java.util.List<String> ids = new java.util.ArrayList<>();
-                        for (com.kemi.vault.data.Entry e : cur.entries()) ids.add(e.id);
-                        for (String id : ids) cur.delete(id);
-                        for (com.kemi.vault.data.Entry e : copy) cur.save(e);
-                        Toast.makeText(this, "已覆盖，共 " + copy.size() + " 条",
-                            Toast.LENGTH_LONG).show();
-                    } else {
-                        java.util.List<com.kemi.vault.data.Entry> list =
-                            new java.util.ArrayList<>();
-                        for (com.kemi.vault.data.Entry e : incoming.entries()) {
-                            list.add(e.copy());
-                        }
-                        Vault.MergeResult mr = cur.merge(list);
-                        Toast.makeText(this, mr.describe(), Toast.LENGTH_LONG).show();
-                    }
-
-                    VaultStore.write(this, cur.toFileBytes());
-                } catch (Vault.WrongPasswordException e) {
-                    Toast.makeText(this, "那个库文件的密码不对", Toast.LENGTH_LONG).show();
-                } catch (Exception e) {
-                    Toast.makeText(this, "导入失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
-                }
+                    });
+                }).start();
             })
             .setNegativeButton("取消", null)
             .show();

@@ -4,7 +4,7 @@
 不存任何地方，不上任何服务器。
 
 包名：`com.kemi.vault`
-当前版本：**1.7.4**
+当前版本：**1.7.5**
 
 ## 为什么是「完全本地」
 
@@ -38,7 +38,7 @@
 | 密码生成 | 可调长度和字符集 |
 | 动态验证码 | TOTP（Base32 密钥），实时出六位码 |
 | 自动填充 | 系统级 Autofill Service，别的 App 登录时直接用 |
-| 二维码传递 | 把一条记录编成二维码，另一台手机扫走 |
+| 二维码传递 | 把一条记录编成二维码（含 TOTP 密钥）；接收方用任意扫码工具扫出文字，在可密主页「导入」里粘贴导入 |
 | 指纹 / 人脸解锁 | 走 Android Keystore，密钥由系统托管 |
 | 剪贴板保护 | 复制密码后自动清空 |
 | 背景 | 五套代码绘制的渐变，不需要图片资源 |
@@ -56,7 +56,7 @@ src/com/kemi/vault/
 └── util/       域名解析等工具
 
 res/            资源（配色、图标、主题）
-test/           单元测试，111 项
+test/           单元测试，192 项
 ```
 
 ## 构建
@@ -93,7 +93,14 @@ keytool -genkeypair -keystore keys/kemi.keystore \
         -alias kemi -keyalg RSA -keysize 2048 -validity 10000
 ```
 
-密码默认读 `KSPASS` 环境变量，不设就用脚本里的默认值（改脚本即可）。
+口令只从两个地方读，**脚本里没有默认值**（口令写进仓库等于公开）：
+
+```bash
+export KSPASS='你的口令'        # 方式一：环境变量
+# 方式二：把口令写进 ~/.kemi_pass 并 chmod 600 ~/.kemi_pass
+```
+
+两个都没有，构建会直接停下来报错。
 
 ### 出包
 
@@ -122,21 +129,21 @@ bash build.sh --bump   # 版本号 +1（十进制进位）
 
 ## 测试
 
+纯 JVM 测试（不需要 Android 环境；PendingTest 需要 org.json 的 jar 在 classpath 上）：
+
 ```bash
-# 加密（30 项）
-java com.kemi.vault.CryptoTest
-
-# 存储与序列化（26 项）
-java com.kemi.vault.VaultTest
-
-# 密码生成（25 项）
-java com.kemi.vault.GenTest
-
-# 域名匹配（30 项）
-java com.kemi.vault.DomainTest
+java com.kemi.vault.CryptoTest        # 加密 + PBKDF2 已知向量（31 项）
+java com.kemi.vault.VaultTest         # 存储与序列化（26 项）
+java com.kemi.vault.GenTest           # 密码生成（25 项）
+java com.kemi.vault.DomainTest        # 域名处理（30 项）
+java com.kemi.vault.QrTest            # 二维码编码（18 项）
+java com.kemi.vault.TotpTest          # TOTP（RFC 6238 向量 + otpauth 解析，21 项）
+java com.kemi.vault.AutofillMatchTest # 自动填充站点匹配（16 项）
+java com.kemi.vault.PendingSaveTest   # 待确认暂存的序列化与加密链路（7 项）
+java com.kemi.vault.PendingTest       # 二维码载荷编解码（18 项）
 ```
 
-合计 **111 项**，全绿才算过。
+合计 **192 项**（2026-12-01 实跑全过），全绿才算过。
 
 ## 已知限制
 
@@ -150,6 +157,12 @@ java com.kemi.vault.DomainTest
 ## 安装
 
 从 `release/` 里拿 APK 直接装。首次需要 Android 26（8.0）以上。
+
+`release/` 里 1.7.4 APK 的 SHA-256（装之前可核对，确认成品没被换过）：
+
+```
+069974df5762ea327a9419bf977f3790e94f20b3cde4293cbbf421a254a08553
+```
 
 自动填充要在系统设置里手动开启一次：
 `设置 → 系统 → 语言和输入法 → 自动填充服务 → 可密`

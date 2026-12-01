@@ -36,10 +36,28 @@ public class MainActivity extends Activity {
     private LinearLayout listContainer;
     private EditText searchInput;
     private TextView emptyView;
+    /** 搜索防抖 */
+    private android.os.Handler searchHandler;
+    private Runnable searchPending;
+    /** 已展开的分组 key，列表刷新后保持展开状态（以前一刷新就塌回去） */
+    private final java.util.Set<String> expandedGroups = new java.util.HashSet<>();
+
+    /** 一组同站账号（带组 key，方便记展开状态） */
+    private static final class GroupItem {
+        final String key;
+        final List<Entry> entries;
+
+        GroupItem(String key, List<Entry> entries) {
+            this.key = key;
+            this.entries = entries;
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        getWindow().setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE,
+                android.view.WindowManager.LayoutParams.FLAG_SECURE);
         vault = App.get().getVault();
         if (vault == null) {
             // 库被锁了，回解锁页
@@ -131,6 +149,14 @@ public class MainActivity extends Activity {
 
         topBar.addView(Ui.flexible(this));
 
+        // 导入一条：粘贴二维码扫出的 KEMI1: 文字（二维码传递的接收端）
+        TextView importBtn = Ui.text(this, "导入", 14f, Ui.TEXT_ON_BG_DIM);
+        importBtn.setTypeface(importBtn.getTypeface(), android.graphics.Typeface.BOLD);
+        importBtn.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8));
+        Ui.pressable(importBtn);
+        importBtn.setOnClickListener(v -> showPasteImportDialog());
+        topBar.addView(importBtn);
+
         // 设置
         TextView settings = Ui.text(this, "设置", 14f, Ui.TEXT_ON_BG_DIM);
         settings.setTypeface(settings.getTypeface(), android.graphics.Typeface.BOLD);
@@ -150,7 +176,13 @@ public class MainActivity extends Activity {
         searchInput.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
-                refreshList();
+                // 防抖：停手 200ms 才刷新，别每敲一个字就整表重建
+                if (searchHandler == null) {
+                    searchHandler = new android.os.Handler(getMainLooper());
+                }
+                if (searchPending != null) searchHandler.removeCallbacks(searchPending);
+                searchPending = () -> refreshList();
+                searchHandler.postDelayed(searchPending, 200);
             }
             @Override public void afterTextChanged(Editable s) {}
         });
@@ -208,6 +240,54 @@ public class MainActivity extends Activity {
         Ui.useLightSystemBarIcons(this);
     }
 
+    /**
+     * 二维码传递的接收端：粘贴导入。
+     *
+     * 可密没有内置扫码（手写解码器不现实），接收流程是：
+     * 在新设备上用任意扫码工具扫发送端的码 → 得到 KEMI1: 开头的文字 →
+     * 复制下来粘到这里。发送端也可以直接把内容复制成文字发过来。
+     */
+    private void showPasteImportDialog() {
+        EditText input = Ui.input(this, "粘贴 KEMI1: 开头的内容");
+        input.setSingleLine(false);
+        input.setMinLines(3);
+        LinearLayout box = Ui.column(this);
+        int pad = Ui.dp(this, 20);
+        box.setPadding(pad, pad, pad, pad);
+        box.addView(input);
+
+        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+            .setTitle("导入一条记录")
+            .setView(box)
+            .setPositiveButton("导入", (d, w) -> {
+                String text = input.getText().toString().trim();
+                Entry e = com.kemi.vault.transfer.QrPayload.decode(text);
+                if (e == null) {
+                    Toast.makeText(this, "没认出来，确认粘的是 KEMI1: 开头的内容",
+                            Toast.LENGTH_LONG).show();
+                    return;
+                }
+                if (vault == null) {
+                    Toast.makeText(this, "库已锁定", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                vault.save(e);
+                com.kemi.vault.data.VaultSaver.saveAsync(this, vault,
+                    new com.kemi.vault.data.VaultSaver.Done() {
+                        @Override public void onSaved() {
+                            Toast.makeText(MainActivity.this, "已导入", Toast.LENGTH_SHORT).show();
+                            refreshList();
+                        }
+                        @Override public void onError(String msg) {
+                            Toast.makeText(MainActivity.this, "导入后保存失败：" + msg,
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    });
+            })
+            .setNegativeButton("取消", null)
+            .show();
+    }
+
     private void refreshList() {
         if (listContainer == null) return;
         listContainer.removeAllViews();
@@ -229,10 +309,8 @@ public class MainActivity extends Activity {
         List<Object> items = groupEntries(filtered);
 
         for (Object item : items) {
-            if (item instanceof List) {
-                @SuppressWarnings("unchecked")
-                List<Entry> group = (List<Entry>) item;
-                listContainer.addView(buildGroupRow(group));
+            if (item instanceof GroupItem) {
+                listContainer.addView(buildGroupRow((GroupItem) item));
             } else {
                 listContainer.addView(buildRow((Entry) item, q));
             }
@@ -266,7 +344,7 @@ public class MainActivity extends Activity {
      *   - 同一域名下 2 条以上才合成一组，单条原样显示
      *   - 标题也参与：网址认不出但标题一样的，明显是同一个站
      *
-     * 返回的列表里，List&lt;Entry&gt; 表示一组，Entry 表示单独一条。
+     * 返回的列表里，GroupItem 表示一组，Entry 表示单独一条。
      */
     private List<Object> groupEntries(List<Entry> entries) {
         List<Object> out = new ArrayList<>();
@@ -302,7 +380,7 @@ public class MainActivity extends Activity {
             }
             // 一组只在第一次遇到时输出一次
             if (emitted.add(key)) {
-                out.add(groups.get(key));
+                out.add(new GroupItem(key, groups.get(key)));
             }
         }
         return out;
@@ -341,7 +419,8 @@ public class MainActivity extends Activity {
      * 卡面显示站名 + 「N 个账号」，右边一个展开箭头。
      * 点一下就地展开，把每个账号列出来，各带一个复制按钮。
      */
-    private View buildGroupRow(final List<Entry> group) {
+    private View buildGroupRow(final GroupItem item) {
+        final List<Entry> group = item.entries;
         final Entry first = group.get(0);
 
         LinearLayout wrap = Ui.column(this);
@@ -455,9 +534,14 @@ public class MainActivity extends Activity {
 
         wrap.addView(body);
 
-        final boolean[] open = {false};
+        // 展开状态按组 key 记在 Activity 里，列表刷新（搜索、删条目）后不塌
+        final boolean[] open = {expandedGroups.contains(item.key)};
+        body.setVisibility(open[0] ? View.VISIBLE : View.GONE);
+        arrow.setText(open[0] ? "▴" : "▾");
         head.setOnClickListener(v -> {
             open[0] = !open[0];
+            if (open[0]) expandedGroups.add(item.key);
+            else expandedGroups.remove(item.key);
             body.setVisibility(open[0] ? View.VISIBLE : View.GONE);
             arrow.setText(open[0] ? "▴" : "▾");
         });
@@ -590,14 +674,19 @@ public class MainActivity extends Activity {
             .setNegativeButton("算了", null)
             .setPositiveButton("删除", (d, w) -> {
                 if (vault != null && vault.delete(e.id)) {
-                    try {
-                        byte[] bytes = vault.toFileBytes();
-                        com.kemi.vault.data.VaultStore.write(this, bytes);
-                    } catch (Exception ex) {
-                        Toast.makeText(this, "删除后保存失败：" + ex.getMessage(), Toast.LENGTH_LONG).show();
-                    }
-                    Toast.makeText(this, "已删除", Toast.LENGTH_SHORT).show();
-                    refreshList();
+                    com.kemi.vault.data.VaultSaver.saveAsync(this, vault,
+                        new com.kemi.vault.data.VaultSaver.Done() {
+                            @Override public void onSaved() {
+                                Toast.makeText(MainActivity.this, "已删除",
+                                        Toast.LENGTH_SHORT).show();
+                                refreshList();
+                            }
+                            @Override public void onError(String msg) {
+                                Toast.makeText(MainActivity.this, "删除后保存失败：" + msg,
+                                        Toast.LENGTH_LONG).show();
+                                refreshList();
+                            }
+                        });
                 } else {
                     Toast.makeText(this, "删除失败", Toast.LENGTH_SHORT).show();
                 }
@@ -675,29 +764,10 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "这条没有密码", Toast.LENGTH_SHORT).show();
             return;
         }
-        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        cm.setPrimaryClip(ClipData.newPlainText("密码", e.password));
+        // 统一走 ClipboardUtil：到期时比对内容，还是这份才清，
+        // 不会误清用户后来复制的东西（以前这里注释这么写、代码却无条件清）
+        com.kemi.vault.util.ClipboardUtil.copy(this, "密码", e.password);
         Toast.makeText(this, "密码已复制", Toast.LENGTH_SHORT).show();
-        scheduleClipboardClear();
-    }
-
-    /** 定时清空剪贴板，防止密码留在那里被别的应用读到 */
-    private void scheduleClipboardClear() {
-        if (!Prefs.isClipboardClearEnabled(this)) return;
-        int sec = Prefs.getClipboardClearSeconds(this);
-
-        android.os.Handler h = new android.os.Handler(getMainLooper());
-        h.postDelayed(() -> {
-            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm.hasPrimaryClip()) {
-                ClipData clip = cm.getPrimaryClip();
-                if (clip != null && clip.getItemCount() > 0) {
-                    CharSequence text = clip.getItemAt(0).coerceToText(this);
-                    // 只有当剪贴板里还是我们放的那个密码时才清，别清掉用户后复制的东西
-                    cm.setPrimaryClip(ClipData.newPlainText("", ""));
-                }
-            }
-        }, sec * 1000L);
     }
 
     @Override

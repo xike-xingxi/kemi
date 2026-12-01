@@ -257,6 +257,26 @@ public final class DomainUtil {
     }
 
     /**
+     * 自动填充用的站点匹配：**注册域等值**才算命中。
+     *
+     * 以前 Autofill 用的是双向子串包含，库里存 bank.com，
+     * 钓鱼页 evilbank.com 也能命中。这里改成把 query 和条目网址
+     * 各取 rootDomain 后严格相等：login.bank.com ↔ bank.com 命中，
+     * evilbank.com、bank.com.evil.com 都不命中。
+     *
+     * @param query 当前页面域名（webDomain）或网址
+     * @param urls  条目的网址列表
+     */
+    public static boolean siteMatches(String query, List<String> urls) {
+        String q = rootDomain(query);
+        if (q.isEmpty() || urls == null) return false;
+        for (String u : urls) {
+            if (u != null && q.equals(rootDomain(u))) return true;
+        }
+        return false;
+    }
+
+    /**
      * 一条记录的所有站点标识（一条记录可以有多个网址）。
      */
     public static List<String> domainKeys(List<String> urls) {

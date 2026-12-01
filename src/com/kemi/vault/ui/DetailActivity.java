@@ -38,10 +38,14 @@ public class DetailActivity extends Activity {
     private boolean running;
     private boolean pwShown = false;
     private TextView pwValueView;
+    private TextView pwToggle;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // 详情页有明文密码，不许截图/进最近任务缩略图
+        getWindow().setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE,
+                android.view.WindowManager.LayoutParams.FLAG_SECURE);
         entryId = getIntent().getStringExtra("entryId");
 
         Vault v = App.get().getVault();
@@ -87,6 +91,13 @@ public class DetailActivity extends Activity {
     protected void onPause() {
         super.onPause();
         running = false;
+        // 切走就把明文密码收回去：重验模式设成「从不/仅重启」时，
+        // 回来不用验证，明文不能还摊开在页面上
+        if (pwShown) {
+            pwShown = false;
+            renderPassword();
+            if (pwToggle != null) pwToggle.setText("显示");
+        }
         App.get().onEnterBackground();
         if (handler != null) handler.removeCallbacksAndMessages(null);
     }
@@ -180,15 +191,15 @@ public class DetailActivity extends Activity {
             head.addView(lbl);
             head.addView(Ui.flexible(this));
 
-            TextView toggle = Ui.text(this, "阴", 14f, Ui.ACCENT);
-            toggle.setPadding(Ui.dp(this, 10), Ui.dp(this, 4), 0, Ui.dp(this, 4));
-            Ui.pressable(toggle);
-            toggle.setOnClickListener(v -> {
+            pwToggle = Ui.text(this, "显示", 14f, Ui.ACCENT);
+            pwToggle.setPadding(Ui.dp(this, 10), Ui.dp(this, 4), 0, Ui.dp(this, 4));
+            Ui.pressable(pwToggle);
+            pwToggle.setOnClickListener(v -> {
                 pwShown = !pwShown;
                 renderPassword();
-                toggle.setText(pwShown ? "阳" : "阴");
+                pwToggle.setText(pwShown ? "隐藏" : "显示");
             });
-            head.addView(toggle);
+            head.addView(pwToggle);
             card.addView(head);
 
             pwValueView = Ui.text(this, "", 18f, Ui.TEXT);
@@ -327,6 +338,19 @@ public class DetailActivity extends Activity {
             }
             root.addView(card);
         }
+
+        // 二维码传递入口：把这一条编成码，另一台设备扫走/粘贴导入
+        TextView qrBtn = Ui.secondaryButton(this, "用二维码传这条");
+        Ui.pressable(qrBtn);
+        qrBtn.setOnClickListener(v -> {
+            Intent i = new Intent(this, QrActivity.class);
+            i.putExtra(QrActivity.EXTRA_ENTRY_ID, entry.id);
+            startActivity(i);
+        });
+        LinearLayout.LayoutParams qrLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        qrLp.topMargin = Ui.dp(this, 16);
+        root.addView(qrBtn, qrLp);
 
         // 时间信息
         SimpleDateFormat f2 = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault());
@@ -509,9 +533,11 @@ public class DetailActivity extends Activity {
         if (totpCodeView == null) return;
 
         try {
-            String code = Totp.now(entry.totpSecret);
+            // 用条目自己的算法/位数/周期（otpauth 导入的非默认参数靠这个生效）
+            String code = Totp.generate(entry.totpSecret, System.currentTimeMillis(),
+                    entry.totpDigits, entry.totpPeriod, entry.totpAlgo);
             totpCodeView.setText(Totp.format(code));
-            int rem = Totp.secondsRemaining(30);
+            int rem = Totp.secondsRemaining(entry.totpPeriod);
             if (totpTimerView != null) {
                 totpTimerView.setText(rem + " 秒后刷新");
                 totpTimerView.setTextColor(rem <= 5 ? Ui.WARN : Ui.TEXT_DIM);
@@ -530,16 +556,10 @@ public class DetailActivity extends Activity {
             Toast.makeText(this, "没有内容可复制", Toast.LENGTH_SHORT).show();
             return;
         }
-        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        cm.setPrimaryClip(ClipData.newPlainText(what, text));
+        // 统一走 ClipboardUtil：到期时比对内容，还是这份才清
+        // （以前这里无条件清，会误清用户后来复制的东西）
+        com.kemi.vault.util.ClipboardUtil.copy(this, what, text);
         Toast.makeText(this, what + "已复制", Toast.LENGTH_SHORT).show();
-
-        if (!Prefs.isClipboardClearEnabled(this)) return;
-        int sec = Prefs.getClipboardClearSeconds(this);
-        new Handler(getMainLooper()).postDelayed(() -> {
-            ClipboardManager c2 = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            c2.setPrimaryClip(ClipData.newPlainText("", ""));
-        }, sec * 1000L);
     }
 
     @Override

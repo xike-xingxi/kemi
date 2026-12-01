@@ -58,8 +58,13 @@ public final class QrEncoder {
     private final int size;
     private final boolean[][] modules;    // null 表示空
     private final boolean[][] isFunction; // true 表示这是功能图案，不能覆盖
-    /** 测试用：固定掩码编号，-1 表示自动选 */
-    public static int FORCE_MASK = -1;
+    /**
+     * 测试用：固定掩码编号，-1 表示自动选。
+     * 以前是 public static 可变全局，生产代码也在读——等于留了个后门开关。
+     * 现在改成私有，只允许通过 encode(text, forceMask, debugCw) 这个
+     * 显式入口在单次调用内传入，调用结束立即复位，生产路径恒为自动。
+     */
+    private static int FORCE_MASK = -1;
 
     private QrEncoder(int version) {
         this.version = version;
@@ -96,6 +101,25 @@ public final class QrEncoder {
      * 超出版本 10 的容量会抛异常。
      */
     public static boolean[][] encode(String text) {
+        return encode(text, -1, false);
+    }
+
+    /**
+     * 测试入口：可固定掩码 / 打开码字调试输出。
+     * 生产代码只用 encode(String)，这两个参数恒为自动/关。
+     */
+    public static boolean[][] encode(String text, int forceMask, boolean debugCw) {
+        FORCE_MASK = forceMask;
+        DEBUG_CW = debugCw;
+        try {
+            return encodeInternal(text);
+        } finally {
+            FORCE_MASK = -1;
+            DEBUG_CW = false;
+        }
+    }
+
+    private static boolean[][] encodeInternal(String text) {
         if (text == null) text = "";
         byte[] data;
         try {
@@ -377,7 +401,8 @@ public final class QrEncoder {
         return result;
     }
 
-    public static boolean DEBUG_CW = false;
+    /** 测试用：打印码字调试信息。只由 encode(text, forceMask, debugCw) 在单次调用内设置 */
+    private static boolean DEBUG_CW = false;
 
     private static int appendBits(int[] bits, int pos, int val, int len) {
         for (int i = len - 1; i >= 0; i--) {

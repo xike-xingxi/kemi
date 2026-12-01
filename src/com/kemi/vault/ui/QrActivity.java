@@ -34,6 +34,9 @@ public class QrActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // 码里是明文凭据，不许截图/进最近任务缩略图
+        getWindow().setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE,
+                android.view.WindowManager.LayoutParams.FLAG_SECURE);
 
         String id = getIntent().getStringExtra(EXTRA_ENTRY_ID);
         Vault v = App.get().getVault();
@@ -113,11 +116,27 @@ public class QrActivity extends Activity {
         root.addView(Ui.spacer(this, 16));
 
         TextView hint = Ui.text(this,
-            "在新设备上打开可密的「扫一扫」，对着这个码扫一下就能收到。",
+            "在新设备上用任意扫码工具扫这个码，把扫到的文字复制下来，\n"
+            + "再打开可密主页点「导入」，粘贴进去就能收到。\n"
+            + "也可以点下面的按钮把内容复制成文字，直接发给新设备粘贴导入。",
             12.5f, Ui.TEXT_DIM);
         hint.setGravity(Gravity.CENTER);
         hint.setLineSpacing(0, 1.35f);
         root.addView(hint);
+
+        root.addView(Ui.spacer(this, 12));
+
+        TextView copyText = Ui.secondaryButton(this, "复制这条的内容（文字）");
+        Ui.pressable(copyText);
+        copyText.setOnClickListener(x -> {
+            // 走 ClipboardUtil：这份内容含明文密码，到期自动清
+            com.kemi.vault.util.ClipboardUtil.copy(this, "可密记录", payload);
+            Toast.makeText(this, "已复制，粘到新设备的「导入」里",
+                    Toast.LENGTH_SHORT).show();
+        });
+        LinearLayout.LayoutParams ctLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        root.addView(copyText, ctLp);
 
         root.addView(Ui.spacer(this, 20));
 
@@ -130,6 +149,8 @@ public class QrActivity extends Activity {
         if (!e.phone.isEmpty()) sb.append("· 手机\n");
         if (!e.password.isEmpty()) sb.append("· 密码\n");
         if (!e.urls.isEmpty()) sb.append("· ").append(e.urls.size()).append(" 个网址\n");
+        if (!e.totpSecret.isEmpty()) sb.append("· 动态验证码密钥\n");
+        if (e.custom != null && !e.custom.isEmpty()) sb.append("· 自定义字段\n");
         if (!e.notes.isEmpty()) sb.append("· 备注\n");
         TextView info = Ui.text(this, sb.length() == 0 ? "（无内容）" : sb.toString().trim(),
             13f, Ui.TEXT);

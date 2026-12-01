@@ -34,19 +34,41 @@ public final class VaultStore {
         return new File(dir(ctx), DEFAULT_NAME);
     }
 
-    /** 库文件是否存在 */
+    /**
+     * 库文件是否存在。
+     * 只剩 .bak 也算「有库」——否则写库中途崩溃留下 .bak 时，
+     * 解锁页会误判成第一次使用，把老用户带去建新库。
+     */
     public static boolean exists(Context ctx) {
-        return defaultFile(ctx).exists();
+        return defaultFile(ctx).exists() || backupFile(ctx).exists();
     }
 
-    /** 读库文件字节，不存在返回 null */
+    /** 读库文件字节。正式库缺失时自动回退 .bak；都没有返回 null */
     public static byte[] read(Context ctx) throws Exception {
         File f = defaultFile(ctx);
-        if (!f.exists()) return null;
-        return readFile(f);
+        if (f.exists()) return readFile(f);
+        File bak = backupFile(ctx);
+        if (bak.exists()) return readFile(bak);
+        return null;
     }
 
-    /** 写库文件。先写临时文件再改名，防止写到一半断电把原库弄坏。 */
+    /** 只读备份文件字节，没有返回 null（解锁页主库解析失败时兜底用） */
+    public static byte[] readBackup(Context ctx) throws Exception {
+        File bak = backupFile(ctx);
+        if (!bak.exists()) return null;
+        return readFile(bak);
+    }
+
+    /**
+     * 写库文件。
+     *
+     * 顺序刻意这样排，消除「两步改名之间崩溃、正式库消失」的窗口：
+     *   1. 新内容写 .tmp 并 fsync
+     *   2. 把当前正式库**复制**（不是改名）成 .bak 并 fsync
+     *   3. .tmp 单次 rename 覆盖正式库（同目录 rename 是原子的）
+     * 任何一步崩溃，正式库要么是旧的完整版、要么是新的完整版，
+     * .bak 也始终在。
+     */
     public static void write(Context ctx, byte[] data) throws Exception {
         File target = defaultFile(ctx);
         File tmp = new File(target.getParentFile(), DEFAULT_NAME + ".tmp");
@@ -59,8 +81,24 @@ public final class VaultStore {
             fos.close();
         }
         if (target.exists()) {
-            File bak = new File(target.getParentFile(), DEFAULT_NAME + ".bak");
-            target.renameTo(bak);
+            File bak = backupFile(ctx);
+            FileInputStream in = new FileInputStream(target);
+            try {
+                FileOutputStream bout = new FileOutputStream(bak);
+                try {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        bout.write(buf, 0, n);
+                    }
+                    bout.flush();
+                    bout.getFD().sync();
+                } finally {
+                    bout.close();
+                }
+            } finally {
+                in.close();
+            }
         }
         if (!tmp.renameTo(target)) {
             throw new Exception("库文件写入失败");
