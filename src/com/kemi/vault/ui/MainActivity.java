@@ -35,6 +35,8 @@ public class MainActivity extends Activity {
     private Vault vault;
     private LinearLayout listContainer;
     private EditText searchInput;
+    /** 搜索框的清空按钮，有内容时才出现 */
+    private TextView searchClear;
     private TextView emptyView;
     /** 搜索防抖 */
     private android.os.Handler searchHandler;
@@ -176,6 +178,10 @@ public class MainActivity extends Activity {
         searchInput.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                if (searchClear != null) {
+                    searchClear.setVisibility(s != null && s.length() > 0
+                            ? View.VISIBLE : View.GONE);
+                }
                 // 防抖：停手 200ms 才刷新，别每敲一个字就整表重建
                 if (searchHandler == null) {
                     searchHandler = new android.os.Handler(getMainLooper());
@@ -188,6 +194,14 @@ public class MainActivity extends Activity {
         });
         searchBox.addView(searchInput, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        // 清空按钮：以前搜完想看全量只能一个字一个字删
+        searchClear = Ui.text(this, "×", 20f, Ui.TEXT_ON_BG_DIM);
+        searchClear.setGravity(Gravity.CENTER);
+        searchClear.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
+        searchClear.setVisibility(View.GONE);
+        Ui.pressable(searchClear);
+        searchClear.setOnClickListener(v -> searchInput.setText(""));
+        searchBox.addView(searchClear);
         root.addView(searchBox);
 
         // ---- 列表 ----
@@ -292,7 +306,7 @@ public class MainActivity extends Activity {
         if (listContainer == null) return;
         listContainer.removeAllViews();
 
-        String q = searchInput == null ? "" : searchInput.getText().toString().trim().toLowerCase();
+        String q = searchInput == null ? "" : searchInput.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
         List<Entry> all = vault.entriesSorted();
 
         // 先按搜索过滤
@@ -320,10 +334,13 @@ public class MainActivity extends Activity {
             listContainer.addView(gap);
         }
 
-        // 数量：报原始条数，不报卡片数，否则用户会以为记录丢了
+        // 数量：不搜索时报总数（不报卡片数，否则用户会以为记录丢了）；
+        // 搜索时报「命中 / 总数」，免得用户以为没命中的记录丢了
         TextView countView = findViewById(android.R.id.text1);
         if (countView != null) {
-            countView.setText(all.size() + " 条密码");
+            countView.setText(q.isEmpty()
+                ? all.size() + " 条密码"
+                : filtered.size() + " / " + all.size() + " 条密码");
         }
 
         if (items.isEmpty()) {
@@ -409,7 +426,7 @@ public class MainActivity extends Activity {
         }
         // 没网址就退回标题（标题一样的明显是同一个站）
         String t = e.title == null ? "" : e.title.trim();
-        if (!t.isEmpty()) return "t:" + t.toLowerCase();
+        if (!t.isEmpty()) return "t:" + t.toLowerCase(java.util.Locale.ROOT);
         return null;
     }
 
@@ -556,19 +573,19 @@ public class MainActivity extends Activity {
      * 这次补上了手机号和自定义字段，之前漏了。
      */
     private boolean matches(Entry e, String q) {
-        if (e.title != null && e.title.toLowerCase().contains(q)) return true;
-        if (e.username != null && e.username.toLowerCase().contains(q)) return true;
-        if (e.email != null && e.email.toLowerCase().contains(q)) return true;
-        if (e.phone != null && e.phone.toLowerCase().contains(q)) return true;
-        if (e.notes != null && e.notes.toLowerCase().contains(q)) return true;
+        if (e.title != null && e.title.toLowerCase(java.util.Locale.ROOT).contains(q)) return true;
+        if (e.username != null && e.username.toLowerCase(java.util.Locale.ROOT).contains(q)) return true;
+        if (e.email != null && e.email.toLowerCase(java.util.Locale.ROOT).contains(q)) return true;
+        if (e.phone != null && e.phone.toLowerCase(java.util.Locale.ROOT).contains(q)) return true;
+        if (e.notes != null && e.notes.toLowerCase(java.util.Locale.ROOT).contains(q)) return true;
         for (String u : e.urls) {
-            if (u != null && u.toLowerCase().contains(q)) return true;
+            if (u != null && u.toLowerCase(java.util.Locale.ROOT).contains(q)) return true;
         }
         // 自定义字段（键和值都搜）
         if (e.custom != null) {
             for (java.util.Map.Entry<String, String> en : e.custom.entrySet()) {
-                if (en.getKey() != null && en.getKey().toLowerCase().contains(q)) return true;
-                if (en.getValue() != null && en.getValue().toLowerCase().contains(q)) return true;
+                if (en.getKey() != null && en.getKey().toLowerCase(java.util.Locale.ROOT).contains(q)) return true;
+                if (en.getValue() != null && en.getValue().toLowerCase(java.util.Locale.ROOT).contains(q)) return true;
             }
         }
         return false;

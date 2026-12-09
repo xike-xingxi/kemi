@@ -124,6 +124,42 @@ public final class Vault {
         this.salt = newSalt;
     }
 
+    /**
+     * 改密前的回滚快照：记下当前密钥和盐。
+     *
+     * 为什么需要：changeMasterPassword 是立刻换内存密钥的，
+     * 调用方随后的落盘要是失败，磁盘上还是旧密码、内存里已经是新密码，
+     * 两边不一致，用户下次保存就会把库静默写成新密码、还以为没改成。
+     * 调用方落盘失败时用 restoreMasterKey 把内存退回去，两边重新一致。
+     *
+     * 注意快照只是持有旧密钥对象的引用：changeMasterPassword 里
+     * wipe 的是 key.getEncoded() 的副本（见 lock() 的说明），
+     * 旧密钥对象本身仍可用，所以退回去之后照常能加密整库。
+     */
+    public static final class MasterKeySnapshot {
+        private final SecretKey key;
+        private final byte[] salt;
+
+        private MasterKeySnapshot(SecretKey key, byte[] salt) {
+            this.key = key;
+            this.salt = salt;
+        }
+    }
+
+    /** 拍一张当前密钥/盐的快照（改密前调用） */
+    public MasterKeySnapshot snapshotMasterKey() {
+        requireUnlocked();
+        return new MasterKeySnapshot(key, salt);
+    }
+
+    /** 把密钥/盐退回快照时的状态（改密落盘失败时调用） */
+    public void restoreMasterKey(MasterKeySnapshot snapshot) {
+        if (snapshot == null) return;
+        this.key = snapshot.key;
+        this.salt = snapshot.salt;
+        this.unlocked = true;
+    }
+
     private void requireUnlocked() {
         if (!unlocked || key == null) {
             throw new IllegalStateException("保险库已锁定");

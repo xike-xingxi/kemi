@@ -47,6 +47,20 @@ public class QrActivity extends Activity {
         buildUi(e);
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // 码里是明文凭据：离开太久被自动锁定后，这一页不能还开着，
+        // 更不能还能点「复制这条的内容」。跟其他页面一样送回解锁页
+        if (App.get().requireReauthIfNeeded()) {
+            startActivity(new android.content.Intent(this,
+                    com.kemi.vault.ui.UnlockActivity.class));
+            finish();
+            return;
+        }
+        if (!App.get().hasVault()) { finish(); return; }
+    }
+
     private void buildUi(Entry e) {
         ScrollView scroll = new ScrollView(this);
 

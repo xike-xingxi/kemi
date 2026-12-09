@@ -183,7 +183,7 @@ public final class PasswordGenerator {
 
     /** 极度常用的弱密码，命中就判死 */
     private static boolean isCommonWeak(String p) {
-        String low = p.toLowerCase();
+        String low = p.toLowerCase(java.util.Locale.ROOT);
         String[] bad = {
             "123456", "password", "12345678", "qwerty", "abc123", "111111",
             "123456789", "1234567890", "admin", "letmein", "welcome", "monkey",

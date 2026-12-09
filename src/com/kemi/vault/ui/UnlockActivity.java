@@ -7,6 +7,7 @@ import android.os.Bundle;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
 import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -27,6 +28,8 @@ public class UnlockActivity extends Activity {
 
     private EditText pwInput;
     private EditText pwConfirm;
+    /** 建箱时的主密码强度提示（只有「至少 8 位」一句太单薄，主密码是最重要的那个） */
+    private TextView strengthView;
     private TextView errorView;
     private TextView actionButton;
     private TextView fingerprintButton;
@@ -151,6 +154,37 @@ public class UnlockActivity extends Activity {
             hint.setPadding(0, Ui.dp(this, 12), 0, 0);
             hint.setLineSpacing(0, 1.25f);
             card.addView(hint);
+
+            strengthView = Ui.text(this, "", 12f, Ui.TEXT_DIM);
+            strengthView.setPadding(0, Ui.dp(this, 8), 0, 0);
+            card.addView(strengthView);
+            pwInput.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                    updateStrength(s == null ? "" : s.toString());
+                }
+                @Override public void afterTextChanged(android.text.Editable s) {}
+            });
+        }
+
+        // 输入法上的「完成」键直接当按钮用，省得输完还得放下键盘去点
+        pwInput.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        pwInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId != EditorInfo.IME_ACTION_DONE) return false;
+            if (isCreating && pwConfirm != null) {
+                pwConfirm.requestFocus();
+            } else {
+                onAction();
+            }
+            return true;
+        });
+        if (pwConfirm != null) {
+            pwConfirm.setImeOptions(EditorInfo.IME_ACTION_DONE);
+            pwConfirm.setOnEditorActionListener((v, actionId, event) -> {
+                if (actionId != EditorInfo.IME_ACTION_DONE) return false;
+                onAction();
+                return true;
+            });
         }
 
         root.addView(card);
@@ -217,6 +251,24 @@ public class UnlockActivity extends Activity {
         } catch (Exception ignored) {
         }
         return "验证身份解锁";
+    }
+
+    /** 主密码强度提示，跟编辑页同一套评分和说法 */
+    private void updateStrength(String pw) {
+        if (strengthView == null) return;
+        if (pw == null || pw.isEmpty()) {
+            strengthView.setText("");
+            return;
+        }
+        int score = com.kemi.vault.crypto.PasswordGenerator.strength(pw);
+        String label;
+        int color;
+        if (score < 30) { label = "弱"; color = Ui.DANGER; }
+        else if (score < 60) { label = "一般"; color = Ui.WARN; }
+        else if (score < 80) { label = "够用"; color = 0xFF3E9EFF; }
+        else { label = "强"; color = Ui.OK; }
+        strengthView.setText("强度：" + label + "  " + score + "/100");
+        strengthView.setTextColor(color);
     }
 
     private void onAction() {

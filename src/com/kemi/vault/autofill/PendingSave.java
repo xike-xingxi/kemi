@@ -150,6 +150,10 @@ public class PendingSave {
         if (item == null) return;
         if (item.password == null) item.password = "";
         if (item.username == null) item.username = "";
+        if (item.title == null) item.title = "";
+        if (item.url == null) item.url = "";
+        if (item.email == null) item.email = "";
+        if (item.phone == null) item.phone = "";
 
         // 全空没意义
         if (item.password.isEmpty() && item.username.isEmpty()

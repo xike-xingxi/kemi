@@ -89,6 +89,20 @@ public class VaultTest {
         catch (Vault.WrongPasswordException ex) { oldFail = true; }
         check("旧密码失效", oldFail);
 
+        System.out.println("== 改密回滚（落盘失败时退回旧密钥） ==");
+        Vault v3 = Vault.create("回滚旧密码".toCharArray());
+        Entry y = new Entry(); y.title = "回滚测试"; y.password = "s3cret";
+        v3.save(y);
+        Vault.MasterKeySnapshot snap = v3.snapshotMasterKey();
+        v3.changeMasterPassword("回滚新密码".toCharArray());
+        v3.restoreMasterKey(snap);
+        byte[] b3 = v3.toFileBytes();
+        check("回滚后用旧密码能开", Vault.open(b3, "回滚旧密码".toCharArray()).entries().size() == 1);
+        boolean newFail = false;
+        try { Vault.open(b3, "回滚新密码".toCharArray()); }
+        catch (Vault.WrongPasswordException ex) { newFail = true; }
+        check("回滚后新密码打不开（内存已退回旧密钥）", newFail);
+
         System.out.println("== 合并导入 ==");
         // 注意：Vault.save() 会把 updatedAt 设为当前时间，这是正常行为
         // （真实使用中任何保存都代表"刚刚改过"）。所以冲突测试要直接构造

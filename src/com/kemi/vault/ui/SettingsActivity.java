@@ -609,6 +609,15 @@ public class SettingsActivity extends Activity {
                     Toast.makeText(this, "名字不能空", Toast.LENGTH_SHORT).show();
                     return;
                 }
+                // 改名也要查重：FieldStore.rename 本身不查重，
+                // 不拦的话能改出两个同名字段，列表里根本分不清谁是谁
+                for (com.kemi.vault.data.FieldStore.Field other
+                        : com.kemi.vault.data.FieldStore.all(this)) {
+                    if (!other.id.equals(f.id) && other.name.equalsIgnoreCase(name)) {
+                        Toast.makeText(this, "这个名字已经有了", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                }
                 com.kemi.vault.data.FieldStore.rename(this, f.id, name);
                 refreshUi();
             })
@@ -669,8 +678,18 @@ public class SettingsActivity extends Activity {
                     Toast.makeText(this, "名字不能空", Toast.LENGTH_SHORT).show();
                     return;
                 }
+                // 重名要先查再建：FieldStore.add 重名时返回的是已有字段的 id（非 null），
+                // 以前拿 == null 判重名永远不成立，提示从来弹不出来，
+                // 用户建重名字段只会被静默切到已有字段、毫无反馈
+                for (com.kemi.vault.data.FieldStore.Field f
+                        : com.kemi.vault.data.FieldStore.all(this)) {
+                    if (f.name.equalsIgnoreCase(name)) {
+                        Toast.makeText(this, "这个名字已经有了", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                }
                 if (com.kemi.vault.data.FieldStore.add(this, name) == null) {
-                    Toast.makeText(this, "这个名字已经有了", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "名字不能空", Toast.LENGTH_SHORT).show();
                     return;
                 }
                 refreshUi();
@@ -876,6 +895,11 @@ public class SettingsActivity extends Activity {
                     boolean wrongPw = false;
                     final boolean bioWasOn =
                             com.kemi.vault.crypto.BiometricVault.isEnabled(this);
+                    // 改密回滚用：changeMasterPassword 先换内存密钥再落盘，
+                    // 落盘失败时内存/磁盘不一致会把用户锁死（见 Vault 的快照说明）。
+                    // 先拍快照，失败就把内存密钥退回旧的，跟磁盘重新一致
+                    Vault curVault = null;
+                    Vault.MasterKeySnapshot keyBackup = null;
                     try {
                         // 先用旧密码验证
                         byte[] file = VaultStore.read(this);
@@ -886,8 +910,11 @@ public class SettingsActivity extends Activity {
                         // 验证通过，改密码
                         Vault cur = App.get().getVault();
                         if (cur == null) throw new Exception("库已锁定");
+                        curVault = cur;
+                        keyBackup = cur.snapshotMasterKey();
                         cur.changeMasterPassword(n.toCharArray());
                         com.kemi.vault.data.VaultSaver.save(this, cur);
+                        keyBackup = null;   // 落盘成功，快照作废
 
                         // 托管里存的还是旧主密码：改密必须作废一切旧凭据副本，
                         // 否则指纹解锁解出旧密码必然失败、还误报「主密码不对」
@@ -897,6 +924,14 @@ public class SettingsActivity extends Activity {
                     } catch (Vault.WrongPasswordException e) {
                         wrongPw = true;
                     } catch (Exception e) {
+                        // 改密已换内存密钥但落盘没成：把内存退回旧密钥，
+                        // 否则之后任意一次保存会把库静默写成新密码，
+                        // 而指纹托管还是旧的，用户会被锁在门外
+                        if (keyBackup != null && curVault != null) {
+                            try {
+                                curVault.restoreMasterKey(keyBackup);
+                            } catch (Exception ignored) {}
+                        }
                         err = e;
                     }
 
@@ -997,7 +1032,7 @@ public class SettingsActivity extends Activity {
 
         new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("这个库文件的主密码")
-            .setView(pw)
+            .setView(pwRow)
             .setPositiveButton("导入", (d, w) -> {
                 final String p = pw.getText().toString();
                 if (p.isEmpty()) {

@@ -198,7 +198,7 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
                     || (klass == InputType.TYPE_CLASS_NUMBER
                         && variation == NUMBER_VARIATION_PASSWORD);
 
-                String combined = (hint + " " + idEntry + " " + tag).toLowerCase();
+                String combined = (hint + " " + idEntry + " " + tag).toLowerCase(java.util.Locale.ROOT);
 
                 f.isEmail = combined.contains("email")
                         || combined.contains("mail")

@@ -39,6 +39,8 @@ public class DetailActivity extends Activity {
     private boolean pwShown = false;
     private TextView pwValueView;
     private TextView pwToggle;
+    /** 密码历史里被点开成明文的行，切后台时要一并收回去（跟主密码一个待遇） */
+    private final java.util.List<Runnable> historySecretResets = new java.util.ArrayList<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -98,6 +100,11 @@ public class DetailActivity extends Activity {
             renderPassword();
             if (pwToggle != null) pwToggle.setText("显示");
         }
+        // 密码历史里点开的旧密码同理，以前只收主密码、漏了历史，
+        // 切个后台回来旧密码还明文摊着
+        for (Runnable r : historySecretResets) {
+            try { r.run(); } catch (Exception ignored) {}
+        }
         App.get().onEnterBackground();
         if (handler != null) handler.removeCallbacksAndMessages(null);
     }
@@ -113,6 +120,7 @@ public class DetailActivity extends Activity {
     private LinearLayout outer;
 
     private void buildUi() {
+        historySecretResets.clear();
         this.scroll = new ScrollView(this);
         LinearLayout root = Ui.column(this);
         int pad = Ui.dp(this, 18);
@@ -233,7 +241,7 @@ public class DetailActivity extends Activity {
             codeRow.addView(totpTimerView);
             card.addView(codeRow);
 
-            TextView copyTotp = Ui.secondaryButton(this, "复制验证码");
+            TextView copyTotp = Ui.surfaceButton(this, "复制验证码");
             LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             cLp.topMargin = Ui.dp(this, 10);
@@ -324,13 +332,18 @@ public class DetailActivity extends Activity {
                 row.addView(Ui.flexible(this));
 
                 final String oldPw = h.password;
-                TextView show = Ui.text(this, "••••••", 13f, Ui.TEXT);
+                final TextView show = Ui.text(this, "••••••", 13f, Ui.TEXT);
                 show.setTypeface(android.graphics.Typeface.MONOSPACE);
                 final boolean[] shown = {false};
                 Ui.pressable(show);
                 show.setOnClickListener(v -> {
                     shown[0] = !shown[0];
                     show.setText(shown[0] ? oldPw : "••••••");
+                });
+                // 登记一个「收回去」的动作，onPause 时统一执行
+                historySecretResets.add(() -> {
+                    shown[0] = false;
+                    show.setText("••••••");
                 });
                 row.addView(show);
                 row.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));

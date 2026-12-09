@@ -263,6 +263,10 @@ public final class Ui {
         // 底层：居中的标题
         TextView t = labelOnBg(c, title, 17f);
         t.setGravity(Gravity.CENTER);
+        // 标题可能是条目名（详情页直接拿条目标题当顶栏标题），
+        // 太长时不截断会换行、把左右按钮那一层顶乱。单行 + 末尾省略
+        t.setSingleLine(true);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         clp.gravity = Gravity.CENTER;
@@ -479,6 +483,32 @@ public final class Ui {
         bg.setShape(GradientDrawable.RECTANGLE);
         bg.setCornerRadius(dp(c, 12));
         bg.setStroke(dp(c, 1.5f), 0x59FFFFFF);
+        b.setBackground(bg);
+        int pv = dp(c, 13);
+        b.setPadding(dp(c, 16), pv, dp(c, 16), pv);
+        b.setClickable(true);
+        b.setFocusable(true);
+        return b;
+    }
+
+    /**
+     * 浅色面上的次要按钮（气泡卡片内、对话框内用）。
+     *
+     * secondaryButton 是「白字 + 半透明白底」，那是给深色渐变背景设计的，
+     * 放进浅色气泡卡片或浅色对话框里就成了白字压白底、几乎看不见
+     * （详情页「复制验证码」、待确认页「丢掉」、生成器「换一个」都中过招）。
+     * 在浅色面上要用这一套：深字 + 淡淡的深色描边，底色只压一层极淡的暗纱。
+     */
+    public static TextView surfaceButton(Context c, String label) {
+        TextView b = text(c, label, 15f, TEXT);
+        b.setTypeface(b.getTypeface(), android.graphics.Typeface.BOLD);
+        b.setGravity(Gravity.CENTER);
+        GradientDrawable bg = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x1A000000, 0x0D000000});
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(dp(c, 12));
+        bg.setStroke(dp(c, 1.5f), 0x664A4A58);
         b.setBackground(bg);
         int pv = dp(c, 13);
         b.setPadding(dp(c, 16), pv, dp(c, 16), pv);

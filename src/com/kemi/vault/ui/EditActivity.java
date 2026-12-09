@@ -231,6 +231,16 @@ public class EditActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        // 和其他页面对齐：离开太久被自动锁定时，这一页还开着就是明文摊在屏幕上，
+        // 以前这页漏了这道检查（详情/列表/设置/待确认都有，就这页没有）。
+        // 全局监听负责锁库，这里负责把页面送回解锁页
+        if (App.get().requireReauthIfNeeded()) {
+            startActivity(new android.content.Intent(this,
+                    com.kemi.vault.ui.UnlockActivity.class));
+            finish();
+            return;
+        }
+        if (!App.get().hasVault()) { finish(); return; }
         if (outer != null) {
             com.kemi.vault.ui.Wallpaper.applyCurrent(outer, this);
         }
@@ -586,9 +596,18 @@ public class EditActivity extends Activity {
                     toast("字段名不能空");
                     return;
                 }
+                // 同设置页：FieldStore.add 重名返回已有 id 而非 null，
+                // 不能拿 == null 判重名（永远不成立）。
+                // 先查一遍，重名就提示并停下，不要静默切到已有字段
+                for (FieldStore.Field f : FieldStore.all(this)) {
+                    if (f.name.equalsIgnoreCase(name)) {
+                        toast("这个名字已经有了");
+                        return;
+                    }
+                }
                 String id = FieldStore.add(this, name);
                 if (id == null) {
-                    toast("这个名字已经有了");
+                    toast("字段名不能空");
                     return;
                 }
                 fieldId = id;
@@ -760,10 +779,25 @@ public class EditActivity extends Activity {
 
     /** 有没有填过东西 */
     private boolean hasAnyInput() {
-        return nonEmpty(titleInput) || nonEmpty(urlInput) || nonEmpty(usernameInput)
+        if (nonEmpty(titleInput) || nonEmpty(urlInput) || nonEmpty(usernameInput)
                 || nonEmpty(emailInput) || nonEmpty(phoneInput)
                 || nonEmpty(passwordInput) || nonEmpty(notesInput)
-                || nonEmpty(totpInput);
+                || nonEmpty(totpInput)
+                || nonEmpty(qqInput) || nonEmpty(wechatInput)) {
+            return true;
+        }
+        // 网址不在 urlInput 里（那个字段从未被赋值，恒为 null）：
+        // 网址框的内容由 TextWatcher 实时同步进 urls 列表，要查列表本身
+        for (String u : urls) {
+            if (u != null && !u.trim().isEmpty()) return true;
+        }
+        // 自定义字段同理，内容在 customs 列表里（键或值任一非空就算填过）
+        for (String[] kv : customs) {
+            if (kv == null) continue;
+            if (kv.length > 0 && kv[0] != null && !kv[0].trim().isEmpty()) return true;
+            if (kv.length > 1 && kv[1] != null && !kv[1].trim().isEmpty()) return true;
+        }
+        return false;
     }
 
     private boolean nonEmpty(EditText e) {
@@ -842,7 +876,7 @@ public class EditActivity extends Activity {
         new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("这是一个批量清单")
             .setMessage("认出来 " + rows.size() + " 条账号。\n\n"
-                    + "导进去会覆盖当前正在编辑的这条，新增 " + rows.size() + " 条。")
+                    + "导进去只会新增 " + rows.size() + " 条，不会覆盖、也不会动你正在编辑的这条。")
             .setNegativeButton("不了", null)
             .setPositiveButton("全部导入", (d, w) -> doCsvImport(rows))
             .show();
@@ -878,8 +912,10 @@ public class EditActivity extends Activity {
         com.kemi.vault.data.VaultSaver.saveAsync(this, vault,
             new com.kemi.vault.data.VaultSaver.Done() {
                 @Override public void onSaved() {
-                    toast("导进 " + okCount + " 条");
-                    finish();
+                    // 不 finish：用户可能正在编辑一条还没保存，
+                    // 导入完就退出等于把手头这条没保存的输入丢了。
+                    // 留在编辑页，跟确认弹窗里「不会动正在编辑的这条」的说法一致。
+                    toast("导进 " + okCount + " 条，接着填你这条就行");
                 }
                 @Override public void onError(String msg) {
                     toast("保存失败：" + msg);
@@ -1378,14 +1414,21 @@ public class EditActivity extends Activity {
             ambChip.setTextColor(noAmb[0] ? Color.WHITE : Ui.TEXT_DIM);
         });
 
-        // 重新生成
-        TextView regen = Ui.secondaryButton(this, "换一个");
+        // 重新生成（在对话框的浅色底上，用浅色面专用按钮，别用压背景的白字款）
+        TextView regen = Ui.surfaceButton(this, "换一个");
         LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rLp.topMargin = Ui.dp(this, 14);
         box.addView(regen, rLp);
         Ui.pressable(regen);
         regen.setOnClickListener(v -> {
+            // 四类全关掉时生成器会悄悄退回「小写+数字」兜底，
+            // 跟界面上全关的状态对不上。拦下来明说，别让用户以为
+            // 生成的密码符合他刚关掉的那些选项
+            if (!lower[0] && !upper[0] && !digits[0] && !symbols[0]) {
+                toast("至少选一种字符，不然没法生成");
+                return;
+            }
             int len = 8 + lenBar.getProgress();
             result.setText(PasswordGenerator.generate(
                 len, lower[0], upper[0], digits[0], symbols[0], noAmb[0]));
@@ -1397,6 +1440,10 @@ public class EditActivity extends Activity {
             }
             @Override public void onStartTrackingTouch(android.widget.SeekBar sb) {}
             @Override public void onStopTrackingTouch(android.widget.SeekBar sb) {
+                if (!lower[0] && !upper[0] && !digits[0] && !symbols[0]) {
+                    toast("至少选一种字符，不然没法生成");
+                    return;
+                }
                 int len = 8 + sb.getProgress();
                 result.setText(PasswordGenerator.generate(
                     len, lower[0], upper[0], digits[0], symbols[0], noAmb[0]));

@@ -178,7 +178,8 @@ public class PendingActivity extends Activity {
 
         btns.addView(Ui.hspacer(this, 10));
 
-        TextView drop = Ui.secondaryButton(this, "丢掉");
+        TextView drop = Ui.surfaceButton(this, "丢掉");
+        drop.setTextColor(Ui.DANGER);
         Ui.pressable(drop);
         drop.setOnClickListener(v -> {
             store.remove(it);
@@ -338,12 +339,12 @@ public class PendingActivity extends Activity {
     }
 
     private Entry findByUsername(Vault v, String username, String email) {
-        String u = nz(username).toLowerCase();
-        String m = nz(email).toLowerCase();
+        String u = nz(username).toLowerCase(java.util.Locale.ROOT);
+        String m = nz(email).toLowerCase(java.util.Locale.ROOT);
         for (Entry e : v.entries()) {
             if (u.isEmpty() && m.isEmpty()) return null;
-            String eu = nz(e.username).toLowerCase();
-            String em = nz(e.email).toLowerCase();
+            String eu = nz(e.username).toLowerCase(java.util.Locale.ROOT);
+            String em = nz(e.email).toLowerCase(java.util.Locale.ROOT);
             if (!u.isEmpty() && u.equals(eu)) return e;
             if (!m.isEmpty() && m.equals(em)) return e;
         }
