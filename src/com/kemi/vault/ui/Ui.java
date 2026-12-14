@@ -59,25 +59,27 @@ public final class Ui {
     public static final int HINT = 0xFF3A3A52;
     public static final int DIVIDER = 0x1F000000;      // 卡内分隔线 12% 黑（U07）
 
-    // ---- 液态玻璃（星语 §5.4 保守版基线，无压暗底复算后定稿）----
+    // ---- 液态玻璃（星语 §5.4 保守版，压暗 B 落地后调回更透）----
     //
-    // 星语参数是在「压暗 B」底上测的；本轮不重做壁纸，玻璃层自己扛
-    // 对比度：顶栏深玻璃由 48%→40% 提到 66%→60%（旧值无压暗时
-    // 白字最差 3.84:1、次级字 3.44:1 不达标；新值含顶部高光复算
-    // 白字 6.08–6.32:1、次级 90% 字 5.30–5.50:1，五套全过 4.5:1）。
-    // 底栏压壁纸暗部，维持星语 52%→46%（含高光 9.92–11.44:1）。
-    // 卡片维持星语白 72%→62%（深字 8.80–9.61:1、次级 6.04–6.60:1）。
-    // chip 未选/次按钮要在任意滚动位置压住亮光晕，取深玻璃 58%→52%
-    // （星语 chip 42% 在森野光晕区 4.13:1 不达标；58% 全屏最差 6.15:1，
-    // 次按钮含高光最差 4.96:1）。
+    // 1.8.0 无压暗底时顶栏提到 66%→60% 扛对比度；第二批压暗 B
+    // （Wallpaper 顶部遮罩 0.78→0 @42% 屏高）落地后调回星语
+    // 原参数：顶栏 48%→40%、chip 未选 42%、次按钮 48%→42%。
+    // 独立复算（压暗底、含顶部高光、未模糊最亮点保守扫描）：
+    // 顶栏白字 10.74–10.90:1、次级 90% 字 9.06–9.19:1；
+    // chip 42% 全屏最差 4.81:1（森野）；次按钮 48%→42% 全屏
+    // 最差 5.17:1；底栏 52%→46% 白字 9.60–10.94:1；浅卡
+    // 深字 8.92–9.76:1、次级 6.12–6.70:1。五套全过 4.5:1。
+    // 星V2（次按钮/chip 对比度）与星V5（深字压暗底）由压暗 B
+    // + 深玻璃面一并覆盖：气泡外一律白字压深玻璃/遮罩，
+    // 深字只进浅玻璃卡。
     public static final int GLASS_DARK = 0xFF120E22;   // 深玻璃基色（深紫黑）
-    public static final int TOP_GLASS_TOP = 0xA8120E22;    // 顶栏 66%
-    public static final int TOP_GLASS_BOTTOM = 0x99120E22; // 顶栏 60%
+    public static final int TOP_GLASS_TOP = 0x7A120E22;    // 顶栏 48%
+    public static final int TOP_GLASS_BOTTOM = 0x66120E22; // 顶栏 40%
     public static final int BAR_GLASS_TOP = 0x85120E22;    // 底栏 52%
     public static final int BAR_GLASS_BOTTOM = 0x75120E22; // 底栏 46%
-    public static final int CHIP_GLASS = 0x94120E22;       // chip 未选 58%
-    public static final int BTN_GLASS_TOP = 0x94120E22;    // 次按钮 58%
-    public static final int BTN_GLASS_BOTTOM = 0x85120E22; // 次按钮 52%
+    public static final int CHIP_GLASS = 0x6B120E22;       // chip 未选 42%
+    public static final int BTN_GLASS_TOP = 0x7A120E22;    // 次按钮 48%
+    public static final int BTN_GLASS_BOTTOM = 0x6B120E22; // 次按钮 42%
     public static final int UNDO_GLASS_TOP = 0xCC120E22;   // 撤销条 80%（压浅卡也要过）
     public static final int UNDO_GLASS_BOTTOM = 0xC2120E22;// 撤销条 76%
     public static final int GLASS_LINE_DARK = 0x59FFFFFF;  // 深玻璃描边（白 35%）
@@ -96,6 +98,43 @@ public final class Ui {
     public static final float R_BADGE = 10f;
 
     private Ui() {
+    }
+
+    // ---- 强调色随背景套系（星V6，第二批）----
+    // 每套一个深色强调（浅卡上文字/勾选/焦点环）+ 主按钮渐变
+    // 两端（白字压渐变）。独立复算：主按钮白字顶端 5.00–6.44:1、
+    // 底端 7.88–9.87:1；强调色压浅卡 7.57–8.43:1，五套全过
+    // 4.5:1。ACCENT 常量保留作紫曜默认/无 Context 兜底。
+    public static int accent(Context c) {
+        switch (Wallpaper.current(c)) {
+            case Wallpaper.DEEP_BLUE: return 0xFF14365E;
+            case Wallpaper.VIOLET:    return 0xFF4A1E52;
+            case Wallpaper.MINIMAL:   return 0xFF2B2E38;
+            case Wallpaper.FOREST:    return 0xFF0F3D2E;
+            default:                  return ACCENT;
+        }
+    }
+
+    /** 主按钮渐变顶端（随套系） */
+    public static int accentGradTop(Context c) {
+        switch (Wallpaper.current(c)) {
+            case Wallpaper.DEEP_BLUE: return 0xFF2F6FB4;
+            case Wallpaper.VIOLET:    return 0xFF8A4FA3;
+            case Wallpaper.MINIMAL:   return 0xFF5A5E6E;
+            case Wallpaper.FOREST:    return 0xFF2E7D5B;
+            default:                  return 0xFF6553D6;
+        }
+    }
+
+    /** 主按钮渐变底端（随套系） */
+    public static int accentGradBottom(Context c) {
+        switch (Wallpaper.current(c)) {
+            case Wallpaper.DEEP_BLUE: return 0xFF1E4E86;
+            case Wallpaper.VIOLET:    return 0xFF653275;
+            case Wallpaper.MINIMAL:   return 0xFF3F434F;
+            case Wallpaper.FOREST:    return 0xFF1E5C42;
+            default:                  return 0xFF4A3BA8;
+        }
     }
 
     public static int dp(Context c, float v) {
@@ -127,10 +166,10 @@ public final class Ui {
      * 组内已置顶的账号行仍挂单条「置顶」标。
      */
     public static TextView pinBadge(Context c, boolean group) {
-        TextView t = text(c, group ? "📌 含置顶" : "📌 置顶", 11f, ACCENT);
+        TextView t = text(c, group ? "📌 含置顶" : "📌 置顶", 11f, accent(c));
         t.setTypeface(t.getTypeface(), android.graphics.Typeface.BOLD);
         t.setGravity(Gravity.CENTER);
-        t.setBackground(roundRect(0x262E2273, 999, c));
+        t.setBackground(roundRect((accent(c) & 0x00FFFFFF) | 0x26000000, 999, c));
         t.setPadding(dp(c, 8), dp(c, 3), dp(c, 8), dp(c, 3));
         t.setContentDescription(group ? "组内含置顶条目" : "已置顶");
         return t;
@@ -263,7 +302,7 @@ public final class Ui {
             GradientDrawable ring = new GradientDrawable();
             ring.setShape(GradientDrawable.RECTANGLE);
             ring.setCornerRadius(dp(v.getContext(), R_BTN));
-            ring.setStroke(dp(v.getContext(), 2), ACCENT);
+            ring.setStroke(dp(v.getContext(), 2), accent(v.getContext()));
             fg.addState(new int[]{android.R.attr.state_focused}, ring);
             fg.addState(new int[]{}, new android.graphics.drawable.ColorDrawable(
                     android.graphics.Color.TRANSPARENT));
@@ -292,10 +331,14 @@ public final class Ui {
         });
     }
 
-    /** 星A4：标签与输入框绑定，读屏聚焦输入框时能读出字段名 */
+    /** 星A4：标签与输入框绑定，读屏聚焦输入框时能读出字段名。
+     *  星N10：赋 id 会让框架层级状态把 EditText 文本存进
+     *  系统保管的 Bundle（明文落盘面），绑定时一并关掉
+     *  状态保存，内容恢复走 fillFromEntry，不靠 Bundle。 */
     public static void bindLabel(TextView label, View input) {
         if (label == null || input == null) return;
         if (input.getId() == View.NO_ID) input.setId(View.generateViewId());
+        input.setSaveEnabled(false);
         label.setLabelFor(input.getId());
     }
 
@@ -368,7 +411,7 @@ public final class Ui {
         return bubble(R_CARD, c);
     }
 
-    /** 深玻璃面（顶栏档 66%→60%） */
+    /** 深玻璃面（顶栏档 48%→40%，压暗 B 后调回） */
     public static Drawable darkGlass(float radiusDp, Context c) {
         return new GlassDrawable(c, TOP_GLASS_TOP, TOP_GLASS_BOTTOM,
                 GLASS_LINE_DARK, radiusDp);
@@ -390,6 +433,9 @@ public final class Ui {
     public static FrameLayout glassPanel(Context c, View content,
                                          boolean bottomBar, boolean backdrop) {
         FrameLayout panel = new FrameLayout(c);
+        // 星M9 浮层层级：描边+高光之外补一层柔和投影（6dp），
+        // 亮背景下顶/底栏与滚动内容边界立得住，不用重阴影
+        panel.setElevation(dp(c, 6));
         if (backdrop) {
             panel.addView(new GlassBackdropView(c, R_BAR),
                     new FrameLayout.LayoutParams(
@@ -526,7 +572,7 @@ public final class Ui {
                     {android.R.attr.state_checked},
                     {-android.R.attr.state_checked}
                 },
-                new int[]{ACCENT, 0xFF4A4A58}));
+                new int[]{accent(c), 0xFF4A4A58}));
         int p = dp(c, 2);
         cb.setPadding(p, p, p, p);
         return cb;
@@ -700,7 +746,7 @@ public final class Ui {
         final TextView eye = new TextView(c);
         eye.setText("显示");
         eye.setTextSize(13f);
-        eye.setTextColor(ACCENT);
+        eye.setTextColor(accent(c));
         eye.setGravity(Gravity.CENTER);
         // 之前铺的是深色兜底 SURFACE，压在白色气泡上变成一块黑，
         // 里面的紫字完全看不见。改成淡淡的白纱 + 细描边，融进气泡。
@@ -763,10 +809,11 @@ public final class Ui {
         // 不加粗会显得轻，压不住那块底
         b.setTypeface(b.getTypeface(), android.graphics.Typeface.BOLD);
         b.setGravity(Gravity.CENTER);
-        // 主按钮渐变实底 + 白描边 + 高光（玻璃语言的实心版）：
-        // 顶端 #6553D6 白字 5.58:1、底端 #4A3BA8 白字 8.46:1
-        b.setBackground(new GlassDrawable(c, 0xFF6553D6, 0xFF4A3BA8,
-                GLASS_LINE_DARK, R_BTN));
+        // 主按钮渐变实底 + 白描边 + 高光（玻璃语言的实心版），
+        // 渐变随背景套系（星V6）：白字顶端 5.00–6.44:1、
+        // 底端 7.88–9.87:1，五套全过 4.5:1
+        b.setBackground(new GlassDrawable(c, accentGradTop(c),
+                accentGradBottom(c), GLASS_LINE_DARK, R_BTN));
         int pv = dp(c, 13);
         b.setPadding(dp(c, 16), pv, dp(c, 16), pv);
         b.setMinHeight(dp(c, 48)); // U05

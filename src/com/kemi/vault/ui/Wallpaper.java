@@ -107,6 +107,7 @@ public final class Wallpaper {
             private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
             private Shader base;
             private Shader glow;
+            private Shader scrim;
             /** 上一次画的高度。键盘弹出会改高度，变了就得重算渐变 */
             private int lastH = -1;
             private int lastW = -1;
@@ -123,6 +124,7 @@ public final class Wallpaper {
                 if (h != lastH || w != lastW) { // P10 缓存键含宽，旋转/分屏光晕不偏
                     base = null;
                     glow = null;
+                    scrim = null;
                     lastH = h;
                     lastW = w;
                 }
@@ -149,6 +151,22 @@ public final class Wallpaper {
                 }
                 paint.setShader(glow);
                 canvas.drawRect(b, paint);
+
+                // 压暗方案 B（星语第二批，U03）：顶部渐变遮罩，
+                // 黑 alpha 0.78（屏顶）→ 0（屏高 42% 处）。光晕
+                // 中心正压标题区，无遮罩时白字最差 1.53–1.65:1；
+                // 叠遮罩后标题区白字 5.36–6.30:1、次级 90% 字
+                // 4.71–5.48:1，五套全过 4.5:1（独立复算口径同
+                // 台账 §2）。一处绘制全页生效，不碰配色表；
+                // 下半屏与卡片区保留原亮度。玻璃层因此可调回
+                // 更透（Ui 顶栏 48%→40%、chip 42%）。
+                if (scrim == null) {
+                    scrim = new LinearGradient(0, 0, 0, h * 0.42f,
+                            0xC7000000, 0x00000000, Shader.TileMode.CLAMP);
+                }
+                paint.setShader(scrim);
+                canvas.drawRect(b, paint);
+                paint.setShader(null);
             }
 
             @Override

@@ -245,6 +245,11 @@ public final class PasswordGenerator {
         return Math.max(0, bits);
     }
 
+    /** 体检用：是否命中常见弱口令（只暴露判定，不暴露词表） */
+    public static boolean isCommonWeakPassword(String p) {
+        return p != null && isCommonWeak(p);
+    }
+
     /** 极度常用的弱密码，命中就判死 */
     private static boolean isCommonWeak(String p) {
         String low = p.toLowerCase(java.util.Locale.ROOT);

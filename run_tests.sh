@@ -45,7 +45,7 @@ run_class() {
 # 星D9：测试名单自动发现断言——test 目录新增 *Test.java
 # 忘加名单会漏跑，名单外/名单内对不上直接判失败。
 # 辅助类（非 *Test）不在断言范围。
-KNOWN_TESTS="CryptoTest VaultTest GenTest DomainTest QrTest TotpTest AutofillMatchTest PasteParserTest ExtraTest V3Test XingyuFixTest VaultStoreTest PendingSaveTest PendingTest"
+KNOWN_TESTS="HealthCheckTest CryptoTest VaultTest GenTest DomainTest QrTest TotpTest AutofillMatchTest PasteParserTest ExtraTest V3Test XingyuFixTest VaultStoreTest PendingSaveTest PendingTest"
 for f in test/com/kemi/vault/*Test.java; do
   t=$(basename "$f" .java)
   case " $KNOWN_TESTS " in
@@ -62,7 +62,7 @@ done
 
 echo "== 编译纯 JVM 源码 =="
 mapfile -t PURE_SRC < <(grep -rlL 'import android\|import org.json' src --include='*.java')
-PURE_TESTS="CryptoTest VaultTest GenTest DomainTest QrTest TotpTest AutofillMatchTest PasteParserTest ExtraTest V3Test XingyuFixTest"
+PURE_TESTS="HealthCheckTest CryptoTest VaultTest GenTest DomainTest QrTest TotpTest AutofillMatchTest PasteParserTest ExtraTest V3Test XingyuFixTest"
 TEST_FILES=""
 for t in $PURE_TESTS; do TEST_FILES="$TEST_FILES test/com/kemi/vault/$t.java"; done
 "$JAVAC" -encoding UTF-8 -d "$OUT/classes" "${PURE_SRC[@]}" $TEST_FILES || exit 1

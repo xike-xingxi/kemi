@@ -240,7 +240,7 @@ public class DetailActivity extends BaseActivity {
                 Ui.asButton(l, "复制网址 "
                         + com.kemi.vault.util.DomainUtil.maskUserinfo(u));
                 urlRow.addView(l, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                TextView open = Ui.pill(this, "打开", Ui.ACCENT, 0x1A000000);
+                TextView open = Ui.pill(this, "打开", Ui.accent(this), 0x1A000000);
                 open.setOnClickListener(v -> {
                     // 星N12：只开 http/https，intent:/javascript:
                     // 等任意 scheme 不 ACTION_VIEW（导入数据可带
@@ -294,7 +294,7 @@ public class DetailActivity extends BaseActivity {
                     pv.setEllipsize(android.text.TextUtils.TruncateAt.END);
                     pkgRow.addView(pv, new LinearLayout.LayoutParams(
                             0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                    TextView cp = Ui.pill(this, "复制", Ui.ACCENT, 0x1A000000);
+                    TextView cp = Ui.pill(this, "复制", Ui.accent(this), 0x1A000000);
                     cp.setContentDescription("复制包名 " + pkg);
                     final String pkgCopy = pkg;
                     cp.setOnClickListener(v -> { copy(pkgCopy, "包名"); Motion.copied(cp); });
@@ -330,7 +330,7 @@ public class DetailActivity extends BaseActivity {
             head.addView(lbl);
             head.addView(Ui.flexible(this));
 
-            pwToggle = Ui.text(this, "显示", 14f, Ui.ACCENT);
+            pwToggle = Ui.text(this, "显示", 14f, Ui.accent(this));
             pwToggle.setPadding(Ui.dp(this, 10), Ui.dp(this, 4), 0, Ui.dp(this, 4)); pwToggle.setMinHeight(Ui.dp(this,48)); pwToggle.setMinWidth(Ui.dp(this,56)); pwToggle.setGravity(Gravity.CENTER); Ui.asButton(pwToggle, "显示密码");
             Ui.pressable(pwToggle);
             pwToggle.setOnClickListener(v -> {
@@ -375,7 +375,7 @@ public class DetailActivity extends BaseActivity {
             codeRow.addView(totpTimerView);
             card.addView(codeRow);
             totpBar = new View(this);
-            totpBar.setBackground(Ui.roundRect(Ui.ACCENT, 2, this));
+            totpBar.setBackground(Ui.roundRect(Ui.accent(this), 2, this));
             LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 4));
             barLp.topMargin = Ui.dp(this, 6);
@@ -401,7 +401,7 @@ public class DetailActivity extends BaseActivity {
             LinearLayout head = Ui.row(this);
             head.addView(Ui.labelInCard(this, "备注"));
             head.addView(Ui.flexible(this));
-            TextView cpNotes = Ui.pill(this, "复制", Ui.ACCENT, 0x1A000000);
+            TextView cpNotes = Ui.pill(this, "复制", Ui.accent(this), 0x1A000000);
             cpNotes.setContentDescription("复制备注");
             cpNotes.setOnClickListener(v -> {
                 copy(entry.notes, "备注");
@@ -469,7 +469,7 @@ public class DetailActivity extends BaseActivity {
                             ? "已显示，点按隐藏" : "已隐藏，点按显示"));
                 });
                 row.addView(val, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                TextView cp = Ui.pill(this, "复制", Ui.ACCENT, 0x1A000000);
+                TextView cp = Ui.pill(this, "复制", Ui.accent(this), 0x1A000000);
                 cp.setContentDescription("复制" + key);
                 LinearLayout.LayoutParams cpLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -480,7 +480,7 @@ public class DetailActivity extends BaseActivity {
 
                 // QQ / 微信：多给一个「打开」按钮，省得自己去翻手机
                 if (launchable) {
-                    TextView open = Ui.text(this, "打开", 13f, Ui.ACCENT);
+                    TextView open = Ui.text(this, "打开", 13f, Ui.accent(this));
                     open.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); open.setMinHeight(Ui.dp(this,48)); open.setMinWidth(Ui.dp(this,48)); open.setGravity(Gravity.CENTER); Ui.asButton(open, "打开");
                     open.setBackground(Ui.roundRectStroke(0x1FFFFFFF, 8, 0x40FFFFFF, 1, this));
                     Ui.pressable(open);
@@ -526,10 +526,10 @@ public class DetailActivity extends BaseActivity {
                 show.setMinHeight(Ui.dp(this,48));
                 Ui.asButton(show, "显示或隐藏旧密码");
                 row.addView(show);
-                TextView hcp = Ui.pill(this, "复制", Ui.ACCENT, 0x1A000000);
+                TextView hcp = Ui.pill(this, "复制", Ui.accent(this), 0x1A000000);
                 hcp.setOnClickListener(v -> { copy(oldPw, "旧密码"); Motion.copied(hcp); });
                 row.addView(hcp);
-                TextView restore = Ui.pill(this, "恢复", Ui.ACCENT, 0x1A000000);
+                TextView restore = Ui.pill(this, "恢复", Ui.accent(this), 0x1A000000);
                 restore.setOnClickListener(v -> confirmRestoreHistory(oldPw));
                 row.addView(restore);
                 row.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
@@ -716,7 +716,7 @@ public class DetailActivity extends BaseActivity {
         v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         box.addView(v);
         row.addView(box, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView cp = Ui.pill(this, "复制", Ui.ACCENT, 0x1A000000);
+        TextView cp = Ui.pill(this, "复制", Ui.accent(this), 0x1A000000);
         cp.setContentDescription("复制" + label + " " + value); // 星A1
         LinearLayout.LayoutParams cpLp2 = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -726,7 +726,7 @@ public class DetailActivity extends BaseActivity {
         row.addView(cp, cpLp2);
 
         if (launchable && isLaunchable(label, value)) {
-            TextView open = Ui.text(this, "打开", 13f, Ui.ACCENT);
+            TextView open = Ui.text(this, "打开", 13f, Ui.accent(this));
             open.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); open.setMinHeight(Ui.dp(this,48)); open.setMinWidth(Ui.dp(this,48)); open.setGravity(Gravity.CENTER); Ui.asButton(open, "打开");
             open.setBackground(Ui.roundRectStroke(0x1FFFFFFF, 8, 0x40FFFFFF, 1, this));
             Ui.pressable(open);
@@ -786,7 +786,7 @@ public class DetailActivity extends BaseActivity {
         LinearLayout head = Ui.row(this);
         head.addView(Ui.text(this, label, 12f, Ui.TEXT_DIM));
         head.addView(Ui.flexible(this));
-        TextView cp = Ui.text(this, "复制", 13f, Ui.ACCENT);
+        TextView cp = Ui.text(this, "复制", 13f, Ui.accent(this));
         cp.setPadding(Ui.dp(this, 10), Ui.dp(this, 4), 0, Ui.dp(this, 4));
         Ui.pressable(cp);
         cp.setOnClickListener(v -> { copy(value, label); Motion.copied(cp); });
@@ -829,7 +829,7 @@ public class DetailActivity extends BaseActivity {
                     LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) totpBar.getLayoutParams();
                     lp.width = Math.max(Ui.dp(this, 8), (int) (parentW * frac));
                     totpBar.setLayoutParams(lp);
-                    totpBar.setBackground(Ui.roundRect(rem <= 5 ? Ui.DANGER : Ui.ACCENT, 2, this));
+                    totpBar.setBackground(Ui.roundRect(rem <= 5 ? Ui.DANGER : Ui.accent(this), 2, this));
                 }
             }
         } catch (Exception e) {

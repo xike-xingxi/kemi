@@ -261,7 +261,7 @@ public class PendingActivity extends BaseActivity {
         v.setSingleLine(true);
         v.setEllipsize(android.text.TextUtils.TruncateAt.END);
         row.addView(v, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView toggle = Ui.pill(this, "显示", Ui.ACCENT, 0x1A000000);
+        TextView toggle = Ui.pill(this, "显示", Ui.accent(this), 0x1A000000);
         boolean[] shown = {false};
         toggle.setOnClickListener(x -> {
             shown[0] = !shown[0];

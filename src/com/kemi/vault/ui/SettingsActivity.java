@@ -67,7 +67,11 @@ public class SettingsActivity extends BaseActivity {
         if (v != null && v.isUnlocked()) {
             StringBuilder sb = new StringBuilder();
             sb.append(v.trashEntries().size()).append('|')
-                    .append(v.entries().size());
+                    .append(v.entries().size()).append('|')
+                    // 体检副标题实时：改完密码回来计数要新
+                    .append(com.kemi.vault.data.HealthCheck.check(
+                            v.entries(), System.currentTimeMillis())
+                            .summary());
             for (com.kemi.vault.data.Category c : v.categories()) {
                 sb.append('|').append(c.id).append('=').append(c.name);
             }
@@ -148,6 +152,16 @@ public class SettingsActivity extends BaseActivity {
         root.addView(sectionTitle("安全"));
 
         LinearLayout sec = Ui.card(this);
+        // 全库密码体检（F3）：安全区首行，副标题实时汇总，只读不改库
+        Vault hv = App.get().getVault();
+        String healthSub = hv != null && hv.isUnlocked()
+                ? com.kemi.vault.data.HealthCheck.check(
+                        hv.entries(), System.currentTimeMillis()).summary()
+                : "解锁后查看";
+        addChoiceRow(sec, "密码体检", healthSub,
+            v -> startActivity(new android.content.Intent(
+                    this, HealthActivity.class)));
+        addDivider(sec);
         addChoiceRow(sec, "验证时机",
             Prefs.reauthModeName(this, Prefs.getReauthMode(this)),
             v -> showReauthDialog());
@@ -662,7 +676,7 @@ public class SettingsActivity extends BaseActivity {
             row.addView(nameBox);
             row.addView(Ui.flexible(this));
 
-            TextView ren = Ui.text(this, "改名", 13f, Ui.ACCENT);
+            TextView ren = Ui.text(this, "改名", 13f, Ui.accent(this));
             ren.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); ren.setMinHeight(Ui.dp(this,48)); ren.setMinWidth(Ui.dp(this,48)); ren.setGravity(Gravity.CENTER); Ui.asButton(ren, "改名 " + f.name);
             ren.setBackground(Ui.roundRectStroke(0x1FFFFFFF, 8, 0x40FFFFFF, 1, this));
             Ui.pressable(ren);

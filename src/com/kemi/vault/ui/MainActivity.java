@@ -46,6 +46,7 @@ public class MainActivity extends BaseActivity {
     private String filterCategoryId = null; // F1/v3 分类筛选（库内分类 id），null=全部
     private TextView trashBtn;
     private LinearLayout chipsBox;
+    private android.widget.HorizontalScrollView chipScroll;
     private android.widget.FrameLayout frameBox;
     private LinearLayout undoBar;
     private Entry lastDeleted;
@@ -315,7 +316,7 @@ public class MainActivity extends BaseActivity {
         root.addView(searchBox);
 
         // F1：分类 chips + 排序切换
-        android.widget.HorizontalScrollView chipScroll = new android.widget.HorizontalScrollView(this);
+        chipScroll = new android.widget.HorizontalScrollView(this);
         chipScroll.setHorizontalScrollBarEnabled(false);
         chipsBox = Ui.row(this);
         chipsBox.setPadding(pad, 0, pad, Ui.dp(this, 8));
@@ -374,6 +375,7 @@ public class MainActivity extends BaseActivity {
         undoBar = Ui.row(this);
         undoBar.setBackground(new GlassDrawable(this, Ui.UNDO_GLASS_TOP,
                 Ui.UNDO_GLASS_BOTTOM, Ui.GLASS_LINE_DARK, 20));
+        undoBar.setElevation(Ui.dp(this, 6)); // 星M9 浮层层级
         undoBar.setPadding(Ui.dp(this,16), Ui.dp(this,8), Ui.dp(this,8), Ui.dp(this,8));
         undoBar.setVisibility(View.GONE);
         android.widget.FrameLayout.LayoutParams undoLp = new android.widget.FrameLayout.LayoutParams(
@@ -570,6 +572,8 @@ public class MainActivity extends BaseActivity {
 
     private void rebuildChips() {
         if (chipsBox == null) return;
+        // 星I10：重建 chips 不丢横滚位置（分类多时选中项不跳回开头）
+        final int chipX = chipScroll == null ? 0 : chipScroll.getScrollX();
         chipsBox.removeAllViews();
         // v3：分类 chip 用库内分类（随备份走的那份），笔记分类不进筛选（沿用旧口径）
         Ui.ensureCategoriesInVault(this, vault);
@@ -594,6 +598,11 @@ public class MainActivity extends BaseActivity {
         lp.leftMargin = Ui.dp(this, 12);
         chipsBox.addView(sort, lp);
         updateTrashBtn();
+        if (chipScroll != null && chipX > 0) {
+            chipScroll.post(() -> chipScroll.scrollTo(chipX, 0));
+        }
+        // 星M1 chip 选中态交叉淡入（160ms，减动效由 Motion 门关）
+        Motion.fadeIn(chipsBox, Motion.CHIP_MS);
     }
 
     private void addChip(String name, String categoryId) {
@@ -607,6 +616,39 @@ public class MainActivity extends BaseActivity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.rightMargin = Ui.dp(this, 8);
         chipsBox.addView(chip, lp);
+    }
+
+    /** 星M1：撤销恢复后让恢复行淡入 */
+    private boolean fadeRowByTitle(View root, String title) {
+        if (root == null) return false;
+        CharSequence d = root.getContentDescription();
+        if (d != null && d.toString().contains(title)) {
+            Motion.fadeIn(root, Motion.CHIP_MS);
+            return true;
+        }
+        if (root instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) root;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                if (fadeRowByTitle(g.getChildAt(i), title)) return true;
+            }
+        }
+        return false;
+    }
+
+    /** 星I10：按 contentDescription 在重建后的列表里找回焦点行 */
+    private boolean restoreFocusByDesc(View root, String desc) {
+        if (root == null) return false;
+        CharSequence d = root.getContentDescription();
+        if (d != null && desc.contentEquals(d) && root.isFocusable()) {
+            return root.requestFocus();
+        }
+        if (root instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) root;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                if (restoreFocusByDesc(g.getChildAt(i), desc)) return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -663,6 +705,12 @@ public class MainActivity extends BaseActivity {
                 + "|" + catFp + "|" + Prefs.isGuideShown(this);
         if (fp.equals(lastFingerprint) && listContainer.getChildCount() > 0) return;
         lastFingerprint = fp;
+        // 星I10：全量重建前记滚动位置与焦点行描述，重建后恢复，
+        // 搜索/筛选/返回主页不再跳回顶部、读屏焦点不丢
+        final int keepScrollY = listScroll == null ? 0 : listScroll.getScrollY();
+        View focused = getCurrentFocus();
+        final CharSequence keepFocusDesc = focused == null
+                ? null : focused.getContentDescription();
         listContainer.removeAllViews();
 
         List<Entry> all = new ArrayList<>();
@@ -684,7 +732,7 @@ public class MainActivity extends BaseActivity {
             LinearLayout guide = Ui.card(this);
             guide.addView(Ui.text(this, "第一次用？三步就顺手了", 15f, Ui.TEXT));
             guide.addView(Ui.text(this, "1. 设置里开指纹解锁  2. 系统设置里开可密自动填充  3. 点下面「新增一条」存第一条", 13f, Ui.TEXT_DIM));
-            TextView ok = Ui.pill(this, "知道了", Ui.ACCENT, 0x1A000000);
+            TextView ok = Ui.pill(this, "知道了", Ui.accent(this), 0x1A000000);
             ok.setOnClickListener(v -> { Prefs.setGuideShown(this); lastFingerprint = ""; refreshList(); });
             guide.addView(ok);
             listContainer.addView(guide);
@@ -718,6 +766,13 @@ public class MainActivity extends BaseActivity {
                 : filtered.size() + " / " + all.size() + " 条密码");
         }
 
+        if (keepScrollY > 0 && listScroll != null) {
+            listScroll.post(() -> listScroll.scrollTo(0, keepScrollY));
+        }
+        if (keepFocusDesc != null && keepFocusDesc.length() > 0) {
+            listContainer.post(() -> restoreFocusByDesc(
+                    listContainer, keepFocusDesc.toString()));
+        }
         if (listStaggerPending) {
             listStaggerPending = false;
             // 等 attach/布局完再播，onCreate 里直接播会在首帧前播完
@@ -905,7 +960,7 @@ public class MainActivity extends BaseActivity {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         // 右边：账号数 + 箭头
-        TextView num = Ui.text(this, group.size() + " 个", 12f, Ui.ACCENT);
+        TextView num = Ui.text(this, group.size() + " 个", 12f, Ui.accent(this));
         num.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 6), 0);
         head.addView(num);
         final TextView arrow = Ui.text(this, "▾", 13f, Ui.TEXT_DIM);
@@ -942,7 +997,7 @@ public class MainActivity extends BaseActivity {
             LinearLayout rowBtns = Ui.row(this);
             rowBtns.setGravity(Gravity.CENTER_VERTICAL);
 
-            TextView cp = Ui.text(this, "复制", 13f, Ui.ACCENT);
+            TextView cp = Ui.text(this, "复制", 13f, Ui.accent(this));
             cp.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
             cp.setBackground(Ui.roundRectStroke(0x1FFFFFFF, 10, 0x40FFFFFF, 1, this));
             Ui.pressable(cp); cp.setMinHeight(Ui.dp(this,48)); cp.setMinWidth(Ui.dp(this,48)); cp.setGravity(Gravity.CENTER); Ui.asButton(cp, "复制「" + e.title + "」" + who + " 的密码"); // 星A1
@@ -1046,7 +1101,7 @@ public class MainActivity extends BaseActivity {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         // 右侧：复制 + 删除
-        TextView copyBtn = Ui.text(this, "复制", 13f, Ui.ACCENT);
+        TextView copyBtn = Ui.text(this, "复制", 13f, Ui.accent(this));
         copyBtn.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
         copyBtn.setBackground(Ui.roundRectStroke(0x1FFFFFFF, 10, 0x40FFFFFF, 1, this));
         Ui.pressable(copyBtn); copyBtn.setMinHeight(Ui.dp(this,48)); copyBtn.setMinWidth(Ui.dp(this,48)); copyBtn.setGravity(Gravity.CENTER); Ui.asButton(copyBtn, "复制「" + (e.title.isEmpty() ? "未命名" : e.title) + "」的密码"); // 星A1
@@ -1149,6 +1204,7 @@ public class MainActivity extends BaseActivity {
         undo.setContentDescription("撤销，恢复这条");
         undo.setOnClickListener(v -> {
             if (vault != null && lastDeleted != null) {
+                final String restoredTitle = lastDeleted.title;
                 vault.restoreFromTrash(lastDeleted.id);
                 lastDeleted = null;
                 lastFingerprint = "";
@@ -1162,6 +1218,11 @@ public class MainActivity extends BaseActivity {
                         }
                     });
                 refreshList();
+                // 星M1 撤销恢复行淡入（找不到行就静默，减动效由 Motion 门关）
+                if (restoredTitle != null && listContainer != null) {
+                    listContainer.post(() -> fadeRowByTitle(
+                            listContainer, restoredTitle));
+                }
             }
             if (undoHide != null) undoBar.removeCallbacks(undoHide);
             Motion.fadeOutGone(undoBar, Motion.UNDO_OUT_MS);
@@ -1252,7 +1313,7 @@ public class MainActivity extends BaseActivity {
 
     private int fieldColor(String fieldId, String name) {
         switch (fieldId) {
-            case com.kemi.vault.data.FieldStore.ID_LOGIN:    return Ui.ACCENT;
+            case com.kemi.vault.data.FieldStore.ID_LOGIN:    return Ui.ACCENT; // 分类语义色固定，不随套系
             case com.kemi.vault.data.FieldStore.ID_CARD:     return 0xFFF5A524;
             case com.kemi.vault.data.FieldStore.ID_NOTE:     return 0xFF30A46C;
             case com.kemi.vault.data.FieldStore.ID_IDENTITY: return 0xFF3E9EFF;

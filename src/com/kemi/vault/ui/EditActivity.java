@@ -606,6 +606,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             if (chain[i].getId() == View.NO_ID) {
                 chain[i].setId(View.generateViewId());
             }
+            chain[i].setSaveEnabled(false); // 星N10：明文不进 Bundle
             chain[i].setImeOptions(
                     android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
             chain[i].setNextFocusForwardId(
@@ -614,6 +615,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         if (totpInput.getId() == View.NO_ID) {
             totpInput.setId(View.generateViewId());
         }
+        totpInput.setSaveEnabled(false); // 星N10：明文不进 Bundle
         totpInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         totpInput.setOnEditorActionListener((v, a, e) -> {
             android.view.inputmethod.InputMethodManager imm =
@@ -1346,7 +1348,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
             // 复制密码 —— 最常见的需求就是「我要用另一个号登」
-            TextView cp = Ui.text(this, "复制密码", 13f, Ui.ACCENT);
+            TextView cp = Ui.text(this, "复制密码", 13f, Ui.accent(this));
             cp.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6)); cp.setMinHeight(Ui.dp(this,48)); cp.setGravity(Gravity.CENTER); Ui.asButton(cp, "复制密码");
             Ui.pressable(cp);
             cp.setOnClickListener(x -> {
@@ -1941,9 +1943,9 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         Runnable paintMode = () -> {
             modeChar.setText((!phrase[0] ? "✓ " : "") + "随机字符");
             modePhrase.setText((phrase[0] ? "✓ " : "") + "短语（好记）");
-            modeChar.setBackground(!phrase[0] ? Ui.roundRect(Ui.ACCENT, 9, this)
+            modeChar.setBackground(!phrase[0] ? Ui.roundRect(Ui.accent(this), 9, this)
                     : Ui.roundRectStroke(0x14000000, 9, 0x664A4A58, 1, this));
-            modePhrase.setBackground(phrase[0] ? Ui.roundRect(Ui.ACCENT, 9, this)
+            modePhrase.setBackground(phrase[0] ? Ui.roundRect(Ui.accent(this), 9, this)
                     : Ui.roundRectStroke(0x14000000, 9, 0x664A4A58, 1, this));
             modeChar.setTextColor(!phrase[0] ? Color.WHITE : Ui.TEXT_DIM);
             modePhrase.setTextColor(phrase[0] ? Color.WHITE : Ui.TEXT_DIM);
@@ -1994,7 +1996,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             chip.setMinHeight(Ui.dp(this, 48));
             Runnable paint = () -> {
                 chip.setText((st[0] ? "✓ " : "") + nm);
-                chip.setBackground(st[0] ? Ui.roundRect(Ui.ACCENT, 9, this)
+                chip.setBackground(st[0] ? Ui.roundRect(Ui.accent(this), 9, this)
                         : Ui.roundRectStroke(0x14000000, 9, 0x664A4A58, 1, this));
                 chip.setTextColor(st[0] ? Color.WHITE : Ui.TEXT_DIM);
                 Ui.asCheckable(chip, nm + (st[0] ? "，已选中" : "，未选中"), st[0]); // 星A3
@@ -2016,7 +2018,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         ambChip.setMinHeight(Ui.dp(this, 48));
         Runnable paintAmb = () -> {
             ambChip.setText((noAmb[0] ? "✓ " : "") + "排除易混字符（0O1lI）");
-            ambChip.setBackground(noAmb[0] ? Ui.roundRect(Ui.ACCENT, 9, this)
+            ambChip.setBackground(noAmb[0] ? Ui.roundRect(Ui.accent(this), 9, this)
                     : Ui.roundRectStroke(0x14000000, 9, 0x664A4A58, 1, this));
             ambChip.setTextColor(noAmb[0] ? Color.WHITE : Ui.TEXT_DIM);
             Ui.asCheckable(ambChip, "排除易混字符" + (noAmb[0] ? "，已选中" : "，未选中"), noAmb[0]); // 星A3
