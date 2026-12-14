@@ -49,13 +49,11 @@ public class UnlockActivity extends BaseActivity {
         getWindow().setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE,
                 android.view.WindowManager.LayoutParams.FLAG_SECURE);
         isCreating = !VaultStore.exists(this);
-        if (savedInstanceState != null) autoPrompted = savedInstanceState.getBoolean("autoPrompted", false);
+        // autoPrompted 只挡本实例内 onResume 反复触发，不进
+        // savedInstanceState：旋转/进程回收重建后应重新自动弹
+        // 指纹（1.8.4 真机反馈自动弹消失，持久化标记会让
+        // 重建后的页面永远不再弹）。
         buildUi();
-    }
-
-    @Override protected void onSaveInstanceState(Bundle out) {
-        super.onSaveInstanceState(out);
-        out.putBoolean("autoPrompted", autoPrompted);
     }
 
     @Override
@@ -128,9 +126,14 @@ public class UnlockActivity extends BaseActivity {
                 new LinearLayout.LayoutParams(iconSize, iconSize);
         iconLp.gravity = Gravity.CENTER_HORIZONTAL;
 
-        // 头像+标题+副标题进深玻璃面板（滚动区内只染色不模糊），
-        // 白字/次级字不再裸压顶部亮光晕
+        // 头像+标题+副标题压深玻璃染色（白字不裸压亮光晕），
+        // 但不再套带描边的浮动面板：1.8.4 真机上那圈描边
+        // 撑满一屏成「手机框套手机框」。染色直接作 headBox
+        // 背景、描边透明，高度由内容决定。
         LinearLayout headBox = Ui.column(this);
+        headBox.setBackground(new GlassDrawable(this,
+                Ui.TOP_GLASS_TOP, Ui.TOP_GLASS_BOTTOM,
+                0x00000000, Ui.R_CARD));
         headBox.setGravity(Gravity.CENTER_HORIZONTAL);
         int hp = Ui.dp(this, 20);
         headBox.setPadding(hp, hp, hp, hp);
@@ -151,7 +154,7 @@ public class UnlockActivity extends BaseActivity {
         subtitle.setGravity(Gravity.CENTER);
         subtitle.setPadding(0, Ui.dp(this, 8), 0, 0);
         headBox.addView(subtitle);
-        root.addView(Ui.glassPanel(this, headBox, false, false),
+        root.addView(headBox,
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -635,6 +638,28 @@ public class UnlockActivity extends BaseActivity {
     private void showError(String msg) {
         errorView.setText(msg);
         errorView.setVisibility(View.VISIBLE);
+        // 错误提示必须滚进可视区：指纹失效等提示以前可能
+        // 落在屏外，用户只看到「没反应」（1.8.4 真机反馈）。
+        // errorView 刚由 GONE 变 VISIBLE，post 不保证在新
+        // 一轮 layout 之后；挂一次性全局 layout 监听，
+        // requestLayout 后必有 layout traversal 再读位置
+        // （OnLayoutChangeListener 在 bounds 不变时不回调，
+        // 连错两次会滞留，独立复核指出）。
+        if (scroll != null) {
+            errorView.getViewTreeObserver().addOnGlobalLayoutListener(
+                    new android.view.ViewTreeObserver
+                            .OnGlobalLayoutListener() {
+                        @Override
+                        public void onGlobalLayout() {
+                            errorView.getViewTreeObserver()
+                                    .removeOnGlobalLayoutListener(this);
+                            scroll.smoothScrollTo(0, Math.max(0,
+                                    errorView.getTop() - Ui.dp(
+                                            UnlockActivity.this, 24)));
+                        }
+                    });
+            errorView.requestLayout();
+        }
         // 失败只摇输入卡 6dp×2（240ms），不红闪全屏；减动效不摇
         Motion.shake(pwCard);
     }

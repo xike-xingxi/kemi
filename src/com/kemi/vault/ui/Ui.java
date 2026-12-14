@@ -11,6 +11,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.View.MeasureSpec;
 import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -472,13 +473,27 @@ public final class Ui {
             }
         });
         panel.setClipToOutline(true);
+        // 真机 bug（1.8.4，1.8.5 修）：染色/模糊层以前是
+        // MATCH_PARENT×MATCH_PARENT 的空 View。FrameLayout
+        // 第一遍测量会先量它，父级给 AT_MOST（剩余高度）时
+        // 空 View 的 onMeasure 按 getDefaultSize 返回整个
+        // spec 尺寸，于是面板被撑满剩余高度——解锁页头部
+        // 面板占满一屏（手机框套手机框），密码卡/按钮被顶
+        // 到屏外只剩图标；顶/底栏同理被撑高。填充层改用
+        // FillView/GlassBackdropView 的 fillMeasure：第一遍
+        // AT_MOST/UNSPECIFIED 量 0 不参与定高，FrameLayout
+        // 第二遍按内容定出的面板尺寸 EXACTLY 重测时量满
+        // （布局阶段用的是 measured 尺寸，不会按
+        // MATCH_PARENT 拉伸——恒量 0 会让玻璃层永不绘制，
+        // 独立复核 BLOCKING 抓出）。面板高度只由内容决定；
+        // 层序不变（模糊→染色→内容）。
         if (backdrop) {
             panel.addView(new GlassBackdropView(c, R_BAR),
                     new FrameLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT));
         }
-        View tint = new View(c);
+        View tint = new FillView(c);
         tint.setBackground(bottomBar ? barGlass(R_BAR, c) : darkGlass(R_BAR, c));
         tint.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         panel.addView(tint, new FrameLayout.LayoutParams(
@@ -499,6 +514,31 @@ public final class Ui {
             for (int i = 0; i < g.getChildCount(); i++) {
                 refreshGlassBackdrops(g.getChildAt(i));
             }
+        }
+    }
+
+    /**
+     * 玻璃填充层（染色/模糊）的测量：只接受 EXACTLY 尺寸。
+     * 第一遍父级给 AT_MOST/UNSPECIFIED 时量 0，不参与面板
+     * 定高（普通空 View 会量出整个 spec 把面板撑满剩余
+     * 高度，1.8.4 真机 bug）；FrameLayout 第二遍按内容定出
+     * 的面板尺寸 EXACTLY 重测 MATCH_PARENT 子 View 时量满，
+     * 布局阶段用 measured 尺寸铺满绘制。面板双向 EXACTLY
+     * 时第一遍即拿到 EXACTLY，同样铺满。
+     */
+    static int fillMeasureSize(int spec) {
+        return MeasureSpec.getMode(spec) == MeasureSpec.EXACTLY
+                ? MeasureSpec.getSize(spec) : 0;
+    }
+
+    /** 只铺满父容器、不参与定尺寸的填充层（玻璃染色用）。 */
+    static final class FillView extends View {
+        FillView(Context c) { super(c); }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            setMeasuredDimension(fillMeasureSize(widthMeasureSpec),
+                    fillMeasureSize(heightMeasureSpec));
         }
     }
 
@@ -534,6 +574,14 @@ public final class Ui {
                     // 模糊建不起来就退回未模糊切片，染色层参数不变
                 }
             }
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            // 模糊层只铺满面板画壁纸切片，不参与定高：
+            // 测量规则见 fillMeasureSize（1.8.4 真机 bug）。
+            setMeasuredDimension(fillMeasureSize(widthMeasureSpec),
+                    fillMeasureSize(heightMeasureSpec));
         }
 
         @Override
