@@ -110,6 +110,24 @@ public class HealthCheckTest {
         HealthCheck.Report manyR = HealthCheck.check(many, NOW);
         check("弱扣分上限40", manyR.score == 60);
 
+        // 1.8.4：空库不计分口径（环面画「—」不显 100，
+        // 副标题明说没有可体检的密码）
+        check("空库副标题不报满分",
+                "还没有可体检的密码".equals(empty.summary())
+                        && empty.total == 0);
+        // 1.8.4：报告页 onResume 重算的数据面——改完密码
+        // 后重跑 check，弱清单消失、分数回升（旧报告不残留）
+        List<Entry> refresh = new ArrayList<>();
+        Entry fixme = entry("改密站", "123456", 10);
+        refresh.add(fixme);
+        HealthCheck.Report before = HealthCheck.check(refresh, NOW);
+        fixme.password = "Tr7!kQ9#mZ2$xW8p";
+        HealthCheck.Report after = HealthCheck.check(refresh, NOW);
+        check("改密后重算清单刷新", before.weak.size() == 1
+                && after.weak.isEmpty() && after.score > before.score);
+        // 年龄估算值本身（文案「已约 X 天」不承诺方向）
+        check("久未天数估算值", tr.stale.get(1).days == 400);
+
         System.out.println("===== 通过 " + passed + " / 失败 " + failed + " =====");
         if (failed > 0) System.exit(1);
     }

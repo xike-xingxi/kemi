@@ -22,18 +22,27 @@ import java.util.List;
 /**
  * 全库密码体检报告页（F3，星语第二批）。
  *
- * 只读：进页时在解锁态内存条目上算一次，不写库、不触发保存、
- * 结果不落盘不进日志。报告不展示明文密码，掩码固定 8 点不
- * 泄露真实长度；重复组只列标题。锁库即失效：onResume 复查
- * 验证时机，已锁送回解锁页（同设置页口径）。
+ * 只读：在解锁态内存条目上算，不写库、不触发保存、结果不
+ * 落盘不进日志。报告不展示明文密码，掩码固定 8 点不泄露
+ * 真实长度；重复组只列标题。锁库即失效：onResume 复查
+ * 验证时机，已锁送回解锁页（同设置页口径）。从详情改完
+ * 密码返回时 onResume 重算刷新（1.8.4，REVIEW-183-A 残留）；
+ * onCreate 后紧跟的首个 onResume 不重复算。
  *
- * 动效（星语 §5.5 第 10 项，随体检落地）：健康分环 600ms
- * ease-out 一次性扫过、分组卡 stagger 淡入；减动效全关直接
- * 定格终值，读屏读终值。体检完成轻触觉一次（星M8 四处之一）。
+ * 动效（星语 §5.5 第 10 项）：FULL 档健康分环 600ms
+ * ease-out 一次性扫过、分组卡 stagger 淡入；FADE_ONLY
+ * 环直接终值只淡入（星M10，不扫）、OFF 全关定格终值，
+ * 读屏读终值。环 ValueAnimator 随 onPause 取消。体检
+ * 完成轻触觉一次（星M8 四处之一，刷新不重复触）。
  */
 public class HealthActivity extends BaseActivity {
 
     private boolean hapticDone = false;
+    /** onCreate 已建过首屏，紧跟的首个 onResume 不重算 */
+    private boolean firstResume = true;
+    private HealthRing ring;
+    private String lastSummary;
+    private ScrollView healthScroll;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -41,7 +50,7 @@ public class HealthActivity extends BaseActivity {
         getWindow().setFlags(
                 android.view.WindowManager.LayoutParams.FLAG_SECURE,
                 android.view.WindowManager.LayoutParams.FLAG_SECURE);
-        buildUi();
+        buildUi(true);
     }
 
     @Override
@@ -50,10 +59,32 @@ public class HealthActivity extends BaseActivity {
         if (App.get().requireReauthIfNeeded() || !App.get().hasVault()) {
             startActivity(new Intent(this, UnlockActivity.class));
             finish();
+            return;
+        }
+        // 从详情改完密码返回：重算刷新清单/分数。首个
+        // onResume 紧跟 onCreate，跳过免得算两遍。
+        if (firstResume) {
+            firstResume = false;
+            return;
+        }
+        int keepY = healthScroll == null ? 0 : healthScroll.getScrollY();
+        buildUi(false);
+        if (healthScroll != null && keepY > 0) {
+            final int y = keepY;
+            healthScroll.post(() -> healthScroll.scrollTo(0, y));
         }
     }
 
-    private void buildUi() {
+    @Override
+    protected void onPause() {
+        // 星M10：环 ValueAnimator 纳入 onPause 管理，
+        // 切后台不继续跑（BaseActivity 只清 ViewPropertyAnimator）
+        if (ring != null) ring.cancelAnim();
+        super.onPause();
+    }
+
+    /** animate=true 只给首屏：环扫过+stagger+触觉+播报 */
+    private void buildUi(boolean animate) {
         Vault vault = App.get().getVault();
         if (vault == null || !vault.isUnlocked()) {
             startActivity(new Intent(this, UnlockActivity.class));
@@ -78,6 +109,7 @@ public class HealthActivity extends BaseActivity {
         topWrap.setPadding(pad, Ui.dp(this, 16), pad, Ui.dp(this, 8));
 
         ScrollView scroll = new ScrollView(this);
+        healthScroll = scroll;
         LinearLayout body = Ui.column(this);
         body.setPadding(pad, Ui.dp(this, 4), pad, Ui.dp(this, 32));
         scroll.addView(body, new ViewGroup.LayoutParams(
@@ -88,12 +120,13 @@ public class HealthActivity extends BaseActivity {
                 "只读体检，不改任何密码；弱/重复/久未更换（365 天）",
                 12f, Ui.TEXT_ON_BG_DIM);
         sub.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 10));
+        Ui.onBgBackdrop(sub, Ui.R_BTN); // 星V2/V5
         body.addView(sub);
 
         // 健康分大卡：环 + 分数 + 条目数
         LinearLayout scoreCard = Ui.card(this);
         scoreCard.setGravity(Gravity.CENTER_HORIZONTAL);
-        final HealthRing ring = new HealthRing(this, report.score);
+        ring = new HealthRing(this, report.score, report.total == 0);
         int ringSize = Ui.dp(this, 132);
         scoreCard.addView(ring, new LinearLayout.LayoutParams(
                 ringSize, ringSize));
@@ -106,7 +139,9 @@ public class HealthActivity extends BaseActivity {
         scoreText.setTypeface(scoreText.getTypeface(),
                 android.graphics.Typeface.BOLD);
         scoreText.setGravity(Gravity.CENTER);
-        scoreText.setContentDescription("健康分 " + report.score
+        scoreText.setContentDescription(report.total == 0
+                ? "还没有可体检的密码，不计健康分"
+                : "健康分 " + report.score
                 + " 分，共 " + report.total + " 条");
         scoreCard.addView(scoreText);
         if (report.fairCount > 0 || !report.variants.isEmpty()
@@ -200,7 +235,7 @@ public class HealthActivity extends BaseActivity {
                 HealthCheck.StaleItem s = report.stale.get(i);
                 if (i > 0) card.addView(Ui.divider(this));
                 card.addView(entryRow(s.entry,
-                        "已至少 " + s.days + " 天未更换（估算）"
+                        "已约 " + s.days + " 天未更换（估算）"
                                 + (s.severe ? " · 重点" : "")));
             }
             groups.addView(card);
@@ -210,6 +245,7 @@ public class HealthActivity extends BaseActivity {
                     "没有发现弱、重复或久未更换的密码。", 14f, Ui.TEXT_ON_BG);
             ok.setGravity(Gravity.CENTER);
             ok.setPadding(0, Ui.dp(this, 18), 0, Ui.dp(this, 6));
+            Ui.onBgBackdrop(ok, Ui.R_BTN); // 星V2/V5
             groups.addView(ok);
         }
         body.addView(groups);
@@ -217,11 +253,14 @@ public class HealthActivity extends BaseActivity {
         TextView foot = Ui.text(this,
                 "健康分：100 起，弱每条 −8（上限 −40）、重复每组 −6"
                         + "（上限 −24）、久未更换每条 −3（上限 −18），下限 0；"
-                        + "偏弱与疑似变体不扣分。久未更换按上次改密时刻估算，"
-                        + "年龄只会低估。体检只读，结果不保存。",
+                        + "偏弱与疑似变体不扣分；没有可体检密码时不计分。"
+                        + "久未更换按上次改密时刻估算，首次设密、导入"
+                        + "时刻等会让年龄高估或低估，只作参考。"
+                        + "体检只读，结果不保存。",
                 11f, Ui.TEXT_ON_BG_DIM);
         foot.setLineSpacing(0, 1.35f);
         foot.setPadding(Ui.dp(this, 4), Ui.dp(this, 16), Ui.dp(this, 4), 0);
+        Ui.onBgBackdrop(foot, Ui.R_BTN); // 星V2/V5
         body.addView(foot);
 
         LinearLayout outer = Ui.pinnedTop(this, topWrap, scroll);
@@ -230,9 +269,14 @@ public class HealthActivity extends BaseActivity {
         Ui.applySystemBarInsets(outer);
         Ui.useLightSystemBarIcons(this);
 
-        // 动效第 10 项：分环扫过 + 分组卡 stagger（减动效全关）
-        ring.animateToScore();
-        if (Motion.mode(this) != Motion.OFF) {
+        // 动效第 10 项：首屏分环扫过 + 分组卡 stagger；
+        // 刷新重建直接终值不重播（星M10/OFF 全关同口径）
+        if (animate) {
+            ring.animateToScore();
+        } else {
+            ring.showFinal();
+        }
+        if (animate && Motion.mode(this) != Motion.OFF) {
             for (int i = 0; i < groups.getChildCount(); i++) {
                 View child = groups.getChildAt(i);
                 if (child.getClass() == View.class) continue;
@@ -245,12 +289,17 @@ public class HealthActivity extends BaseActivity {
                         .start();
             }
         }
-        if (!hapticDone) {
+        if (animate && !hapticDone) {
             hapticDone = true;
             Motion.haptic(body); // 星M8：体检完成轻触觉一次
         }
-        body.announceForAccessibility(
-                "体检完成，健康分 " + report.score + " 分，" + report.summary());
+        String summary = report.summary();
+        if (animate || !summary.equals(lastSummary)) {
+            body.announceForAccessibility(report.total == 0
+                    ? "体检完成，" + summary
+                    : "体检完成，健康分 " + report.score + " 分，" + summary);
+        }
+        lastSummary = summary;
     }
 
     private LinearLayout statCard(String label, int n) {
@@ -270,7 +319,7 @@ public class HealthActivity extends BaseActivity {
 
     private TextView groupTitle(String s) {
         TextView t = Ui.labelOnBg(this, s, 13f);
-        t.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, 999,
+        t.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL,
                 Ui.GLASS_LINE_DARK, 1, this));
         t.setPadding(Ui.dp(this, 12), Ui.dp(this, 6),
                 Ui.dp(this, 12), Ui.dp(this, 6));
@@ -321,26 +370,41 @@ public class HealthActivity extends BaseActivity {
         return sb.toString();
     }
 
-    /** 健康分环：600ms ease-out 一次性扫过，减动效直接定格终值 */
+    /**
+     * 健康分环：FULL 档 600ms ease-out 一次性扫过；
+     * FADE_ONLY 直接终值只淡入、OFF 定格终值（星M10）。
+     * 空库不显 100：环面画「—」、弧长 0，不计分口径与
+     * 副标题文案一致。
+     */
     private static final class HealthRing extends View {
         private final int targetScore;
+        private final boolean empty;
         private float shownScore;
+        private android.animation.ValueAnimator anim;
 
-        HealthRing(android.content.Context c, int score) {
+        HealthRing(android.content.Context c, int score, boolean empty) {
             super(c);
             targetScore = score;
-            shownScore = Motion.mode(c) == Motion.OFF ? score : 0;
+            this.empty = empty;
+            shownScore = Motion.mode(c) == Motion.FULL && !empty
+                    ? 0 : score;
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
 
         void animateToScore() {
-            if (Motion.mode(getContext()) == Motion.OFF) {
-                shownScore = targetScore;
-                invalidate();
+            int mode = Motion.mode(getContext());
+            if (mode == Motion.OFF || empty) {
+                showFinal();
                 return;
             }
-            android.animation.ValueAnimator anim =
-                    android.animation.ValueAnimator.ofFloat(0f, targetScore);
+            if (mode == Motion.FADE_ONLY) {
+                // 低端只淡入淡出：环面终值，整环淡入
+                showFinal();
+                Motion.fadeIn(this, 200);
+                return;
+            }
+            cancelAnim();
+            anim = android.animation.ValueAnimator.ofFloat(0f, targetScore);
             anim.setDuration(Motion.HEALTH_RING_MS);
             anim.setInterpolator(
                     new android.view.animation.DecelerateInterpolator(1.6f));
@@ -349,6 +413,22 @@ public class HealthActivity extends BaseActivity {
                 invalidate();
             });
             anim.start();
+        }
+
+        void showFinal() {
+            cancelAnim();
+            shownScore = targetScore;
+            invalidate();
+        }
+
+        /** onPause 调用：取消在跑的扫环并落终值 */
+        void cancelAnim() {
+            if (anim != null) {
+                anim.cancel();
+                anim = null;
+                shownScore = targetScore;
+                invalidate();
+            }
         }
 
         @Override
@@ -368,7 +448,9 @@ public class HealthActivity extends BaseActivity {
             fg.setStrokeCap(Paint.Cap.ROUND);
             fg.setColor(targetScore >= 80 ? Ui.OK
                     : targetScore >= 50 ? Ui.WARN : Ui.DANGER);
-            canvas.drawArc(arc, -90, shownScore / 100f * 360f, false, fg);
+            if (!empty) {
+                canvas.drawArc(arc, -90, shownScore / 100f * 360f, false, fg);
+            }
             Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
             text.setColor(Ui.TEXT);
             text.setTextAlign(Paint.Align.CENTER);
@@ -376,7 +458,8 @@ public class HealthActivity extends BaseActivity {
             text.setTextSize(Ui.dp(getContext(), 34));
             float y = getHeight() / 2f
                     - (text.descent() + text.ascent()) / 2f;
-            canvas.drawText(String.valueOf(Math.round(shownScore)),
+            canvas.drawText(empty ? "—"
+                            : String.valueOf(Math.round(shownScore)),
                     getWidth() / 2f, y, text);
         }
     }

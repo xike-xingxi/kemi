@@ -22,4 +22,18 @@
         <item name="android:windowMinWidthMajor">78%</item>
         <item name="android:windowMinWidthMinor">88%</item>
     </style>
+    <!-- 星V6：弹层 colorAccent 随壁纸套系，只差这一项，
+         与 Ui.accent() 同色；Ui.dialogTheme() 按套系选 -->
+    <style name="KemiDialogDeepBlue" parent="KemiDialog">
+        <item name="android:colorAccent">#14365E</item>
+    </style>
+    <style name="KemiDialogViolet" parent="KemiDialog">
+        <item name="android:colorAccent">#4A1E52</item>
+    </style>
+    <style name="KemiDialogMinimal" parent="KemiDialog">
+        <item name="android:colorAccent">#2B2E38</item>
+    </style>
+    <style name="KemiDialogForest" parent="KemiDialog">
+        <item name="android:colorAccent">#0F3D2E</item>
+    </style>
 </resources>

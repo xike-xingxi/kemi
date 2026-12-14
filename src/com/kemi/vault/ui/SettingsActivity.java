@@ -55,23 +55,32 @@ public class SettingsActivity extends BaseActivity {
         }
         // X11：数据没变就不重建，滚动位置不回顶
         String fp = settingsFingerprint();
-        if (!fp.equals(lastSettingsFp)) buildUi();
+        // 体检摘要随指纹算好缓存（cachedHealthSummary），
+        // 重建直接复用：onResume+重建只算一次体检
+        if (!fp.equals(lastSettingsFp)) buildUi(fp);
     }
 
     private String lastSettingsFp = "";
     private ScrollView settingsScroll;
+    /** 指纹计算时顺带算好的体检副标题，buildUi 复用不重算 */
+    private String cachedHealthSummary = "解锁后查看";
     private String settingsFingerprint() {
         // v3：回收站数量/分类定义变了也要重建（从回收站页返回计数要新）
         String v3 = "";
         Vault v = App.get().getVault();
+        if (v == null || !v.isUnlocked()) {
+            cachedHealthSummary = "解锁后查看";
+        }
         if (v != null && v.isUnlocked()) {
             StringBuilder sb = new StringBuilder();
+            // 体检副标题实时：改完密码回来计数要新。只算
+            // 一次并缓存，buildUi 复用（原指纹+建页各算、
+            // onResume 重建共算三遍，主线程重复计算）
+            cachedHealthSummary = com.kemi.vault.data.HealthCheck.check(
+                    v.entries(), System.currentTimeMillis()).summary();
             sb.append(v.trashEntries().size()).append('|')
                     .append(v.entries().size()).append('|')
-                    // 体检副标题实时：改完密码回来计数要新
-                    .append(com.kemi.vault.data.HealthCheck.check(
-                            v.entries(), System.currentTimeMillis())
-                            .summary());
+                    .append(cachedHealthSummary);
             for (com.kemi.vault.data.Category c : v.categories()) {
                 sb.append('|').append(c.id).append('=').append(c.name);
             }
@@ -93,7 +102,12 @@ public class SettingsActivity extends BaseActivity {
     private LinearLayout outer;
 
     private void buildUi() {
-        lastSettingsFp = settingsFingerprint();
+        buildUi(null);
+    }
+
+    /** knownFp 非空 = onResume 已算过指纹/体检，不重算 */
+    private void buildUi(String knownFp) {
+        lastSettingsFp = knownFp != null ? knownFp : settingsFingerprint();
         int savedY = settingsScroll == null ? 0 : settingsScroll.getScrollY();
         ScrollView scroll = new ScrollView(this);
         settingsScroll = scroll;
@@ -153,11 +167,9 @@ public class SettingsActivity extends BaseActivity {
 
         LinearLayout sec = Ui.card(this);
         // 全库密码体检（F3）：安全区首行，副标题实时汇总，只读不改库
-        Vault hv = App.get().getVault();
-        String healthSub = hv != null && hv.isUnlocked()
-                ? com.kemi.vault.data.HealthCheck.check(
-                        hv.entries(), System.currentTimeMillis()).summary()
-                : "解锁后查看";
+        // 复用指纹阶段算好的摘要（buildUi 入口必先算/传
+        // 指纹，缓存与当前库状态对应），不再主线程重算
+        String healthSub = cachedHealthSummary;
         addChoiceRow(sec, "密码体检", healthSub,
             v -> startActivity(new android.content.Intent(
                     this, HealthActivity.class)));
@@ -303,6 +315,7 @@ public class SettingsActivity extends BaseActivity {
         aboutHead.addView(Ui.flexible(this));
         TextView verTv = Ui.text(this, "v" + ver, 12f, Ui.TEXT_ON_BG_DIM);
         verTv.setPadding(0, 0, Ui.dp(this, 4), Ui.dp(this, 8));
+        Ui.onBgBackdrop(verTv, Ui.R_PILL); // 星V2/V5
         aboutHead.addView(verTv);
         root.addView(aboutHead);
 
@@ -432,7 +445,7 @@ public class SettingsActivity extends BaseActivity {
     private TextView sectionTitle(String s) {
         // 分区标题进深玻璃 pill，白字不再裸压亮光晕
         TextView t = Ui.labelOnBg(this, s, 12f);
-        t.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, 999,
+        t.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL,
                 Ui.GLASS_LINE_DARK, 1, this));
         t.setPadding(Ui.dp(this, 12), Ui.dp(this, 6),
                 Ui.dp(this, 12), Ui.dp(this, 6));
@@ -678,7 +691,7 @@ public class SettingsActivity extends BaseActivity {
 
             TextView ren = Ui.text(this, "改名", 13f, Ui.accent(this));
             ren.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); ren.setMinHeight(Ui.dp(this,48)); ren.setMinWidth(Ui.dp(this,48)); ren.setGravity(Gravity.CENTER); Ui.asButton(ren, "改名 " + f.name);
-            ren.setBackground(Ui.roundRectStroke(0x1FFFFFFF, 8, 0x40FFFFFF, 1, this));
+            ren.setBackground(Ui.roundRectStroke(0x1FFFFFFF, Ui.R_SMALL, 0x40FFFFFF, 1, this));
             Ui.pressable(ren);
             ren.setOnClickListener(x -> showRenameFieldDialog(f));
             row.addView(ren);
@@ -686,7 +699,7 @@ public class SettingsActivity extends BaseActivity {
             if (!f.builtin) {
                 TextView del = Ui.text(this, "删除", 13f, Ui.DANGER);
                 del.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); del.setMinHeight(Ui.dp(this,48)); del.setMinWidth(Ui.dp(this,48)); del.setGravity(Gravity.CENTER); Ui.asButton(del, "删除分类 " + f.name);
-                del.setBackground(Ui.roundRectStroke(0x1FFFF0F0, 8, 0x59D06060, 1, this));
+                del.setBackground(Ui.roundRectStroke(0x1FFFF0F0, Ui.R_SMALL, 0x59D06060, 1, this));
                 Ui.pressable(del);
                 del.setOnClickListener(x -> confirmDeleteField(f));
                 LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
@@ -716,11 +729,12 @@ public class SettingsActivity extends BaseActivity {
 
     private void showRenameFieldDialog(final com.kemi.vault.data.Category f) {
         final EditText in = new EditText(this);
+        in.setSaveEnabled(false); // 星N10 加固：直建框也不进 Bundle
         Ui.disableAutofill(in);
         in.setText(f.name);
         in.setTextColor(Ui.TEXT);
         in.setTextSize(15f);
-        in.setBackground(Ui.slot(12, this));
+        in.setBackground(Ui.slot(Ui.R_INPUT, this));
         int p = Ui.dp(this, 12);
         in.setPadding(p, Ui.dp(this, 10), p, Ui.dp(this, 10));
         in.setContentDescription("分类新名字");
@@ -804,12 +818,13 @@ public class SettingsActivity extends BaseActivity {
     private void showAddFieldDialog() {
         reopenCategoryManager = true;
         final EditText in = new EditText(this);
+        in.setSaveEnabled(false); // 星N10 加固：直建框也不进 Bundle
         Ui.disableAutofill(in);
         in.setHint("比如 API / 工作 / 私人");
         in.setHintTextColor(Ui.HINT);
         in.setTextColor(Ui.TEXT);
         in.setTextSize(15f);
-        in.setBackground(Ui.slot(12, this));
+        in.setBackground(Ui.slot(Ui.R_INPUT, this));
         int p = Ui.dp(this, 12);
         in.setPadding(p, Ui.dp(this, 10), p, Ui.dp(this, 10));
         in.setContentDescription("新分类名字");
@@ -868,7 +883,7 @@ public class SettingsActivity extends BaseActivity {
             android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable(
                     android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
                     new int[]{Wallpaper.previewTop(kind), Wallpaper.previewBottom(kind)});
-            gd.setCornerRadius(Ui.dp(this, 8));
+            gd.setCornerRadius(Ui.dp(this, Ui.R_SMALL));
             swatch.setBackground(gd);
             swatch.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             row.addView(swatch, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 28)));
@@ -941,16 +956,16 @@ public class SettingsActivity extends BaseActivity {
         sw.setMinWidth(Ui.dp(this, 64));
         sw.setGravity(Gravity.CENTER);
         sw.setBackground(checked
-            ? Ui.roundRect(0x2230A46C, 9, this)
-            : Ui.roundRect(0x225C5C68, 9, this));
+            ? Ui.roundRect(0x2230A46C, Ui.R_CHIP, this)
+            : Ui.roundRect(0x225C5C68, Ui.R_CHIP, this));
         Ui.pressable(sw);
         sw.setOnClickListener(v -> {
             state[0] = !state[0];
             sw.setText(state[0] ? "开" : "关");
             sw.setTextColor(state[0] ? Ui.OK : Ui.TEXT_DIM);
             sw.setBackground(state[0]
-                ? Ui.roundRect(0x2230A46C, 9, this)
-                : Ui.roundRect(0x225C5C68, 9, this));
+                ? Ui.roundRect(0x2230A46C, Ui.R_CHIP, this)
+                : Ui.roundRect(0x225C5C68, Ui.R_CHIP, this));
             Ui.asCheckable(sw, label + (state[0] ? "，已开启" : "，已关闭"), state[0]); // 星A2
             cb.onChanged(sw, state[0]);
         });

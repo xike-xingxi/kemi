@@ -233,7 +233,7 @@ public class UnlockActivity extends BaseActivity {
         // 错误提示
         errorView = Ui.text(this, "", 13f, Color.WHITE);
         errorView.setTypeface(errorView.getTypeface(), android.graphics.Typeface.BOLD);
-        errorView.setBackground(Ui.roundRect(0xCC6B0C0C, 10, this));
+        errorView.setBackground(Ui.roundRect(0xCC6B0C0C, Ui.R_BADGE, this));
         errorView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         errorView.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
         errorView.setVisibility(View.GONE);
@@ -282,7 +282,7 @@ public class UnlockActivity extends BaseActivity {
                     com.kemi.vault.ui.Ui.TEXT_ON_BG);
             fingerprintButton.setGravity(Gravity.CENTER);
             fingerprintButton.setBackground(new GlassDrawable(this,
-                    Ui.BTN_GLASS_TOP, Ui.BTN_GLASS_BOTTOM, Ui.GLASS_LINE_DARK, 16));
+                    Ui.BTN_GLASS_TOP, Ui.BTN_GLASS_BOTTOM, Ui.GLASS_LINE_DARK, Ui.R_BTN));
             fingerprintButton.setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 14)); fingerprintButton.setMinHeight(Ui.dp(this,48)); Ui.asButton(fingerprintButton, bioLabel());
             Ui.pressable(fingerprintButton);
             fingerprintButton.setOnClickListener(new View.OnClickListener() {
@@ -432,7 +432,6 @@ public class UnlockActivity extends BaseActivity {
             Exception err = null;
             boolean recovered = false;
             int bioOutcome = com.kemi.vault.crypto.BiometricKeyPolicy.OUTCOME_KEEP;
-            boolean bioOff = true;
             try {
                 byte[] bytes = VaultStore.read(UnlockActivity.this);
                 if (bytes == null) {
@@ -475,14 +474,14 @@ public class UnlockActivity extends BaseActivity {
                 // 正常密钥判定为保留，不受影响。
                 bioOutcome = com.kemi.vault.crypto.BiometricVault
                         .checkDegraded(UnlockActivity.this);
-                if (bioOutcome == com.kemi.vault.crypto.BiometricKeyPolicy
-                        .OUTCOME_BLOCKED) {
-                    // 星B3：异常阻断不锁人，尝试作废托管；
-                    // 关不掉也照常进库，下次解锁再试。返回值
-                    // 接住，提示不假报已停用（REVIEW-182）
-                    bioOff = com.kemi.vault.crypto.BiometricVault
-                            .disable(UnlockActivity.this);
-                }
+                // 星B3 乙案（不误清，1.8.4）：BLOCKED 是状态
+                // 不明（多为 Keystore 暂时查询出错），不再顺手
+                // disable() 作废整套托管——那会把暂时故障变成
+                // 健康指纹被误清，违三态 fail-closed 本意。
+                // 降级钥匙在 prepareDecryptCipher/loadWithCipher/
+                // getOrCreateKey 三处都以 KEEP 为门，App 路径内
+                // 不可用；下次解锁自动重试判定，暂时故障自愈、
+                // 真降级在清理能成功时被 PURGED。只提示不动手。
             } catch (Vault.WrongPasswordException e) {
                 err = e;
             } catch (Exception e) {
@@ -494,7 +493,6 @@ public class UnlockActivity extends BaseActivity {
             final Exception finalErr = err;
             final boolean finalRecovered = recovered;
             final int finalBioOutcome = bioOutcome;
-            final boolean finalBioOff = bioOff;
             runOnUiThread(() -> {
                 actionButton.setText("解锁");
                 actionButton.setEnabled(true); actionButton.setAlpha(1f); Motion.noteAlpha(actionButton, 1f); if (fingerprintButton != null) fingerprintButton.setEnabled(true);
@@ -508,9 +506,7 @@ public class UnlockActivity extends BaseActivity {
                     } else if (finalBioOutcome == com.kemi.vault.crypto
                             .BiometricKeyPolicy.OUTCOME_BLOCKED) {
                         android.widget.Toast.makeText(UnlockActivity.this,
-                                finalBioOff
-                                        ? "指纹记录异常，已停用指纹解锁。需要的话在设置里重新开启"
-                                        : "指纹记录异常，请在设置里关掉指纹再重新开启",
+                                "指纹记录暂时查不了，先用主密码；反复出现请在设置里关掉指纹重新开启",
                                 android.widget.Toast.LENGTH_LONG).show();
                     }
                     if (finalRecovered) {

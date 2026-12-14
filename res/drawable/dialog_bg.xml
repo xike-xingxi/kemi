@@ -8,6 +8,8 @@
     API 31+ 窗口 blur-behind 24dp 真模糊身后内容（Ui.showSecure），
     API<31 退为本半透明面 + 系统压暗。
     对比度：底端 70% 白压纯黑底（最坏）深字 9.18:1、次级字 6.30:1。
+    圆角 28dp = Ui.R_DIALOG（星V7 纳入 token 体系，xml 引不了
+    Java 常量，改一处改两处）。
 -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">

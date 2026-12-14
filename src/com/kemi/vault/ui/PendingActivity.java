@@ -120,10 +120,20 @@ public class PendingActivity extends BaseActivity {
         // 代次防陈旧（连刷/存完刷新时旧结果晚到不覆盖）
         final int gen = ++loadGen;
         listContainer.removeAllViews();
-        TextView loading = Ui.text(this, "正在读取待确认记录…", 13f, Ui.TEXT_DIM);
+        // 星V5 尾巴（REVIEW-184 非阻塞）：加载字原 TEXT_DIM
+        // 深字裸压壁纸约 1.9–2.3:1，改次级白+同款深衬底
+        // （白 90% 对衬底全屏最差 7.02–8.07:1，过 4.5:1）
+        TextView loading = Ui.text(this, "正在读取待确认记录…", 13f,
+                Ui.TEXT_ON_BG_DIM);
         loading.setGravity(Gravity.CENTER);
-        loading.setPadding(0, Ui.dp(this, 24), 0, Ui.dp(this, 24));
-        listContainer.addView(loading);
+        loading.setPadding(Ui.dp(this, 8), Ui.dp(this, 18),
+                Ui.dp(this, 8), Ui.dp(this, 18));
+        Ui.onBgBackdrop(loading, Ui.R_PILL);
+        LinearLayout.LayoutParams loadingLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        loadingLp.gravity = Gravity.CENTER_HORIZONTAL;
+        listContainer.addView(loading, loadingLp);
         new Thread(() -> {
             List<PendingSave.Item> items = store.all();
             int evicted = store.evictedCount();

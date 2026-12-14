@@ -115,7 +115,7 @@ public class QrActivity extends BaseActivity {
         String payload = QrPayload.encode(e, cat);
 
         LinearLayout qrCard = Ui.card(this);
-        qrCard.setBackground(Ui.roundRect(0xFFFFFFFF, 26, this));
+        qrCard.setBackground(Ui.roundRect(0xFFFFFFFF, Ui.R_CARD, this));
         int qp = Ui.dp(this, 14);
         qrCard.setPadding(qp, qp, qp, qp);
         qrCard.setGravity(Gravity.CENTER);
@@ -174,6 +174,7 @@ public class QrActivity extends BaseActivity {
             13f, Ui.TEXT_ON_BG_DIM);
         hint.setGravity(Gravity.CENTER);
         hint.setLineSpacing(0, 1.35f);
+        Ui.onBgBackdrop(hint, Ui.R_BTN); // 星V2/V5
         root.addView(hint);
 
         root.addView(Ui.spacer(this, 12));

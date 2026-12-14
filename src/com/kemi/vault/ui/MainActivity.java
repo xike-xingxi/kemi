@@ -56,6 +56,10 @@ public class MainActivity extends BaseActivity {
     private ScrollView listScroll;
     /** 搜索播报防抖（REVIEW-181）：结果稳定 500ms 后再播 */
     private Runnable announcePending;
+    /** buildUi 时的壁纸套系，换套系返回时整页重建（星V6） */
+    private int builtWallpaper = -1;
+    /** 搜索/切分类后回顶（星I10 语义：新结果集不保旧偏移） */
+    private boolean resetScrollOnNextRefresh = false;
 
     /**
      * 进程内界面状态 holder（星I3/N10）：旋转/重建恢复搜索词、
@@ -165,15 +169,20 @@ public class MainActivity extends BaseActivity {
             return;
         }
         vault = App.get().getVault();
-        // 背景可能刚在设置里改过，回到首页要重新铺一次 ——
-        // buildUi 只在 onCreate 跑一次，从设置页返回时这一页没重建，
-        // 不重铺的话背景还是旧的。
-        // 注意必须铺在 root 上：root 自己有背景，铺在外层会被它盖住。
-        if (root != null) {
-            com.kemi.vault.ui.Wallpaper.applyCurrent(root, this);
+        // 星V6：壁纸套系变了整页重建，强调色（主按钮渐变/
+        // 复制钮/置顶标/chip）随新套系刷新；只重铺背景会
+        // 留旧套系强调色到列表内容变化为止。搜索词/筛选/
+        // 滚动/展开组/撤销条在重建前后保住。
+        if (builtWallpaper >= 0
+                && builtWallpaper != Wallpaper.current(this)) {
+            rebuildForWallpaper();
+        } else {
+            if (root != null) {
+                Wallpaper.applyCurrent(root, this);
+            }
+            rebuildChips();
+            refreshList();
         }
-        rebuildChips();
-        refreshList();
         maybePromptPending();
     }
 
@@ -210,7 +219,30 @@ public class MainActivity extends BaseActivity {
     /** 整页根容器 —— onResume 里要给它重铺背景 */
     private LinearLayout root;
 
+    /** 换壁纸返回：保状态整页重建（星V6） */
+    private void rebuildForWallpaper() {
+        String query = searchInput == null ? ""
+                : searchInput.getText().toString();
+        int keepY = listScroll == null ? 0 : listScroll.getScrollY();
+        Entry keepDeleted = lastDeleted;
+        buildUi();
+        if (searchInput != null && !query.isEmpty()) {
+            // setText 触发搜索防抖，稍后还会 refresh 一次，
+            // 指纹相同会跳过；先清指纹让下面这次必刷
+            searchInput.setText(query);
+            searchInput.setSelection(query.length());
+        }
+        lastFingerprint = "";
+        refreshList();
+        if (listScroll != null && keepY > 0) {
+            final int y = keepY;
+            listScroll.post(() -> listScroll.scrollTo(0, y));
+        }
+        if (keepDeleted != null) showUndoBar(keepDeleted);
+    }
+
     private void buildUi() {
+        builtWallpaper = Wallpaper.current(this);
         root = Ui.column(this);
         root.setBackground(com.kemi.vault.ui.Wallpaper.create(this, com.kemi.vault.ui.Wallpaper.current(this)));
 
@@ -264,7 +296,7 @@ public class MainActivity extends BaseActivity {
                 new Intent(this, SettingsActivity.class)));
         topBar.addView(settings);
 
-        // 顶栏进深玻璃浮动面板（模糊层+66%→60% 染色，白字五套 ≥6.08:1）
+        // 顶栏进深玻璃浮动面板（模糊层+48%→40% 染色，白字五套 11.06–11.66:1）
         android.widget.FrameLayout topPanel = Ui.glassPanel(this, topBar, false, true);
         LinearLayout.LayoutParams topLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -296,6 +328,8 @@ public class MainActivity extends BaseActivity {
                     searchHandler = new android.os.Handler(getMainLooper());
                 }
                 if (searchPending != null) searchHandler.removeCallbacks(searchPending);
+                // 星I10：搜索是新结果集，刷新回顶不保旧偏移
+                resetScrollOnNextRefresh = true;
                 searchPending = () -> refreshList();
                 searchHandler.postDelayed(searchPending, 200);
             }
@@ -306,7 +340,7 @@ public class MainActivity extends BaseActivity {
         // 清空按钮：以前搜完想看全量只能一个字一个字删
         searchClear = Ui.text(this, "×", 20f, Ui.TEXT_ON_BG_DIM);
         searchClear.setGravity(Gravity.CENTER);
-        searchClear.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, 999,
+        searchClear.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL,
                 Ui.GLASS_LINE_DARK, 1, this));
         searchClear.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6)); searchClear.setMinHeight(Ui.dp(this,48)); searchClear.setMinWidth(Ui.dp(this,48)); Ui.asButton(searchClear, "清除搜索");
         searchClear.setVisibility(View.GONE);
@@ -336,7 +370,7 @@ public class MainActivity extends BaseActivity {
 
         emptyView = Ui.text(this, "", 14f, Ui.TEXT_ON_BG_DIM);
         emptyView.setGravity(Gravity.CENTER);
-        emptyView.setBackground(Ui.darkGlass(26, this));
+        emptyView.setBackground(Ui.darkGlass(Ui.R_CARD, this));
         emptyView.setPadding(pad, Ui.dp(this, 18), pad, Ui.dp(this, 18));
         LinearLayout.LayoutParams emptyLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -374,7 +408,7 @@ public class MainActivity extends BaseActivity {
 
         undoBar = Ui.row(this);
         undoBar.setBackground(new GlassDrawable(this, Ui.UNDO_GLASS_TOP,
-                Ui.UNDO_GLASS_BOTTOM, Ui.GLASS_LINE_DARK, 20));
+                Ui.UNDO_GLASS_BOTTOM, Ui.GLASS_LINE_DARK, Ui.R_UNDO));
         undoBar.setElevation(Ui.dp(this, 6)); // 星M9 浮层层级
         undoBar.setPadding(Ui.dp(this,16), Ui.dp(this,8), Ui.dp(this,8), Ui.dp(this,8));
         undoBar.setVisibility(View.GONE);
@@ -574,6 +608,18 @@ public class MainActivity extends BaseActivity {
         if (chipsBox == null) return;
         // 星I10：重建 chips 不丢横滚位置（分类多时选中项不跳回开头）
         final int chipX = chipScroll == null ? 0 : chipScroll.getScrollX();
+        // 星I10：chip/排序钮重建后恢复输入焦点+TalkBack
+        // 焦点（按 contentDescription 精确找回；排序钮描述
+        // 含当前模式，切模式后按「排序：」前缀找回）
+        View focused = getCurrentFocus();
+        final String keepChipDesc = focused != null
+                && isDescendantOf(focused, chipsBox)
+                && focused.getContentDescription() != null
+                ? focused.getContentDescription().toString() : null;
+        View a11yFocused = findAccessibilityFocused(chipsBox);
+        final String keepChipA11yDesc = a11yFocused != null
+                && a11yFocused.getContentDescription() != null
+                ? a11yFocused.getContentDescription().toString() : null;
         chipsBox.removeAllViews();
         // v3：分类 chip 用库内分类（随备份走的那份），笔记分类不进筛选（沿用旧口径）
         Ui.ensureCategoriesInVault(this, vault);
@@ -601,6 +647,17 @@ public class MainActivity extends BaseActivity {
         if (chipScroll != null && chipX > 0) {
             chipScroll.post(() -> chipScroll.scrollTo(chipX, 0));
         }
+        if (keepChipDesc != null || keepChipA11yDesc != null) {
+            chipsBox.post(() -> {
+                if (keepChipDesc != null) {
+                    restoreFocusByDesc(chipsBox, keepChipDesc);
+                }
+                if (keepChipA11yDesc != null) {
+                    restoreAccessibilityFocusByDesc(
+                            chipsBox, keepChipA11yDesc);
+                }
+            });
+        }
         // 星M1 chip 选中态交叉淡入（160ms，减动效由 Motion 门关）
         Motion.fadeIn(chipsBox, Motion.CHIP_MS);
     }
@@ -611,44 +668,115 @@ public class MainActivity extends BaseActivity {
         TextView chip = Ui.pill(this, (sel ? "✓ " : "") + name,
                 sel ? Ui.TEXT : Ui.TEXT_ON_BG, sel ? 0xD9FFFFFF : Ui.CHIP_GLASS);
         Ui.asCheckable(chip, name + (sel ? "，已选中" : ""), sel); // 星A2
-        chip.setOnClickListener(v -> { filterCategoryId = categoryId; lastFingerprint = ""; rebuildChips(); refreshList(); Motion.fadeIn(listContainer, Motion.CHIP_MS); });
+        chip.setOnClickListener(v -> { filterCategoryId = categoryId; lastFingerprint = ""; resetScrollOnNextRefresh = true; rebuildChips(); refreshList(); Motion.fadeIn(listContainer, Motion.CHIP_MS); });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.rightMargin = Ui.dp(this, 8);
         chipsBox.addView(chip, lp);
     }
 
-    /** 星M1：撤销恢复后让恢复行淡入 */
-    private boolean fadeRowByTitle(View root, String title) {
-        if (root == null) return false;
-        CharSequence d = root.getContentDescription();
-        if (d != null && d.toString().contains(title)) {
+    /**
+     * 星M1：撤销恢复后让恢复行淡入。按条目 id 精确匹配行
+     * tag（buildRow/分组行构建时打），不再子串匹配标题——
+     * 空标题/标题互为子串时会淡错行（REVIEW-183-A）。
+     * 恢复条目在收起的分组里时行不可见，淡入无可见效果，
+     * 静默即可（不展开分组、不打扰）。
+     */
+    private boolean fadeRowByEntryId(View root, String entryId) {
+        if (root == null || entryId == null) return false;
+        if (entryId.equals(root.getTag())) {
             Motion.fadeIn(root, Motion.CHIP_MS);
             return true;
         }
         if (root instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) root;
             for (int i = 0; i < g.getChildCount(); i++) {
-                if (fadeRowByTitle(g.getChildAt(i), title)) return true;
+                if (fadeRowByEntryId(g.getChildAt(i), entryId)) return true;
             }
         }
         return false;
     }
 
-    /** 星I10：按 contentDescription 在重建后的列表里找回焦点行 */
-    private boolean restoreFocusByDesc(View root, String desc) {
-        if (root == null) return false;
+    private static boolean isDescendantOf(View v, ViewGroup parent) {
+        View cur = v;
+        while (cur != null) {
+            if (cur == parent) return true;
+            android.view.ViewParent p = cur.getParent();
+            cur = p instanceof View ? (View) p : null;
+        }
+        return false;
+    }
+
+    /** 找子树里当前 TalkBack 焦点所在 View（星I10） */
+    private static View findAccessibilityFocused(View root) {
+        if (root == null) return null;
+        if (root.isAccessibilityFocused()) return root;
+        if (root instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) root;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View hit = findAccessibilityFocused(g.getChildAt(i));
+                if (hit != null) return hit;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 星I10：按 contentDescription 精确找回并恢复 TalkBack
+     * 焦点（ACTION_ACCESSIBILITY_FOCUS）。排序钮描述随模式
+     * 变，精确不中时按「排序：」前缀兜底。真机 TalkBack
+     * 行为待验（无真机环境，静态口径）。
+     */
+    private boolean restoreAccessibilityFocusByDesc(View root, String desc) {
+        View hit = findFocusTarget(root, desc);
+        return hit != null && hit.performAccessibilityAction(
+                android.view.accessibility.AccessibilityNodeInfo
+                        .ACTION_ACCESSIBILITY_FOCUS, null);
+    }
+
+    private static View findByDesc(View root, String desc, boolean prefix) {
+        if (root == null) return null;
         CharSequence d = root.getContentDescription();
-        if (d != null && desc.contentEquals(d) && root.isFocusable()) {
-            return root.requestFocus();
+        if (d != null && (prefix ? d.toString().startsWith(desc)
+                : desc.contentEquals(d))) {
+            return root;
         }
         if (root instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) root;
             for (int i = 0; i < g.getChildCount(); i++) {
-                if (restoreFocusByDesc(g.getChildAt(i), desc)) return true;
+                View hit = findByDesc(g.getChildAt(i), desc, prefix);
+                if (hit != null) return hit;
             }
         }
-        return false;
+        return null;
+    }
+
+    /** 星I10：按 contentDescription 在重建后的列表里找回焦点行 */
+    private boolean restoreFocusByDesc(View root, String desc) {
+        View hit = findFocusTarget(root, desc);
+        return hit != null && hit.isFocusable() && hit.requestFocus();
+    }
+
+    /**
+     * 焦点找回目标：先精确描述；chip 点选后描述多/少
+     * 「，已选中」后缀、排序钮描述含当前模式，两种变化
+     * 做兜底匹配，免得焦点恢复在最常用路径上落空。
+     */
+    private static View findFocusTarget(View root, String desc) {
+        View hit = findByDesc(root, desc, false);
+        if (hit != null) return hit;
+        if (desc.endsWith("，已选中")) {
+            hit = findByDesc(root,
+                    desc.substring(0, desc.length() - 4), false);
+            if (hit != null) return hit;
+        } else {
+            hit = findByDesc(root, desc + "，已选中", false);
+            if (hit != null) return hit;
+        }
+        if (desc.startsWith("排序：")) {
+            return findByDesc(root, "排序：", true);
+        }
+        return null;
     }
 
     /**
@@ -703,14 +831,29 @@ public class MainActivity extends BaseActivity {
                 + "|" + entryHash + "|" + q + "|"
                 + filterCategoryId + "|" + Prefs.getSortMode(this)
                 + "|" + catFp + "|" + Prefs.isGuideShown(this);
-        if (fp.equals(lastFingerprint) && listContainer.getChildCount() > 0) return;
+        if (fp.equals(lastFingerprint) && listContainer.getChildCount() > 0) {
+            resetScrollOnNextRefresh = false;
+            return;
+        }
         lastFingerprint = fp;
-        // 星I10：全量重建前记滚动位置与焦点行描述，重建后恢复，
-        // 搜索/筛选/返回主页不再跳回顶部、读屏焦点不丢
-        final int keepScrollY = listScroll == null ? 0 : listScroll.getScrollY();
+        // 星I10：全量重建前记滚动位置与焦点行描述，重建后
+        // 恢复（返回主页/删改后不跳顶、读屏焦点不丢）。
+        // 语义分开：搜索/切分类是新结果集，回顶且不恢复
+        // 列表内焦点（深滚偏移留在新结果里看着像空列表）；
+        // 排序切换保位置（同集合换序，注：位置对应条目
+        // 会变，属取舍留痕）。
+        final boolean resetScroll = resetScrollOnNextRefresh;
+        resetScrollOnNextRefresh = false;
+        final int keepScrollY = resetScroll || listScroll == null
+                ? 0 : listScroll.getScrollY();
         View focused = getCurrentFocus();
-        final CharSequence keepFocusDesc = focused == null
+        final CharSequence keepFocusDesc = resetScroll || focused == null
+                || !isDescendantOf(focused, listContainer)
                 ? null : focused.getContentDescription();
+        View a11yFocused = resetScroll ? null
+                : findAccessibilityFocused(listContainer);
+        final CharSequence keepA11yDesc = a11yFocused == null
+                ? null : a11yFocused.getContentDescription();
         listContainer.removeAllViews();
 
         List<Entry> all = new ArrayList<>();
@@ -766,12 +909,16 @@ public class MainActivity extends BaseActivity {
                 : filtered.size() + " / " + all.size() + " 条密码");
         }
 
-        if (keepScrollY > 0 && listScroll != null) {
+        if (listScroll != null && (keepScrollY > 0 || resetScroll)) {
             listScroll.post(() -> listScroll.scrollTo(0, keepScrollY));
         }
         if (keepFocusDesc != null && keepFocusDesc.length() > 0) {
             listContainer.post(() -> restoreFocusByDesc(
                     listContainer, keepFocusDesc.toString()));
+        }
+        if (keepA11yDesc != null && keepA11yDesc.length() > 0) {
+            listContainer.post(() -> restoreAccessibilityFocusByDesc(
+                    listContainer, keepA11yDesc.toString()));
         }
         if (listStaggerPending) {
             listStaggerPending = false;
@@ -804,6 +951,7 @@ public class MainActivity extends BaseActivity {
                 if (searchInput != null) searchInput.setText("");
                 filterCategoryId = null;
                 lastFingerprint = "";
+                resetScrollOnNextRefresh = true;
                 rebuildChips();
                 refreshList();
             });
@@ -976,6 +1124,7 @@ public class MainActivity extends BaseActivity {
 
         for (final Entry e : group) {
             LinearLayout line = Ui.row(this);
+            line.setTag(e.id); // 撤销恢复淡入按 id 精确找行
             line.setPadding(0, Ui.dp(this, 9), 0, Ui.dp(this, 9));
             Ui.pressable(line);
 
@@ -999,14 +1148,14 @@ public class MainActivity extends BaseActivity {
 
             TextView cp = Ui.text(this, "复制", 13f, Ui.accent(this));
             cp.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
-            cp.setBackground(Ui.roundRectStroke(0x1FFFFFFF, 10, 0x40FFFFFF, 1, this));
+            cp.setBackground(Ui.roundRectStroke(0x1FFFFFFF, Ui.R_BADGE, 0x40FFFFFF, 1, this));
             Ui.pressable(cp); cp.setMinHeight(Ui.dp(this,48)); cp.setMinWidth(Ui.dp(this,48)); cp.setGravity(Gravity.CENTER); Ui.asButton(cp, "复制「" + e.title + "」" + who + " 的密码"); // 星A1
             cp.setOnClickListener(v -> copyPassword(e, cp));
             rowBtns.addView(cp);
 
             TextView d = Ui.text(this, "删除", 13f, Ui.DANGER);
             d.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
-            d.setBackground(Ui.roundRectStroke(0x14F3DCDC, 10, 0xFFC98A8A, 1, this));
+            d.setBackground(Ui.roundRectStroke(0x14F3DCDC, Ui.R_BADGE, 0xFFC98A8A, 1, this));
             Ui.pressable(d); d.setMinHeight(Ui.dp(this,48)); d.setMinWidth(Ui.dp(this,48)); d.setGravity(Gravity.CENTER); Ui.asButton(d, "把「" + e.title + "」" + who + " 移入回收站"); // 星A1
             d.setOnClickListener(v -> confirmDelete(e, group));
             LinearLayout.LayoutParams dlp2 = new LinearLayout.LayoutParams(
@@ -1054,6 +1203,7 @@ public class MainActivity extends BaseActivity {
 
     private View buildRow(Entry e, String query) {
         LinearLayout row = Ui.row(this);
+        row.setTag(e.id); // 撤销恢复淡入按 id 精确找行
         row.setBackground(Ui.cardStardust(this));
         int p = Ui.dp(this, 14);
         row.setPadding(p, p, p, p);
@@ -1103,7 +1253,7 @@ public class MainActivity extends BaseActivity {
         // 右侧：复制 + 删除
         TextView copyBtn = Ui.text(this, "复制", 13f, Ui.accent(this));
         copyBtn.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
-        copyBtn.setBackground(Ui.roundRectStroke(0x1FFFFFFF, 10, 0x40FFFFFF, 1, this));
+        copyBtn.setBackground(Ui.roundRectStroke(0x1FFFFFFF, Ui.R_BADGE, 0x40FFFFFF, 1, this));
         Ui.pressable(copyBtn); copyBtn.setMinHeight(Ui.dp(this,48)); copyBtn.setMinWidth(Ui.dp(this,48)); copyBtn.setGravity(Gravity.CENTER); Ui.asButton(copyBtn, "复制「" + (e.title.isEmpty() ? "未命名" : e.title) + "」的密码"); // 星A1
         copyBtn.setOnClickListener(v -> copyPassword(e, copyBtn));
 
@@ -1113,7 +1263,7 @@ public class MainActivity extends BaseActivity {
 
         TextView delBtn = Ui.text(this, "删除", 13f, Ui.DANGER);
         delBtn.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
-        delBtn.setBackground(Ui.roundRectStroke(0x14F3DCDC, 10, 0xFFC98A8A, 1, this));
+        delBtn.setBackground(Ui.roundRectStroke(0x14F3DCDC, Ui.R_BADGE, 0xFFC98A8A, 1, this));
         Ui.pressable(delBtn); delBtn.setMinHeight(Ui.dp(this,48)); delBtn.setMinWidth(Ui.dp(this,48)); delBtn.setGravity(Gravity.CENTER); Ui.asButton(delBtn, "把「" + (e.title.isEmpty() ? "未命名" : e.title) + "」移入回收站"); // 星A1
         delBtn.setOnClickListener(v -> confirmDelete(e, null));
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
@@ -1204,7 +1354,7 @@ public class MainActivity extends BaseActivity {
         undo.setContentDescription("撤销，恢复这条");
         undo.setOnClickListener(v -> {
             if (vault != null && lastDeleted != null) {
-                final String restoredTitle = lastDeleted.title;
+                final String restoredId = lastDeleted.id;
                 vault.restoreFromTrash(lastDeleted.id);
                 lastDeleted = null;
                 lastFingerprint = "";
@@ -1218,10 +1368,11 @@ public class MainActivity extends BaseActivity {
                         }
                     });
                 refreshList();
-                // 星M1 撤销恢复行淡入（找不到行就静默，减动效由 Motion 门关）
-                if (restoredTitle != null && listContainer != null) {
-                    listContainer.post(() -> fadeRowByTitle(
-                            listContainer, restoredTitle));
+                // 星M1 撤销恢复行淡入：按 id 精确匹配（找不到
+                // 行就静默，减动效由 Motion 门关）
+                if (restoredId != null && listContainer != null) {
+                    listContainer.post(() -> fadeRowByEntryId(
+                            listContainer, restoredId));
                 }
             }
             if (undoHide != null) undoBar.removeCallbacks(undoHide);

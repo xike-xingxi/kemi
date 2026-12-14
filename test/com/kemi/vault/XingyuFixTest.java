@@ -188,6 +188,25 @@ public class XingyuFixTest {
             public boolean clearBlob() { return true; }
             public boolean deleteKey() { return false; }
         };
+        // 1.8.4 星B3 乙案（不误清）：BLOCKED 后不作废托管，
+        // 清密文/删钥匙一步都不走（UnlockActivity 已删
+        // BLOCKED 后 disable() 调用，只 Toast 提示）；暂时
+        // 故障下次解锁重试判定，真降级仍走 PURGED 清理。
+        final boolean[] yiTouched = {false, false};
+        BiometricKeyPolicy.PurgeOps yiOps = new BiometricKeyPolicy.PurgeOps() {
+            public boolean clearBlob() { yiTouched[0] = true; return true; }
+            public boolean deleteKey() { yiTouched[1] = true; return true; }
+        };
+        check("B3乙案 BLOCKED 不清密文不删钥匙",
+                BiometricKeyPolicy.executePurge(
+                        BiometricKeyPolicy.BLOCKED, yiOps)
+                        == BiometricKeyPolicy.OUTCOME_BLOCKED
+                        && !yiTouched[0] && !yiTouched[1]);
+        check("B3乙案 真降级仍作废清理",
+                BiometricKeyPolicy.executePurge(
+                        BiometricKeyPolicy.PURGE_KEY_AND_BLOB, yiOps)
+                        == BiometricKeyPolicy.OUTCOME_PURGED
+                        && yiTouched[0] && yiTouched[1]);
         check("B3 密文已清删钥匙失败按已作废",
                 BiometricKeyPolicy.executePurge(
                         BiometricKeyPolicy.PURGE_KEY_AND_BLOB, deleteFail)

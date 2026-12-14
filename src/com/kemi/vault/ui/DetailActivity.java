@@ -162,7 +162,7 @@ public class DetailActivity extends BaseActivity {
         root.addView(Ui.spacer(this, 6));
 
         // 标题区进深玻璃面板：大标题/分类/置顶 pill 不再裸压亮光晕
-        // （白字含高光 6.14–6.43:1、次级字 5.35–5.59:1）
+        // （深玻璃面全屏白字 5.08–5.96:1，REVIEW-183-B 复算）
         LinearLayout headBox = Ui.column(this);
         int hp = Ui.dp(this, 16);
         headBox.setPadding(hp, hp, hp, hp);
@@ -375,7 +375,7 @@ public class DetailActivity extends BaseActivity {
             codeRow.addView(totpTimerView);
             card.addView(codeRow);
             totpBar = new View(this);
-            totpBar.setBackground(Ui.roundRect(Ui.accent(this), 2, this));
+            totpBar.setBackground(Ui.roundRect(Ui.accent(this), Ui.R_MICRO, this));
             LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 4));
             barLp.topMargin = Ui.dp(this, 6);
@@ -482,7 +482,7 @@ public class DetailActivity extends BaseActivity {
                 if (launchable) {
                     TextView open = Ui.text(this, "打开", 13f, Ui.accent(this));
                     open.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); open.setMinHeight(Ui.dp(this,48)); open.setMinWidth(Ui.dp(this,48)); open.setGravity(Gravity.CENTER); Ui.asButton(open, "打开");
-                    open.setBackground(Ui.roundRectStroke(0x1FFFFFFF, 8, 0x40FFFFFF, 1, this));
+                    open.setBackground(Ui.roundRectStroke(0x1FFFFFFF, Ui.R_SMALL, 0x40FFFFFF, 1, this));
                     Ui.pressable(open);
                     open.setOnClickListener(v -> launchApp(key, val0));
                     LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
@@ -575,6 +575,7 @@ public class DetailActivity extends BaseActivity {
             // 换成背景专用的半透明白。
             12f, Ui.TEXT_ON_BG_DIM);
         meta.setPadding(Ui.dp(this, 4), Ui.dp(this, 16), 0, 0);
+        Ui.onBgBackdrop(meta, Ui.R_PILL); // 星V2/V5
         root.addView(meta);
 
         outer = Ui.pinnedTop(this, titleBar, scroll);
@@ -728,7 +729,7 @@ public class DetailActivity extends BaseActivity {
         if (launchable && isLaunchable(label, value)) {
             TextView open = Ui.text(this, "打开", 13f, Ui.accent(this));
             open.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); open.setMinHeight(Ui.dp(this,48)); open.setMinWidth(Ui.dp(this,48)); open.setGravity(Gravity.CENTER); Ui.asButton(open, "打开");
-            open.setBackground(Ui.roundRectStroke(0x1FFFFFFF, 8, 0x40FFFFFF, 1, this));
+            open.setBackground(Ui.roundRectStroke(0x1FFFFFFF, Ui.R_SMALL, 0x40FFFFFF, 1, this));
             Ui.pressable(open);
             open.setOnClickListener(x -> launchApp(label, value));
             LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
@@ -829,7 +830,7 @@ public class DetailActivity extends BaseActivity {
                     LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) totpBar.getLayoutParams();
                     lp.width = Math.max(Ui.dp(this, 8), (int) (parentW * frac));
                     totpBar.setLayoutParams(lp);
-                    totpBar.setBackground(Ui.roundRect(rem <= 5 ? Ui.DANGER : Ui.accent(this), 2, this));
+                    totpBar.setBackground(Ui.roundRect(rem <= 5 ? Ui.DANGER : Ui.accent(this), Ui.R_MICRO, this));
                 }
             }
         } catch (Exception e) {

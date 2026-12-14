@@ -299,7 +299,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         // 一条记录只归一个字段。
         root.addView(Ui.label(this, "分类"));
         LinearLayout fieldRow = Ui.row(this);
-        fieldRow.setBackground(Ui.slot(12, this));
+        fieldRow.setBackground(Ui.slot(Ui.R_INPUT, this));
         fieldRow.setGravity(Gravity.CENTER_VERTICAL);
         int fp = Ui.dp(this, 12);
         fieldRow.setPadding(fp, Ui.dp(this, 11), fp, Ui.dp(this, 11)); fieldRow.setMinimumHeight(Ui.dp(this,48));
@@ -330,7 +330,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         renderUrls(urlBox);
 
         TextView addUrl = Ui.text(this, "＋ 再添加一个网址", 13f, Ui.TEXT_ON_BG);
-        addUrl.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, 999, Ui.GLASS_LINE_DARK, 1, this));
+        addUrl.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL, Ui.GLASS_LINE_DARK, 1, this));
         addUrl.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); addUrl.setMinHeight(Ui.dp(this,48)); Ui.asButton(addUrl, addUrl.getText().toString());
         Ui.pressable(addUrl);
         addUrl.setOnClickListener(v -> {
@@ -349,6 +349,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             12f, Ui.TEXT_ON_BG_DIM);
         pkgHint.setLineSpacing(0, 1.3f);
         pkgHint.setPadding(Ui.dp(this, 2), 0, 0, Ui.dp(this, 6));
+        Ui.onBgBackdrop(pkgHint, Ui.R_BTN); // 星V2/V5
         root.addView(pkgHint);
         packageBox = Ui.column(this);
         root.addView(packageBox);
@@ -423,7 +424,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView eye = Ui.text(this, "显示", 14f, Ui.TEXT_ON_BG);
-        eye.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, 999, Ui.GLASS_LINE_DARK, 1, this));
+        eye.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL, Ui.GLASS_LINE_DARK, 1, this));
         eye.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); eye.setMinHeight(Ui.dp(this,48)); eye.setMinWidth(Ui.dp(this,56)); eye.setGravity(Gravity.CENTER); Ui.asButton(eye, "显示密码");
         Ui.pressable(eye);
         eye.setOnClickListener(v -> {
@@ -444,6 +445,8 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         // 强度条
         strengthView = Ui.text(this, "", 12f, Ui.TEXT_ON_BG_DIM);
         strengthView.setPadding(Ui.dp(this, 2), Ui.dp(this, 6), 0, 0);
+        Ui.onBgBackdrop(strengthView, Ui.R_PILL); // 星V2/V5 亮色字衬底
+        strengthView.setVisibility(View.GONE); // 空时不留空 pill
         root.addView(strengthView);
 
         // 密码工具行
@@ -486,7 +489,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         totpRow.addView(totpInput, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView totpEye = Ui.text(this, "显示", 14f, Ui.TEXT_ON_BG);
-        totpEye.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, 999, Ui.GLASS_LINE_DARK, 1, this));
+        totpEye.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL, Ui.GLASS_LINE_DARK, 1, this));
         totpEye.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
         totpEye.setMinHeight(Ui.dp(this, 48));
         totpEye.setMinWidth(Ui.dp(this, 56));
@@ -513,10 +516,12 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             12f, Ui.TEXT_ON_BG_DIM);
         totpHint.setPadding(Ui.dp(this, 2), Ui.dp(this, 5), 0, 0);
         totpHint.setLineSpacing(0, 1.2f);
+        Ui.onBgBackdrop(totpHint, Ui.R_BTN); // 星V2/V5
         root.addView(totpHint);
 
         totpParamsView = Ui.text(this, "", 12f, Ui.INFO_ON_BG);
         totpParamsView.setPadding(Ui.dp(this, 2), Ui.dp(this, 3), 0, 0);
+        Ui.onBgBackdrop(totpParamsView, Ui.R_PILL); // 星V2/V5
         totpParamsView.setVisibility(View.GONE);
         root.addView(totpParamsView);
 
@@ -534,7 +539,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         renderCustoms();
 
         TextView addCustom = Ui.text(this, "＋ 再加一个字段", 13f, Ui.TEXT_ON_BG);
-        addCustom.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, 999, Ui.GLASS_LINE_DARK, 1, this));
+        addCustom.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL, Ui.GLASS_LINE_DARK, 1, this));
         addCustom.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); addCustom.setMinHeight(Ui.dp(this,48)); Ui.asButton(addCustom, addCustom.getText().toString());
         Ui.pressable(addCustom);
         addCustom.setOnClickListener(v -> {
@@ -713,12 +718,13 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
     /** 当场新建一个分类（进加密库，随备份走） */
     private void showNewFieldDialog() {
         final EditText in = new EditText(this);
+        in.setSaveEnabled(false); // 星N10 加固：直建框也不进 Bundle
         Ui.disableAutofill(in);
         in.setHint("比如 API / 工作 / 私人 / 游戏");
         in.setHintTextColor(Ui.HINT);
         in.setTextColor(Ui.TEXT);
         in.setTextSize(15f);
-        in.setBackground(Ui.slot(12, this));
+        in.setBackground(Ui.slot(Ui.R_INPUT, this));
         int p = Ui.dp(this, 12);
         in.setPadding(p, Ui.dp(this, 10), p, Ui.dp(this, 10));
         in.setContentDescription("新分类名字");
@@ -783,12 +789,13 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         if (packages.isEmpty()) {
             TextView none = Ui.text(this, "还没关联 App", 13f, Ui.TEXT_ON_BG_DIM);
             none.setPadding(Ui.dp(this, 2), Ui.dp(this, 4), 0, Ui.dp(this, 4));
+            Ui.onBgBackdrop(none, Ui.R_PILL); // 星V2/V5
             packageBox.addView(none);
             return;
         }
         for (final String pkg : packages) {
             LinearLayout row = Ui.row(this);
-            row.setBackground(Ui.slot(12, this));
+            row.setBackground(Ui.slot(Ui.R_INPUT, this));
             row.setPadding(Ui.dp(this, 12), Ui.dp(this, 6),
                     Ui.dp(this, 6), Ui.dp(this, 6));
             row.setMinimumHeight(Ui.dp(this, 48));
@@ -973,12 +980,13 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         box.addView(tip);
 
         final EditText pasteInput = new EditText(this);
+        pasteInput.setSaveEnabled(false); // 星N10 加固：直建框也不进 Bundle
         Ui.disableAutofill(pasteInput);
         pasteInput.setHint("在这里粘贴");
         pasteInput.setHintTextColor(Ui.HINT);
         pasteInput.setTextColor(Ui.TEXT);
         pasteInput.setTextSize(14f);
-        pasteInput.setBackground(Ui.slot(12, this));
+        pasteInput.setBackground(Ui.slot(Ui.R_INPUT, this));
         pasteInput.setPadding(Ui.dp(this, 12), Ui.dp(this, 10),
                 Ui.dp(this, 12), Ui.dp(this, 10));
         pasteInput.setMinLines(4);
@@ -1321,6 +1329,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         TextView head = Ui.text(this,
                 "这个网站你还有 " + same.size() + " 个账号", 12f, Ui.TEXT_ON_BG_DIM);
         head.setPadding(Ui.dp(this, 2), Ui.dp(this, 12), 0, Ui.dp(this, 2));
+        Ui.onBgBackdrop(head, Ui.R_PILL); // 星V2/V5
         otherAccountsBox.addView(head);
 
         for (com.kemi.vault.data.Entry e : same) {
@@ -1436,7 +1445,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                 TextView tag = Ui.text(this, "用过", 10f, Ui.OK);
                 tag.setPadding(Ui.dp(this, 7), Ui.dp(this, 2),
                         Ui.dp(this, 7), Ui.dp(this, 2));
-                tag.setBackground(Ui.roundRect(0x2230A46C, 7, this));
+                tag.setBackground(Ui.roundRect(0x2230A46C, Ui.R_TAG, this));
                 item.addView(tag);
             }
 
@@ -1561,6 +1570,11 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         final TextView label = Ui.text(this, title, 13f, Ui.TEXT_DIM);
         label.setPadding(Ui.dp(this, 4), 0, Ui.dp(this, 8), 0);
         left.addView(label);
+        // 星V2/V5：勾选+标题整块进深玻璃衬底，白/次级字
+        // 不裸压壁纸（applyOptionalState 换字色口径不变）
+        left.setPadding(Ui.dp(this, 6), Ui.dp(this, 4),
+                Ui.dp(this, 2), Ui.dp(this, 4));
+        Ui.onBgBackdrop(left, Ui.R_PILL);
 
         // 星A7：92dp 改最小宽度，大字体时标题能长开不截断
         left.setMinimumWidth(Ui.dp(this, 92));
@@ -1781,8 +1795,10 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         if (strengthView == null) return;
         if (pw == null || pw.isEmpty()) {
             strengthView.setText("");
+            strengthView.setVisibility(View.GONE);
             return;
         }
+        strengthView.setVisibility(View.VISIBLE);
         int score = PasswordGenerator.strength(pw);
         String label;
         int color;
@@ -1943,10 +1959,10 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         Runnable paintMode = () -> {
             modeChar.setText((!phrase[0] ? "✓ " : "") + "随机字符");
             modePhrase.setText((phrase[0] ? "✓ " : "") + "短语（好记）");
-            modeChar.setBackground(!phrase[0] ? Ui.roundRect(Ui.accent(this), 9, this)
-                    : Ui.roundRectStroke(0x14000000, 9, 0x664A4A58, 1, this));
-            modePhrase.setBackground(phrase[0] ? Ui.roundRect(Ui.accent(this), 9, this)
-                    : Ui.roundRectStroke(0x14000000, 9, 0x664A4A58, 1, this));
+            modeChar.setBackground(!phrase[0] ? Ui.roundRect(Ui.accent(this), Ui.R_CHIP, this)
+                    : Ui.roundRectStroke(0x14000000, Ui.R_CHIP, 0x664A4A58, 1, this));
+            modePhrase.setBackground(phrase[0] ? Ui.roundRect(Ui.accent(this), Ui.R_CHIP, this)
+                    : Ui.roundRectStroke(0x14000000, Ui.R_CHIP, 0x664A4A58, 1, this));
             modeChar.setTextColor(!phrase[0] ? Color.WHITE : Ui.TEXT_DIM);
             modePhrase.setTextColor(phrase[0] ? Color.WHITE : Ui.TEXT_DIM);
             // 星A3：paint 同步状态描述（asButton 后不再被覆盖）
@@ -1996,8 +2012,8 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             chip.setMinHeight(Ui.dp(this, 48));
             Runnable paint = () -> {
                 chip.setText((st[0] ? "✓ " : "") + nm);
-                chip.setBackground(st[0] ? Ui.roundRect(Ui.accent(this), 9, this)
-                        : Ui.roundRectStroke(0x14000000, 9, 0x664A4A58, 1, this));
+                chip.setBackground(st[0] ? Ui.roundRect(Ui.accent(this), Ui.R_CHIP, this)
+                        : Ui.roundRectStroke(0x14000000, Ui.R_CHIP, 0x664A4A58, 1, this));
                 chip.setTextColor(st[0] ? Color.WHITE : Ui.TEXT_DIM);
                 Ui.asCheckable(chip, nm + (st[0] ? "，已选中" : "，未选中"), st[0]); // 星A3
             };
@@ -2018,8 +2034,8 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         ambChip.setMinHeight(Ui.dp(this, 48));
         Runnable paintAmb = () -> {
             ambChip.setText((noAmb[0] ? "✓ " : "") + "排除易混字符（0O1lI）");
-            ambChip.setBackground(noAmb[0] ? Ui.roundRect(Ui.accent(this), 9, this)
-                    : Ui.roundRectStroke(0x14000000, 9, 0x664A4A58, 1, this));
+            ambChip.setBackground(noAmb[0] ? Ui.roundRect(Ui.accent(this), Ui.R_CHIP, this)
+                    : Ui.roundRectStroke(0x14000000, Ui.R_CHIP, 0x664A4A58, 1, this));
             ambChip.setTextColor(noAmb[0] ? Color.WHITE : Ui.TEXT_DIM);
             Ui.asCheckable(ambChip, "排除易混字符" + (noAmb[0] ? "，已选中" : "，未选中"), noAmb[0]); // 星A3
         };

@@ -37,7 +37,6 @@ public final class Ui {
     public static final int SURFACE_2 = 0xFF32323D;    // 输入框（深色兜底）
 
     public static final int ACCENT = 0xFF2E2273;       // 主色（紫）
-    public static final int ACCENT_DIM = 0xFF322573;
     public static final int TEXT = 0xFF0D0D14;         // 主文字（近黑，气泡通透后需要更实）
     public static final int TEXT_DIM = 0xFF2E2E40;     // 次要文字（深灰，只用于气泡内）
     // 直接压在渐变背景上的文字必须用白色。
@@ -64,20 +63,26 @@ public final class Ui {
     // 1.8.0 无压暗底时顶栏提到 66%→60% 扛对比度；第二批压暗 B
     // （Wallpaper 顶部遮罩 0.78→0 @42% 屏高）落地后调回星语
     // 原参数：顶栏 48%→40%、chip 未选 42%、次按钮 48%→42%。
-    // 独立复算（压暗底、含顶部高光、未模糊最亮点保守扫描）：
-    // 顶栏白字 10.74–10.90:1、次级 90% 字 9.06–9.19:1；
-    // chip 42% 全屏最差 4.81:1（森野）；次按钮 48%→42% 全屏
-    // 最差 5.17:1；底栏 52%→46% 白字 9.60–10.94:1；浅卡
-    // 深字 8.92–9.76:1、次级 6.12–6.70:1。五套全过 4.5:1。
-    // 星V2（次按钮/chip 对比度）与星V5（深字压暗底）由压暗 B
-    // + 深玻璃面一并覆盖：气泡外一律白字压深玻璃/遮罩，
-    // 深字只进浅玻璃卡。
+    // 独立复算（压暗底、含顶部高光、未模糊最亮点保守扫描，
+    // REVIEW-183-B 逐点复算）：顶栏白字 11.06–11.66:1、
+    // 次级 90% 字 9.31–9.79:1；chip 42% 全屏 5.62–6.89:1；
+    // 次按钮 48%→42% 全屏 5.08–5.96:1；底栏 52%→46% 白字
+    // 10.25–11.68:1；浅卡深字 8.77–9.59:1、次级
+    // 6.02–6.58:1。五套全过 4.5:1。
+    // 星V2/V5 销账（1.8.4）：压暗遮罩只到屏高 42%，滚动区
+    // 气泡外裸白字滚到屏中曾只有 2.23–3.33:1。字段名/
+    // 提示小字/强度文案等一律进 LABEL_GLASS 深玻璃衬底
+    // （label()/onBgBackdrop()），不再裸压壁纸；深字只进
+    // 浅玻璃卡。衬底 58% 全屏复算：白字 8.16–9.47:1、
+    // 次级 90% 6.99–8.05:1、亮色强度字最差（危险粉）
+    // 4.80:1，五套全过。
     public static final int GLASS_DARK = 0xFF120E22;   // 深玻璃基色（深紫黑）
     public static final int TOP_GLASS_TOP = 0x7A120E22;    // 顶栏 48%
     public static final int TOP_GLASS_BOTTOM = 0x66120E22; // 顶栏 40%
     public static final int BAR_GLASS_TOP = 0x85120E22;    // 底栏 52%
     public static final int BAR_GLASS_BOTTOM = 0x75120E22; // 底栏 46%
     public static final int CHIP_GLASS = 0x6B120E22;       // chip 未选 42%
+    public static final int LABEL_GLASS = 0x94120E22;      // 字段名/提示衬底 58%（星V2/V5）
     public static final int BTN_GLASS_TOP = 0x7A120E22;    // 次按钮 48%
     public static final int BTN_GLASS_BOTTOM = 0x6B120E22; // 次按钮 42%
     public static final int UNDO_GLASS_TOP = 0xCC120E22;   // 撤销条 80%（压浅卡也要过）
@@ -89,21 +94,31 @@ public final class Ui {
     public static final int SLOT_TOP = 0xB8FFFFFF;     // 输入框顶部（72% 白）
     public static final int SLOT_BOTTOM = 0x9EFFFFFF;  // 输入框底部（62% 白）
 
-    // 圆角 token（星V7 收敛）：卡 26 / 栏 30 / 按钮 16 / 输入框 12 / 徽章 10，
-    // 新代码一律引用 token，别再散写数字。
+    // 圆角 token（星V7 收敛，1.8.4 全仓字面量收完）：值不变
+    // 只换引用。字号阶梯大改不做（星M4 待议，逐页迁移口径）。
+    // R_DIALOG 与 res/drawable/dialog_bg.xml 的 28dp 必须同步
+    // （xml 引不了 Java 常量，改一处改两处）。
     public static final float R_CARD = 26f;
     public static final float R_BAR = 30f;
+    public static final float R_DIALOG = 28f;
+    public static final float R_UNDO = 20f;
     public static final float R_BTN = 16f;
     public static final float R_INPUT = 12f;
     public static final float R_BADGE = 10f;
+    public static final float R_CHIP = 9f;
+    public static final float R_SMALL = 8f;
+    public static final float R_TAG = 7f;
+    public static final float R_MICRO = 2f;
+    public static final float R_PILL = 999f;
 
     private Ui() {
     }
 
     // ---- 强调色随背景套系（星V6，第二批）----
-    // 每套一个深色强调（浅卡上文字/勾选/焦点环）+ 主按钮渐变
-    // 两端（白字压渐变）。独立复算：主按钮白字顶端 5.00–6.44:1、
-    // 底端 7.88–9.87:1；强调色压浅卡 7.57–8.43:1，五套全过
+    // 每套一个深色强调（浅卡上文字/焦点环）+ 主按钮渐变
+    // 两端（白字压渐变）。独立复算（REVIEW-183-B）：主按钮
+    // 白字含高光 5.27–6.64:1；强调色压浅卡 5.84–6.61:1，
+    // 五套全过
     // 4.5:1。ACCENT 常量保留作紫曜默认/无 Context 兜底。
     public static int accent(Context c) {
         switch (Wallpaper.current(c)) {
@@ -169,7 +184,7 @@ public final class Ui {
         TextView t = text(c, group ? "📌 含置顶" : "📌 置顶", 11f, accent(c));
         t.setTypeface(t.getTypeface(), android.graphics.Typeface.BOLD);
         t.setGravity(Gravity.CENTER);
-        t.setBackground(roundRect((accent(c) & 0x00FFFFFF) | 0x26000000, 999, c));
+        t.setBackground(roundRect((accent(c) & 0x00FFFFFF) | 0x26000000, R_PILL, c));
         t.setPadding(dp(c, 8), dp(c, 3), dp(c, 8), dp(c, 3));
         t.setContentDescription(group ? "组内含置顶条目" : "已置顶");
         return t;
@@ -184,16 +199,28 @@ public final class Ui {
      * 编译时 R 还不存在，写了就报「package R does not exist」。
      * 用 getIdentifier 在运行时按名字查，避开这个时序问题。
      */
-    private static int cachedDialogTheme = -1;
+    // 星V6：弹层 colorAccent 随壁纸套系（styles.xml 五套
+    // KemiDialog*，只差 colorAccent 一项，与 accent() 同色）。
+    private static final int[] cachedDialogThemes = {-1, -1, -1, -1, -1};
     public static int dialogTheme(Context c) {
-        if (cachedDialogTheme >= 0) return cachedDialogTheme;
-        try {
-            cachedDialogTheme = c.getResources().getIdentifier(
-                    "KemiDialog", "style", c.getPackageName());
-        } catch (Exception e) {
-            cachedDialogTheme = 0;
+        int kind = Wallpaper.current(c);
+        if (kind < 0 || kind >= cachedDialogThemes.length) kind = 0;
+        if (cachedDialogThemes[kind] >= 0) return cachedDialogThemes[kind];
+        String name;
+        switch (kind) {
+            case Wallpaper.DEEP_BLUE: name = "KemiDialogDeepBlue"; break;
+            case Wallpaper.VIOLET:    name = "KemiDialogViolet"; break;
+            case Wallpaper.MINIMAL:   name = "KemiDialogMinimal"; break;
+            case Wallpaper.FOREST:    name = "KemiDialogForest"; break;
+            default:                  name = "KemiDialog"; break;
         }
-        return cachedDialogTheme;
+        try {
+            cachedDialogThemes[kind] = c.getResources().getIdentifier(
+                    name, "style", c.getPackageName());
+        } catch (Exception e) {
+            cachedDialogThemes[kind] = 0;
+        }
+        return cachedDialogThemes[kind];
     }
 
     /** 已包装过回调的对话框窗口，避免重复包装 */
@@ -346,7 +373,7 @@ public final class Ui {
     public static TextView pill(Context c, String label, int textColor, int bgColor) {
         TextView t = text(c, label, 13f, textColor);
         t.setGravity(Gravity.CENTER);
-        t.setBackground(roundRectStroke(bgColor, 999, GLASS_LINE_DARK, 1, c));
+        t.setBackground(roundRectStroke(bgColor, R_PILL, GLASS_LINE_DARK, 1, c));
         pressable(t);
         t.setPadding(dp(c, 14), dp(c, 10), dp(c, 14), dp(c, 10));
         t.setMinHeight(dp(c, 48));
@@ -373,12 +400,9 @@ public final class Ui {
     }
 
     /**
-     * 磨砂气泡背景。
-     *
-     * 关键在「上下渐变」：
-     *   顶部 85% 白、底部 65% 白。
-     * 一道均匀的半透明看着像糊了层灰，只有上亮下暗才有玻璃的厚度感。
-     * 再加一圈近白的描边就是边缘反光。
+     * 磨砂气泡背景：上下渐变（浅卡白 72%→62%）+ 近白描边。
+     * 一道均匀的半透明看着像糊了层灰，只有上亮下暗才有
+     * 玻璃的厚度感；描边是边缘反光。
      */
     /** 浅玻璃卡面：白 72%→62% + 白 40% 描边 + 顶部高光，不模糊 */
     public static Drawable bubble(float radiusDp, Context c) {
@@ -433,9 +457,21 @@ public final class Ui {
     public static FrameLayout glassPanel(Context c, View content,
                                          boolean bottomBar, boolean backdrop) {
         FrameLayout panel = new FrameLayout(c);
-        // 星M9 浮层层级：描边+高光之外补一层柔和投影（6dp），
-        // 亮背景下顶/底栏与滚动内容边界立得住，不用重阴影
+        // 星M9 浮层层级：描边+高光之外补一层柔和投影（6dp）。
+        // 面板本身无 background，elevation 必须靠 outline
+        // 出影（1.8.3 只设 elevation 大概率无影）：补圆角
+        // outlineProvider 并按 outline 裁剪，内容方角不溢出
+        // 圆角面板。真机待验影的浓淡（REVIEW-183-B）。
         panel.setElevation(dp(c, 6));
+        final float panelRadiusPx = dp(c, R_BAR);
+        panel.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(),
+                        view.getHeight(), panelRadiusPx);
+            }
+        });
+        panel.setClipToOutline(true);
         if (backdrop) {
             panel.addView(new GlassBackdropView(c, R_BAR),
                     new FrameLayout.LayoutParams(
@@ -560,10 +596,20 @@ public final class Ui {
         return t;
     }
 
-    /** 小标题（字段名） */
     /**
      * 一个方形勾选框，跟整体风格一致。
      * 系统默认 CheckBox 是 Material 绿，和这里不搭，自己染个色。
+     *
+     * 全仓四处（EditActivity 邮箱/手机/QQ/微信可选字段）都在
+     * LABEL_GLASS 深衬底 pill 内，tint 必须按深衬底配
+     * （REVIEW-184 BLOCKING-1：旧未选 #4A4A58/已选深 accent()
+     * 对衬底只有 1.00–2.02:1，框被衬底吞掉）。改未选白 90%
+     * 描边、已选 accentGradTop 填充+白勾。复算（1080×2400
+     * 壁纸逐点合成+58% 衬底、全屏最差，紫曜/深海/夜色/
+     * 极简/森野）：未选描边对衬底 7.98/7.82/8.07/7.97/
+     * 7.02:1，已选白勾对填充 5.58/5.18/5.63/6.44/5.00:1，
+     * 状态图形均过 3:1；填充边界对衬底最差 1.45–1.77:1，
+     * 已选态靠白勾+标题文案辨认，不靠填充边界。
      */
     public static android.widget.CheckBox check(Context c) {
         android.widget.CheckBox cb = new android.widget.CheckBox(c);
@@ -572,7 +618,7 @@ public final class Ui {
                     {android.R.attr.state_checked},
                     {-android.R.attr.state_checked}
                 },
-                new int[]{accent(c), 0xFF4A4A58}));
+                new int[]{accentGradTop(c), TEXT_ON_BG_DIM}));
         int p = dp(c, 2);
         cb.setPadding(p, p, p, p);
         return cb;
@@ -594,8 +640,36 @@ public final class Ui {
 
     public static TextView label(Context c, String s) {
         TextView t = labelOnBg(c, s, 12f);
-        t.setPadding(dp(c, 2), dp(c, 10), 0, dp(c, 5));
+        // 星V2/V5：字段名进深玻璃 pill 衬底（同设置分区标题
+        // 做法），滚到屏高 42% 遮罩归零处也不裸压亮光晕。
+        // 上下间距改走 margin，padding 只留 pill 内边距。
+        t.setBackground(roundRectStroke(LABEL_GLASS, R_PILL,
+                GLASS_LINE_DARK, 1, c));
+        t.setPadding(dp(c, 12), dp(c, 6), dp(c, 12), dp(c, 6));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(c, 12);
+        lp.bottomMargin = dp(c, 6);
+        t.setLayoutParams(lp);
         return t;
+    }
+
+    /**
+     * 星V2/V5：滚动区气泡外白字/次级字/亮色字统一衬底。
+     * 调用前先 setPadding 定好原间距，这里叠加内边距并铺
+     * LABEL_GLASS 深玻璃（58%）+ 白描边；全屏最差复算见
+     * 类头玻璃参数注释。已带背景的控件（chip/按钮）不用。
+     */
+    public static void onBgBackdrop(View v, float radiusDp) {
+        if (v == null) return;
+        Context c = v.getContext();
+        v.setBackground(roundRectStroke(LABEL_GLASS, radiusDp,
+                GLASS_LINE_DARK, 1, c));
+        v.setPadding(v.getPaddingLeft() + dp(c, 10),
+                v.getPaddingTop() + dp(c, 6),
+                v.getPaddingRight() + dp(c, 10),
+                v.getPaddingBottom() + dp(c, 6));
     }
 
     /** U01：气泡卡/对话框内的字段标签——深字，别用白字 label() */
@@ -688,6 +762,11 @@ public final class Ui {
         e.setPadding(ph, pv, ph, pv);
         e.setMinHeight(dp(c, 48)); // U05
         e.setSingleLine(true);
+        // 星N10 加固：一处收口，全仓输入框默认不进系统
+        // Bundle 状态保存，不靠「无 id」隐含前提；日后赋 id
+        // 做无障碍绑定也不会重开明文落盘面。bindLabel 那行
+        // 保留作双保险，labelFor 绑定不受影响。
+        e.setSaveEnabled(false);
         // 本 APP 是密码管理器，自己的输入框不该被任何自动填充服务接管。
         // 不标记的话系统会在新建页弹「可密」自己的填充选项，
         // 一点就把上一条记录的密码糊进来了。
@@ -739,6 +818,7 @@ public final class Ui {
         e.setSingleLine(true);
         e.setBackground(null);
         e.setPadding(dp(c, 12), dp(c, 10), dp(c, 6), dp(c, 10));
+        e.setSaveEnabled(false); // 星N10 加固：同 input() 一处收口
         disableAutofill(e);
         row.addView(e, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -750,7 +830,7 @@ public final class Ui {
         eye.setGravity(Gravity.CENTER);
         // 之前铺的是深色兜底 SURFACE，压在白色气泡上变成一块黑，
         // 里面的紫字完全看不见。改成淡淡的白纱 + 细描边，融进气泡。
-        eye.setBackground(roundRectStroke(0x33FFFFFF, 8, 0x40FFFFFF, 1, c));
+        eye.setBackground(roundRectStroke(0x33FFFFFF, R_SMALL, 0x40FFFFFF, 1, c));
         int ph = dp(c, 10), pv = dp(c, 6);
         eye.setPadding(ph, pv, ph, pv);
         eye.setMinHeight(dp(c, 48)); eye.setMinWidth(dp(c, 56)); // U05/A05
@@ -810,8 +890,8 @@ public final class Ui {
         b.setTypeface(b.getTypeface(), android.graphics.Typeface.BOLD);
         b.setGravity(Gravity.CENTER);
         // 主按钮渐变实底 + 白描边 + 高光（玻璃语言的实心版），
-        // 渐变随背景套系（星V6）：白字顶端 5.00–6.44:1、
-        // 底端 7.88–9.87:1，五套全过 4.5:1
+        // 渐变随背景套系（星V6）：白字含高光 5.27–6.64:1，
+        // 五套全过 4.5:1
         b.setBackground(new GlassDrawable(c, accentGradTop(c),
                 accentGradBottom(c), GLASS_LINE_DARK, R_BTN));
         int pv = dp(c, 13);
@@ -825,8 +905,8 @@ public final class Ui {
     /** 次要按钮（描边） */
     public static TextView secondaryButton(Context c, String label) {
         // 次按钮压在渐变背景上（星语 V2）：旧淡白纱白字亮区最差
-        // 1.36:1。改深玻璃 58%→52% + 白描边 + 高光，白字含高光
-        // 全屏最差 4.96:1，五套全过。
+        // 1.36:1。现深玻璃 48%→42%（压暗 B 后调回）+ 白描边
+        // + 高光，白字含高光全屏 5.08–5.96:1，五套全过。
         TextView b = text(c, label, 15f, TEXT_ON_BG);
         b.setTypeface(b.getTypeface(), android.graphics.Typeface.BOLD);
         b.setGravity(Gravity.CENTER);
@@ -869,8 +949,10 @@ public final class Ui {
 
     /**
      * 危险按钮（星语 V1）：旧版深红字压近透明浅红、再压渐变暗底，
-     * 对比度 1.31–1.72:1 等于藏起来。改实底浅红 #F6E3E3 + 深红字
-     * #6B0C0C + 红描边，对比度 10.11:1 且与底下背景无关；
+     * 对比度 1.31–1.72:1 等于藏起来。改实底浅红渐变
+     * #F9E9E9→#F3DCDC + 深红字 #6B0C0C + 红描边，对比度
+     * 最差端 9.56:1（顶 10.61 / 中 10.11 / 底 9.56，含高光
+     * 复算）且与底下背景无关；
      * destructive 语义靠红字/红边/文案三重保留（主流密码管理器
      * 的浅底危险钮口径，不用满屏大红块）。
      */

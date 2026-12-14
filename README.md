@@ -4,7 +4,7 @@
 开指纹解锁时，主密码经 Android Keystore 加密后托管在本机（见下）。
 
 包名：`com.kemi.vault`
-当前版本：**1.8.3**（条目格式 v3：置顶 / 回收站 / 自定义分类随库 / 删除墓碑 / App 包名关联，液态玻璃 + 动效；星语第二批：顶部压暗遮罩、强调色随壁纸套系、列表重建保滚动与焦点、chip 交叉淡入、全库密码体检（设置「安全」首行，只读不改库））
+当前版本：**1.8.4**（条目格式 v3：置顶 / 回收站 / 自定义分类随库 / 删除墓碑 / App 包名关联，液态玻璃 + 动效；1.8.4 修复批：指纹判定异常不误清托管、编辑页字段名/提示进深玻璃衬底（五套对比度全过）、体检报告返回刷新+空库不计分、换壁纸回主页强调色跟随、弹层强调色随套系、chip/TalkBack 焦点恢复、搜索/切分类回顶、面板投影 outline、减动效健康环不扫、输入框不进 Bundle 一处收口、圆角 token 全收敛）
 
 ## 为什么是「完全本地」
 
@@ -57,7 +57,7 @@ src/com/kemi/vault/
 └── util/       域名解析等工具
 
 res/            资源（配色、图标、主题）
-test/           单元测试，529 项（纯 JVM 484 项 + 需 org.json/android.jar 的 45 项）
+test/           单元测试，548 项（纯 JVM 503 项 + 需 org.json/android.jar 的 45 项）
 ```
 
 ## 构建
@@ -174,12 +174,13 @@ bash run_tests.sh
 | PasteParserTest | 15 | 粘贴识别 + CSV 导入（表头/TOTP 列/密码空格） |
 | ExtraTest | 22 | 1.7.7 新增逻辑（搜索/合并/域名/TOTP/坏输入等） |
 | V3Test | 162 | 格式 v3：置顶/回收站/分类合并/墓碑/包名/迁移/CSV + BLOCKING 补修回归 |
-| XingyuFixTest | 48 | 星语审查补修：锁定判定/降级密钥处置/导入回滚守卫 |
+| HealthCheckTest | 17 | 全库体检判定/空库不计分/改密后重算刷新 |
+| XingyuFixTest | 50 | 星语审查补修：锁定判定/降级密钥处置/导入回滚守卫 |
 | VaultStoreTest | 25 | 原子写/.bak/大小上限/迁移后 .bak 刷新（纯 File 核心） |
 | PendingSaveTest | 11 | 待确认暂存序列化与加密链路、包名与旧格式兼容（需 org.json + android.jar） |
 | PendingTest | 34 | 二维码载荷编解码、v3 字段往返、纯备注/TOTP/手机条目（需 org.json + android.jar） |
 
-合计 **529 项**；其中纯 JVM 组 484 项、Pending 组 45 项
+合计 **548 项**；其中纯 JVM 组 503 项、Pending 组 45 项
 2026-12-14 实跑全过（Pending 组需 org.json jar 与 android.jar，
 放 `toolchain/org.json.jar` 与 `toolchain/android-35/` 后由
 run_tests.sh 一并跑，或用 ORG_JSON_JAR/ANDROID_JAR 环境变量指定）。
@@ -236,7 +237,7 @@ run_tests.sh 一并跑，或用 ORG_JSON_JAR/ANDROID_JAR 环境变量指定）�
 
 从 `release/` 里拿 APK 直接装。需要 Android 24（7.0）以上（Manifest minSdk 24；README 旧版写的 26 已更正）。
 
-注意：`release/` 里目前仍是 1.7.4 的 APK，尚未包含 1.7.5 / 1.7.6 / 1.7.7 / 1.8.0 / 1.8.1 / 1.8.2 / 1.8.3 的源码改动（本机无签名 keystore，未塞错签包）；
+注意：`release/` 里目前仍是 1.7.4 的 APK，尚未包含 1.7.5 / 1.7.6 / 1.7.7 / 1.8.0 / 1.8.1 / 1.8.2 / 1.8.3 / 1.8.4 的源码改动（本机无签名 keystore，未塞错签包）；
 新包打出后会同步到这里并更新下面的哈希。
 
 `release/` 里 1.7.4 APK 的 SHA-256（装之前可核对，确认成品没被换过）：
