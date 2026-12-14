@@ -431,7 +431,8 @@ public class UnlockActivity extends BaseActivity {
         new Thread(() -> {
             Exception err = null;
             boolean recovered = false;
-            boolean bioPurged = false;
+            int bioOutcome = com.kemi.vault.crypto.BiometricKeyPolicy.OUTCOME_KEEP;
+            boolean bioOff = true;
             try {
                 byte[] bytes = VaultStore.read(UnlockActivity.this);
                 if (bytes == null) {
@@ -472,8 +473,16 @@ public class UnlockActivity extends BaseActivity {
                 // 星语 B3：解锁成功后清历史降级托管密钥残留。
                 // 主密码解锁是主要清理时机；指纹解锁刚用过的
                 // 正常密钥判定为保留，不受影响。
-                bioPurged = com.kemi.vault.crypto.BiometricVault
-                        .purgeDegradedIfNeeded(UnlockActivity.this);
+                bioOutcome = com.kemi.vault.crypto.BiometricVault
+                        .checkDegraded(UnlockActivity.this);
+                if (bioOutcome == com.kemi.vault.crypto.BiometricKeyPolicy
+                        .OUTCOME_BLOCKED) {
+                    // 星B3：异常阻断不锁人，尝试作废托管；
+                    // 关不掉也照常进库，下次解锁再试。返回值
+                    // 接住，提示不假报已停用（REVIEW-182）
+                    bioOff = com.kemi.vault.crypto.BiometricVault
+                            .disable(UnlockActivity.this);
+                }
             } catch (Vault.WrongPasswordException e) {
                 err = e;
             } catch (Exception e) {
@@ -484,15 +493,24 @@ public class UnlockActivity extends BaseActivity {
 
             final Exception finalErr = err;
             final boolean finalRecovered = recovered;
-            final boolean finalBioPurged = bioPurged;
+            final int finalBioOutcome = bioOutcome;
+            final boolean finalBioOff = bioOff;
             runOnUiThread(() -> {
                 actionButton.setText("解锁");
                 actionButton.setEnabled(true); actionButton.setAlpha(1f); Motion.noteAlpha(actionButton, 1f); if (fingerprintButton != null) fingerprintButton.setEnabled(true);
                 if (finalErr == null) {
                     Prefs.resetUnlockFails(UnlockActivity.this);
-                    if (finalBioPurged) {
+                    if (finalBioOutcome == com.kemi.vault.crypto
+                            .BiometricKeyPolicy.OUTCOME_PURGED) {
                         android.widget.Toast.makeText(UnlockActivity.this,
                                 "旧的指纹记录不安全，已清除。需要的话在设置里重新开启指纹解锁",
+                                android.widget.Toast.LENGTH_LONG).show();
+                    } else if (finalBioOutcome == com.kemi.vault.crypto
+                            .BiometricKeyPolicy.OUTCOME_BLOCKED) {
+                        android.widget.Toast.makeText(UnlockActivity.this,
+                                finalBioOff
+                                        ? "指纹记录异常，已停用指纹解锁。需要的话在设置里重新开启"
+                                        : "指纹记录异常，请在设置里关掉指纹再重新开启",
                                 android.widget.Toast.LENGTH_LONG).show();
                     }
                     if (finalRecovered) {
@@ -541,7 +559,10 @@ public class UnlockActivity extends BaseActivity {
             return;
         }
         if (cipher == null) {
-            showError("指纹记录不见了，请输入主密码");
+            String why = com.kemi.vault.crypto.BiometricVault.getLastError();
+            showError(why != null && !why.isEmpty()
+                    ? why + "，请输入主密码"
+                    : "指纹记录不见了，请输入主密码");
             return;
         }
 
@@ -554,7 +575,11 @@ public class UnlockActivity extends BaseActivity {
                         char[] pw = com.kemi.vault.crypto.BiometricVault
                                 .loadWithCipher(UnlockActivity.this, unlocked);
                         if (pw == null) {
-                            showError("指纹记录失效了，请输入主密码");
+                            String why = com.kemi.vault.crypto
+                                    .BiometricVault.getLastError();
+                            showError(why != null && !why.isEmpty()
+                                    ? why + "，请输入主密码"
+                                    : "指纹记录失效了，请输入主密码");
                             return;
                         }
                         openVault(pw);
@@ -570,9 +595,17 @@ public class UnlockActivity extends BaseActivity {
 
     /** S4：手动用 .bak 恢复（输备份当时的密码），恢复后写回正式库且保住 .bak */
     private void recoverFromBackup() {
+        // 星N6：备份恢复与正常解锁同一套限流——旧版不查等待、
+        // 不记失败，等于绕过限流无限试备份密码
+        int wait = Prefs.unlockWaitSeconds(this);
+        if (wait > 0) {
+            showError("密码连错太多次，等 " + wait + " 秒再试");
+            return;
+        }
         String pw = pwInput.getText().toString();
         if (pw.isEmpty()) { showError("先输入备份当时的主密码，再点恢复"); return; }
         actionButton.setEnabled(false);
+        if (backupButton != null) backupButton.setEnabled(false);
         new Thread(() -> {
             Exception err = null;
             try {
@@ -588,11 +621,13 @@ public class UnlockActivity extends BaseActivity {
             final Exception fe = err;
             runOnUiThread(() -> {
                 actionButton.setEnabled(true);
+                if (backupButton != null) backupButton.setEnabled(true);
                 if (fe == null) {
                     Prefs.resetUnlockFails(this);
                     android.widget.Toast.makeText(this, "已用上次备份恢复，这是上一版的数据", android.widget.Toast.LENGTH_LONG).show();
                     goToMainCelebrating();
                 } else if (fe instanceof Vault.WrongPasswordException) {
+                    Prefs.recordUnlockFail(this); // 星N6 计入限流
                     showError("备份也打不开：密码不对，或者备份是改密之前的旧密码。");
                 } else {
                     showError("没有可用的备份，或者备份也损坏了。");

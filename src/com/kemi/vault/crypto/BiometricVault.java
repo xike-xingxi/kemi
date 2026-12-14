@@ -163,9 +163,12 @@ public final class BiometricVault {
             sb.append(" 已开启=").append(isEnabled(ctx));
             int lvl = prefs(ctx).getInt(PREF_KEY_LEVEL, 0);
             sb.append(" 建钥等级=").append(lvl == 0 ? "未知" : String.valueOf(lvl));
-            SecretKey cur = getKey();
-            if (cur != null) {
-                Boolean need = keyRequiresAuth(cur);
+            KeyLookup look = lookupKey();
+            sb.append(" 钥匙=").append(look.state == BiometricKeyPolicy.KEY_EXISTS
+                    ? "在" : look.state == BiometricKeyPolicy.KEY_ABSENT
+                    ? "不在" : "查询出错");
+            if (look.key != null) {
+                Boolean need = keyRequiresAuth(look.key);
                 sb.append(" 密钥需认证=").append(need == null ? "查不到" : String.valueOf(need));
             }
         } catch (Exception e) {
@@ -179,10 +182,34 @@ public final class BiometricVault {
         return prefs(ctx).contains(PREF_BLOB);
     }
 
-    /** 关掉：清密文 + 删密钥 */
-    public static void disable(Context ctx) {
-        prefs(ctx).edit().remove(PREF_BLOB).remove(PREF_KEY_LEVEL).apply();
-        deleteKey();
+    /**
+     * 关掉：先清密文 commit 验返回值，再删钥匙复查别名（星B3）。
+     * @return true 才算真关掉；false 时界面不许宣称已关闭，
+     *         开关按 isEnabled 真实状态回弹。
+     */
+    public static boolean disable(Context ctx) {
+        boolean cleared = clearBlob(ctx);
+        boolean gone = deleteKey();
+        if (!cleared || !gone) {
+            lastError = "指纹托管没关干净，请在设置里再关一次";
+            android.util.Log.w("KemiBio",
+                    "disable 未完全成功 cleared=" + cleared + " keyGone=" + gone);
+            return false;
+        }
+        lastError = null;
+        return true;
+    }
+
+    /** 清密文+等级记录，commit 同步落盘验返回值（星B3，不再 apply） */
+    private static boolean clearBlob(Context ctx) {
+        try {
+            return prefs(ctx).edit()
+                    .remove(PREF_BLOB).remove(PREF_KEY_LEVEL).commit();
+        } catch (Exception e) {
+            android.util.Log.w("KemiBio",
+                    "清托管密文异常: " + e.getClass().getSimpleName());
+            return false;
+        }
     }
 
     private static SharedPreferences prefs(Context ctx) {
@@ -210,9 +237,6 @@ public final class BiometricVault {
      *   4. 这时候才能 doFinal
      */
     public static Cipher prepareCipher(Context ctx) throws Exception {
-        // 先清掉可能残留的旧密钥（仅在没存密文时才会真删）
-        dropLegacyKeyIfNeeded(ctx);
-
         SecretKey key = getOrCreateKey(ctx);
         Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
         // init 只是配置，不会真正用密钥做事，所以这里不会抛
@@ -244,9 +268,18 @@ public final class BiometricVault {
             System.arraycopy(iv, 0, blob, 0, iv.length);
             System.arraycopy(ct, 0, blob, iv.length, ct.length);
 
-            prefs(ctx).edit()
-                    .putString(PREF_BLOB, Base64.encodeToString(blob, Base64.NO_WRAP))
-                    .apply();
+            // 星B3：blob 与建钥等级同一次 edit commit 验返回值，
+            // 不留「以为开好了、重启就没了」的假象；记不上就
+            // 清掉内存态并报失败。
+            SharedPreferences.Editor ed = prefs(ctx).edit()
+                    .putString(PREF_BLOB, Base64.encodeToString(blob, Base64.NO_WRAP));
+            int lvl = prefs(ctx).getInt(PREF_KEY_LEVEL, 0);
+            if (lvl > 0) ed.putInt(PREF_KEY_LEVEL, lvl);
+            if (!ed.commit()) {
+                clearBlob(ctx);
+                lastError = "指纹记录没存上，再试一次";
+                return false;
+            }
             lastError = null;
             return true;
         } catch (Exception e) {
@@ -257,47 +290,68 @@ public final class BiometricVault {
     }
 
     /**
-     * 星语 B3：清理历史降级/来历不明的托管密钥。
+     * 星B3 fail-closed：日常路径先过三态判定再决定能不能用钥匙。
      *
-     * 以前「不绑认证」的历史密钥只在重新开启指纹
-     * （prepareCipher→getOrCreateKey）时才作废，日常解锁的
-     * prepareDecryptCipher 直接拿来解密——存量用户不重开指纹，
-     * 降级密钥+托管密文一直生效，绕过指纹就能解出主密码。
-     * 现在日常路径先过 BiometricKeyPolicy 判定（口径见该类），
-     * 该作废的删密钥+清密文，逼回主密码解锁、重开指纹时重建；
-     * 查实绑认证的、或记过建钥等级的正常密钥原样保留，
-     * 日常指纹解锁不受影响。
-     *
-     * 调用点：prepareDecryptCipher（用钥匙之前）、主密码/指纹
-     * 解锁成功之后（UnlockActivity 兜底清残留）。
-     *
-     * @return true 表示刚清掉了一份降级/失效托管，界面应提示
-     *         用户去设置里重新开启指纹
+     *   OUTCOME_KEEP    查实可信，照常指纹；
+     *   OUTCOME_PURGED  降级/来历不明/钥匙没了，已作废清理，
+     *                   本次无指纹可用，提示重开；
+     *   OUTCOME_BLOCKED 判定/清理异常——拒绝本次指纹回退
+     *                   主密码，钥匙密文都不动，下次重试自愈。
+     *                   正常指纹不误清，降级钥匙也不再被用一次
+     *                   （旧版清理异常被吞后照常解密，是残留本体）。
      */
-    public static boolean purgeDegradedIfNeeded(Context ctx) {
+    public static int checkDegraded(Context ctx) {
         try {
             boolean hasBlob = prefs(ctx).contains(PREF_BLOB);
-            SecretKey key = getKey();
+            KeyLookup look = lookupKey();
             int action = BiometricKeyPolicy.decide(
-                    hasBlob, key != null,
-                    key == null ? null : keyRequiresAuth(key),
+                    hasBlob, look.state,
+                    look.key == null ? null : keyRequiresAuth(look.key),
                     prefs(ctx).contains(PREF_KEY_LEVEL));
-            if (action == BiometricKeyPolicy.KEEP) return false;
-            if (action == BiometricKeyPolicy.PURGE_KEY_AND_BLOB) {
-                android.util.Log.w("KemiBio",
-                        "发现不绑认证或来历不明的历史密钥，作废清理");
-                deleteKey();
+            if (action == BiometricKeyPolicy.BLOCKED) {
+                lastError = "指纹记录暂时查不了，先用主密码解锁";
+                android.util.Log.w("KemiBio", "钥匙查询出错，本次拒绝指纹");
+                return BiometricKeyPolicy.OUTCOME_BLOCKED;
             }
-            prefs(ctx).edit().remove(PREF_BLOB)
-                    .remove(PREF_KEY_LEVEL).apply();
-            lastError = "指纹记录已失效，请在设置里重新开启指纹解锁";
-            return true;
+            if (action == BiometricKeyPolicy.KEEP) {
+                return BiometricKeyPolicy.OUTCOME_KEEP;
+            }
+            android.util.Log.w("KemiBio",
+                    "发现不绑认证/来历不明/失效的托管，作废清理 action=" + action);
+            final boolean[] keyGone = {true};
+            int outcome = BiometricKeyPolicy.executePurge(action,
+                    new BiometricKeyPolicy.PurgeOps() {
+                        @Override public boolean clearBlob() {
+                            return BiometricVault.clearBlob(ctx);
+                        }
+                        @Override public boolean deleteKey() {
+                            keyGone[0] = BiometricVault.deleteKey();
+                            return keyGone[0];
+                        }
+                    });
+            if (outcome == BiometricKeyPolicy.OUTCOME_PURGED) {
+                if (!keyGone[0]) {
+                    android.util.Log.w("KemiBio",
+                            "密文已清但钥匙没删掉（孤儿钥匙无密文可解，重开时覆盖）");
+                }
+                lastError = "指纹记录已失效，请在设置里重新开启指纹解锁";
+            } else {
+                lastError = "指纹记录异常，先用主密码解锁，再到设置里关掉重开";
+                android.util.Log.w("KemiBio", "清理未完成，本次拒绝指纹");
+            }
+            return outcome;
         } catch (Exception e) {
-            // 清理失败不许拖垮解锁本身；下次解锁/用钥匙时再清
+            // 判定过程任何异常都阻断本次指纹，不放行、不作废
+            lastError = "指纹记录暂时查不了，先用主密码解锁";
             android.util.Log.w("KemiBio", "清理降级密钥异常: "
                     + e.getClass().getSimpleName());
-            return false;
+            return BiometricKeyPolicy.OUTCOME_BLOCKED;
         }
+    }
+
+    /** 旧签名兼容：true 表示刚清掉一份降级/失效托管 */
+    public static boolean purgeDegradedIfNeeded(Context ctx) {
+        return checkDegraded(ctx) == BiometricKeyPolicy.OUTCOME_PURGED;
     }
 
     /**
@@ -305,15 +359,20 @@ public final class BiometricVault {
      * 用钥匙之前先清降级残留（B3）：降级密钥绝不许再解一次。
      */
     public static Cipher prepareDecryptCipher(Context ctx) throws Exception {
-        purgeDegradedIfNeeded(ctx);
+        // 星B3：非 KEEP 一律不给 Cipher（PURGED 已清、BLOCKED
+        // 异常阻断），界面走现有「请输入主密码」分支
+        if (checkDegraded(ctx) != BiometricKeyPolicy.OUTCOME_KEEP) {
+            return null;
+        }
         String b64 = prefs(ctx).getString(PREF_BLOB, null);
         if (b64 == null) return null;
         byte[] blob = Base64.decode(b64, Base64.NO_WRAP);
         if (blob.length <= 12) return null;
 
         byte[] iv = Arrays.copyOfRange(blob, 0, 12);
-        SecretKey key = getKey();
-        if (key == null) return null;
+        KeyLookup look = lookupKey();
+        if (look.key == null) return null;
+        SecretKey key = look.key;
 
         Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
         c.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, iv));
@@ -325,6 +384,11 @@ public final class BiometricVault {
      */
     public static char[] loadWithCipher(Context ctx, Cipher c) {
         if (c == null) return null;
+        // 星B3：doFinal 前再过一遍三态判定，堵 prepare 与
+        // load 之间状态变化/清理失败放行
+        if (checkDegraded(ctx) != BiometricKeyPolicy.OUTCOME_KEEP) {
+            return null;
+        }
         try {
             byte[] blob = Base64.decode(
                     prefs(ctx).getString(PREF_BLOB, ""), Base64.NO_WRAP);
@@ -346,27 +410,6 @@ public final class BiometricVault {
             lastError = describe(e);
             android.util.Log.e("KemiBio", "loadWithCipher 失败: " + lastError, e);
             return null;
-        }
-    }
-
-    /**
-     * 清掉老版本按「10 秒有效期」模式建的密钥。
-     *
-     * **只有没存密文的时候才能删**。
-     * 一旦存了密文，密钥就是那串密文唯一的钥匙，删了等于把用户的主密码永久丢掉。
-     * 所以判断条件必须是「没有 PREF_BLOB」。
-     */
-    private static void dropLegacyKeyIfNeeded(Context ctx) {
-        try {
-            if (prefs(ctx).contains(PREF_BLOB)) {
-                // 有密文，说明这是正常在用的密钥，绝不能动
-                return;
-            }
-            if (getKey() != null) {
-                // 没密文但有密钥 —— 是旧的或上次没走完的残留，删掉重建
-                deleteKey();
-            }
-        } catch (Exception ignored) {
         }
     }
 
@@ -393,14 +436,33 @@ public final class BiometricVault {
 
     // ---------------- Keystore ----------------
 
-    private static SecretKey getKey() {
+    /** 钥匙查询结果三态（星B3）：出错与不存在严格区分 */
+    private static final class KeyLookup {
+        final int state;
+        final SecretKey key;
+        KeyLookup(int state, SecretKey key) {
+            this.state = state;
+            this.key = key;
+        }
+    }
+
+    private static KeyLookup lookupKey() {
         try {
             KeyStore ks = KeyStore.getInstance(KEYSTORE);
             ks.load(null);
+            if (!ks.containsAlias(KEY_ALIAS)) {
+                return new KeyLookup(BiometricKeyPolicy.KEY_ABSENT, null);
+            }
             java.security.Key k = ks.getKey(KEY_ALIAS, null);
-            return (k instanceof SecretKey) ? (SecretKey) k : null;
+            if (k instanceof SecretKey) {
+                return new KeyLookup(BiometricKeyPolicy.KEY_EXISTS, (SecretKey) k);
+            }
+            android.util.Log.w("KemiBio", "别名在但取不到 SecretKey，按查询出错处理");
+            return new KeyLookup(BiometricKeyPolicy.KEY_ERROR, null);
         } catch (Exception e) {
-            return null;
+            android.util.Log.w("KemiBio",
+                    "钥匙查询异常: " + e.getClass().getSimpleName());
+            return new KeyLookup(BiometricKeyPolicy.KEY_ERROR, null);
         }
     }
 
@@ -415,6 +477,11 @@ public final class BiometricVault {
      * BiometricKeyPolicy 按建钥等级记录判定，不再无条件保留。
      */
     private static Boolean keyRequiresAuth(SecretKey key) {
+        if (KeyFactoryHolder.FACTORY == null) {
+            // 工厂整体坏掉与单机 KeyInfo 不全分开记日志（星B3 第6格）
+            android.util.Log.w("KemiBio", "KeyFactory 不可用，查不了密钥认证属性");
+            return null;
+        }
         try {
             java.security.spec.KeySpec spec = KeyFactoryHolder.FACTORY
                     .getKeySpec(key, android.security.keystore.KeyInfo.class);
@@ -440,24 +507,42 @@ public final class BiometricVault {
     }
 
     private static SecretKey getOrCreateKey(Context ctx) throws Exception {
-        SecretKey existing = getKey();
-        if (existing != null) {
-            // 与日常解锁同一套判定（BiometricKeyPolicy）：查实
-            // 不绑认证、或查不到且没记过建钥等级（来历不明），
-            // 删钥+清密文后重建；继续留着等于指纹解锁只有壳、
-            // 没有锁。查不到但记过等级的是现有绑认证路径建的，
-            // 保留复用，不反复清。
+        KeyLookup look = lookupKey();
+        if (look.state == BiometricKeyPolicy.KEY_ERROR) {
+            // 星B3：状态不明不许复用旧钥匙加密新 blob，拒绝开启
+            lastError = "指纹记录暂时查不了，先用主密码解锁";
+            throw new Exception(lastError);
+        }
+        if (look.key != null) {
+            // 与日常解锁同一套三态判定：查实不绑认证、或查不到
+            // 且没记过建钥等级（来历不明），清密文+删钥后重建；
+            // 查不到但记过等级的是现有绑认证路径建的，保留复用。
             int action = BiometricKeyPolicy.decide(
-                    prefs(ctx).contains(PREF_BLOB), true,
-                    keyRequiresAuth(existing),
+                    prefs(ctx).contains(PREF_BLOB), look.state,
+                    keyRequiresAuth(look.key),
                     prefs(ctx).contains(PREF_KEY_LEVEL));
-            if (action == BiometricKeyPolicy.PURGE_KEY_AND_BLOB) {
-                android.util.Log.w("KemiBio", "发现不绑认证或来历不明的历史密钥，作废重建");
-                deleteKey();
-                prefs(ctx).edit().remove(PREF_BLOB).remove(PREF_KEY_LEVEL).apply();
-            } else {
-                return existing;
+            if (action == BiometricKeyPolicy.KEEP) {
+                return look.key;
             }
+            if (action == BiometricKeyPolicy.BLOCKED) {
+                lastError = "指纹记录暂时查不了，先用主密码解锁";
+                throw new Exception(lastError);
+            }
+            android.util.Log.w("KemiBio", "发现不绑认证或来历不明的历史密钥，作废重建");
+            int outcome = BiometricKeyPolicy.executePurge(action,
+                    new BiometricKeyPolicy.PurgeOps() {
+                        @Override public boolean clearBlob() {
+                            return BiometricVault.clearBlob(ctx);
+                        }
+                        @Override public boolean deleteKey() {
+                            return BiometricVault.deleteKey();
+                        }
+                    });
+            if (outcome != BiometricKeyPolicy.OUTCOME_PURGED) {
+                lastError = "旧指纹记录清不掉，先在设置里关掉指纹再重开";
+                throw new Exception(lastError);
+            }
+            // 删钥失败时下面生成同别名覆盖，孤儿钥匙无密文可解
         }
 
         // 逐级尝试建钥。厂商的 Keystore 实现差异很大，
@@ -465,44 +550,38 @@ public final class BiometricVault {
         // 每一步都记下结果，全失败时能给出一句话原因。
         // 注意：**不再有「不绑认证」的兜底级**——建不出要认证的密钥，
         // 就明确告诉用户这台机用不了指纹，而不是静默降级。
+        // 星B3：每级建完立刻复查绑认证 + 等级 commit 验返回值，
+        // 任一不过删新钥匙换下一级，防厂商静默降级/等级丢失误清。
         StringBuilder tried = new StringBuilder();
-
-        // 1) 现代写法：限时长 + 强生物识别
-        try {
-            SecretKey k = generate(AUTH_VALID_SECONDS, KeyProperties.AUTH_BIOMETRIC_STRONG, -1);
-            prefs(ctx).edit().putInt(PREF_KEY_LEVEL, 1).apply();
-            return k;
-        } catch (Exception e) {
-            tried.append("\n1:").append(describe(e));
-        }
-
-        // 2) 现代写法：允许设备密码兜底
-        try {
-            SecretKey k = generate(AUTH_VALID_SECONDS,
-                    KeyProperties.AUTH_BIOMETRIC_STRONG
-                            | KeyProperties.AUTH_DEVICE_CREDENTIAL, -1);
-            prefs(ctx).edit().putInt(PREF_KEY_LEVEL, 2).apply();
-            return k;
-        } catch (Exception e) {
-            tried.append("\n2:").append(describe(e));
-        }
-
-        // 3) 老写法：setUserAuthenticationValidityDurationSeconds
-        try {
-            SecretKey k = generateLegacy(AUTH_VALID_SECONDS, -1);
-            prefs(ctx).edit().putInt(PREF_KEY_LEVEL, 3).apply();
-            return k;
-        } catch (Exception e) {
-            tried.append("\n3:").append(describe(e));
-        }
-
-        // 4) 最宽：每次用都要重新验证（时长 0），老写法
-        try {
-            SecretKey k = generateLegacy(-1, -1);
-            prefs(ctx).edit().putInt(PREF_KEY_LEVEL, 4).apply();
-            return k;
-        } catch (Exception e) {
-            tried.append("\n4:").append(describe(e));
+        int[] levels = {1, 2, 3, 4};
+        for (int level : levels) {
+            try {
+                SecretKey k;
+                if (level == 1) {
+                    k = generate(AUTH_VALID_SECONDS,
+                            KeyProperties.AUTH_BIOMETRIC_STRONG, -1);
+                } else if (level == 2) {
+                    k = generate(AUTH_VALID_SECONDS,
+                            KeyProperties.AUTH_BIOMETRIC_STRONG
+                                    | KeyProperties.AUTH_DEVICE_CREDENTIAL, -1);
+                } else if (level == 3) {
+                    k = generateLegacy(AUTH_VALID_SECONDS, -1);
+                } else {
+                    k = generateLegacy(-1, -1);
+                }
+                Boolean need = keyRequiresAuth(k);
+                if (need != null && !need) {
+                    deleteKey();
+                    throw new Exception("建出的钥匙不绑认证，已作废");
+                }
+                if (!prefs(ctx).edit().putInt(PREF_KEY_LEVEL, level).commit()) {
+                    deleteKey();
+                    throw new Exception("建钥等级没记上，已作废新钥匙");
+                }
+                return k;
+            } catch (Exception e) {
+                tried.append("\n").append(level).append(":").append(describe(e));
+            }
         }
 
         lastError = tried.toString().trim();
@@ -553,12 +632,17 @@ public final class BiometricVault {
         return kg.generateKey();
     }
 
-    private static void deleteKey() {
+    /** 删钥匙并复查别名已消失（星B3），成功/本来就没有返回 true */
+    private static boolean deleteKey() {
         try {
             KeyStore ks = KeyStore.getInstance(KEYSTORE);
             ks.load(null);
             if (ks.containsAlias(KEY_ALIAS)) ks.deleteEntry(KEY_ALIAS);
-        } catch (Exception ignored) {
+            return !ks.containsAlias(KEY_ALIAS);
+        } catch (Exception e) {
+            android.util.Log.w("KemiBio",
+                    "删钥匙异常: " + e.getClass().getSimpleName());
+            return false;
         }
     }
 

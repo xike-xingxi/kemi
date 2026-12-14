@@ -76,6 +76,7 @@ public class V3Test {
         testBlockingReplaceOldBackup();
         testUnknownCategoryAndDedupe();
         testBlockingDiskMigrationFlags();
+        test182Edges();
 
         System.out.println();
         System.out.println("===== 通过 " + passed + " / 失败 " + failed + " =====");
@@ -907,5 +908,29 @@ public class V3Test {
         cur.markPersistedAsV3();
         check("B-3R 刷新成功双标志全清", !cur.isCategoryImportPending()
                 && !cur.isDiskMigrationPending());
+    }
+
+    // ---------------- 1.8.2 边角（星N22/N25/T9）----------------
+
+    static void test182Edges() throws Exception {
+        System.out.println("== 1.8.2 边角 ==");
+        // 星N22：空 id 条目读入补 UUID，不成影子
+        com.kemi.vault.data.VaultData d = new com.kemi.vault.data.VaultData();
+        Entry noId = mk("无号条目", NOW);
+        noId.id = "";
+        d.entries.add(noId);
+        com.kemi.vault.data.VaultData back =
+                com.kemi.vault.data.VaultData.deserialize(com.kemi.vault.data.VaultData.serialize(d));
+        check("N22 空id读入补号", back.entries.size() == 1
+                && back.entries.get(0).id != null
+                && !back.entries.get(0).id.isEmpty());
+        // 星N25：搜索缓存可清、预拆词 AND
+        Entry e = mk("GitHub 账号", NOW);
+        e.username = "octocat";
+        check("N25 预拆词命中", e.matchesWords(Entry.splitQuery("github octo")));
+        check("N25 预拆词不命中", !e.matchesWords(Entry.splitQuery("github gitlab")));
+        e.searchHaystack();
+        e.clearSearchCache();
+        check("N25 清缓存后仍可搜", e.matchesQuery("octocat"));
     }
 }

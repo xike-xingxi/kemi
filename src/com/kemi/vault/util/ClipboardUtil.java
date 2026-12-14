@@ -23,6 +23,36 @@ public final class ClipboardUtil {
     private ClipboardUtil() {
     }
 
+    /** 待清文本（星N8）：锁库时主动清，不只靠定时 Handler */
+    private static volatile String pendingClear;
+    /** 代次（REVIEW-182）：旧定时器不提前清新复制的内容 */
+    private static volatile int generation = 0;
+
+    /**
+     * 锁库时调用：剪贴板里还是我们放的那份就立刻清。
+     * 进程被杀时 Handler 不跑、这份引用也丢——那是系统层
+     * 残留，README 已注明限制。用户关了自动清空则不记、
+     * 不清，尊重设置。
+     */
+    public static void clearIfOurs(Context ctx) {
+        generation++; // 作废所有已排的旧定时器
+        String ours = pendingClear;
+        pendingClear = null;
+        if (ctx == null || ours == null) return;
+        try {
+            ClipboardManager cm = (ClipboardManager)
+                    ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null || !cm.hasPrimaryClip()) return;
+            ClipData clip = cm.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) return;
+            CharSequence cur = clip.getItemAt(0).coerceToText(ctx);
+            if (cur != null && ours.contentEquals(cur)) {
+                cm.setPrimaryClip(ClipData.newPlainText("", ""));
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     /** 复制文本，并按用户设置安排定时清理 */
     public static void copy(Context ctx, String label, String text) {
         if (ctx == null || text == null) return;
@@ -41,23 +71,13 @@ public final class ClipboardUtil {
 
     private static void scheduleClear(Context ctx, final String copied) {
         if (!Prefs.isClipboardClearEnabled(ctx)) return;
+        pendingClear = copied;
+        final int gen = ++generation;
         int sec = Prefs.getClipboardClearSeconds(ctx);
         final Context app = ctx.getApplicationContext();
         new Handler(Looper.getMainLooper()).postDelayed(() -> {
-            try {
-                ClipboardManager cm = (ClipboardManager)
-                        app.getSystemService(Context.CLIPBOARD_SERVICE);
-                if (cm == null || !cm.hasPrimaryClip()) return;
-                ClipData clip = cm.getPrimaryClip();
-                if (clip == null || clip.getItemCount() == 0) return;
-                CharSequence cur = clip.getItemAt(0).coerceToText(app);
-                // 还是我们放的那份才清；用户新复制的内容不许碰
-                if (cur != null && copied.contentEquals(cur)) {
-                    cm.setPrimaryClip(ClipData.newPlainText("", ""));
-                }
-            } catch (Exception ignored) {
-                // 剪贴板读不到就算了，别因为清理失败崩掉页面
-            }
+            // 期间又复制了新内容（代次变了），旧定时器不许清
+            if (gen == generation) clearIfOurs(app);
         }, sec * 1000L);
     }
 }

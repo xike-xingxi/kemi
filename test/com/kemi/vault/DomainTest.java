@@ -83,6 +83,31 @@ public class DomainTest {
         // 空输入不弹
         ok("空输入不弹历史", DomainUtil.suggestFromKnown("", known, null, 4).isEmpty());
 
+        // ---- 1.8.2 星N9/N12 ----
+        ok("userinfo 不污染归组", "example.com:8443".equals(
+                DomainUtil.rootDomain("https://user:secret@www.example.com:8443/x")));
+        ok("共享托管取租户域", "alice.github.io".equals(
+                DomainUtil.rootDomain("https://alice.github.io/blog")));
+        ok("azurewebsites 取租户域", "bob.azurewebsites.net".equals(
+                DomainUtil.rootDomain("https://bob.azurewebsites.net/")));
+        ok("me.uk 二级后缀", "example.me.uk".equals(
+                DomainUtil.rootDomain("https://www.example.me.uk/")));
+        ok("尾点归一", "example.com".equals(
+                DomainUtil.rootDomain("example.com.")));
+        ok("坏端口拒绝", DomainUtil.rootDomain("https://example.com:abc/").isEmpty());
+        ok("掩码 userinfo", DomainUtil.maskUserinfo(
+                "https://user:secret@example.com/").contains("***@example.com")
+                && !DomainUtil.maskUserinfo(
+                "https://user:secret@example.com/").contains("secret"));
+        ok("http 白名单", DomainUtil.isHttpUrl("https://example.com")
+                && DomainUtil.isHttpUrl("example.com")
+                && !DomainUtil.isHttpUrl("intent://x")
+                && !DomainUtil.isHttpUrl("javascript:alert(1)"));
+        ok("双边端口不同不互填", !DomainUtil.siteMatches("example.com:8443",
+                Arrays.asList("https://example.com:9443/")));
+        ok("单边端口仍命中", DomainUtil.siteMatches("example.com:8443",
+                Arrays.asList("https://example.com/")));
+
         System.out.println("===== 通过 " + pass + " / 失败 " + fail + " =====");
         if (fail > 0) System.exit(1);
     }

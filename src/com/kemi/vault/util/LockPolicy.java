@@ -43,6 +43,30 @@ public final class LockPolicy {
      * 此刻能不能把明文交出去（Autofill 回填的最后一道闸）：
      * 库得开着，且离开线、闲置线都没到期。
      */
+    /**
+     * 解锁失败限流等待秒数（星T6 纯函数，Prefs 委托）：
+     * 连错 5 次起 2/4/8…递增，上限 60 秒。
+     */
+    public static int unlockWaitSeconds(int failCount, long elapsedSec) {
+        if (failCount < 5) return 0;
+        int wait = 1 << Math.min(failCount - 4, 6);
+        if (wait > 60) wait = 60;
+        long left = wait - elapsedSec;
+        return left > 0 ? (int) left : 0;
+    }
+
+    /**
+     * 老 autoLockSeconds -> 验证时机档位（星T6 纯函数）：
+     * 返回值与 Prefs.REAUTH_* 常量同值（0每次/1=30s/2=1m/
+     * 3=5m/4仅重启/5从不），Prefs 委托本函数。
+     */
+    public static int reauthModeFromLegacySeconds(int oldSeconds) {
+        if (oldSeconds <= 0) return 5;
+        if (oldSeconds <= 30) return 1;
+        if (oldSeconds <= 60) return 2;
+        return 3;
+    }
+
     public static boolean canFill(boolean hasVault,
                                   int delaySeconds,
                                   long backgroundedAtMs,

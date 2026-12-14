@@ -87,6 +87,34 @@ public class GenTest {
         check("非法密钥被拒", !Totp.isValidSecret("!!!!"));
         check("太短密钥被拒", !Totp.isValidSecret("AB"));
 
+        // ---- 1.8.2 星N23 强度不刷满 ----
+        check("重复串不高分", PasswordGenerator.strength("aaaaaaaaaaaaaaaaaaaa") < 30);
+        check("周期重复不高分", PasswordGenerator.strength("abcabcabcabcabcabc") < 60);
+        check("数字序列不高分", PasswordGenerator.strength("12345678901234567890") < 60);
+        check("键盘序列不高分", PasswordGenerator.strength("qwertyuiopqwertyuiop") < 60);
+        check("短语按词数估不虚高不压死",
+                PasswordGenerator.strength("correct-horse-battery-staple") >= 40
+                && PasswordGenerator.strength("correct-horse-battery-staple") < 100);
+        check("真随机仍高分", PasswordGenerator.strength("Xk9#mQ2$vL8!pR4&zW7@") >= 80);
+
+        // ---- 1.8.2 BLOCKING：已存长度往返不丢 ----
+        check("默认20位滑条定位", PasswordGenerator.genProgressForLength(20) == 12
+                && PasswordGenerator.genLengthForProgress(12) == 20);
+        boolean roundtrip = true;
+        for (int len = 8; len <= 52; len++) {
+            if (PasswordGenerator.genLengthForProgress(
+                    PasswordGenerator.genProgressForLength(len)) != len) {
+                roundtrip = false;
+            }
+        }
+        check("长度8-52全往返", roundtrip);
+        check("长度钳制", PasswordGenerator.clampGenLength(1) == 8
+                && PasswordGenerator.clampGenLength(999) == 52);
+        check("词数滑条往返", PasswordGenerator.genWordsForProgress(
+                PasswordGenerator.genProgressForWords(6)) == 6
+                && PasswordGenerator.genProgressForWords(4) == 0
+                && PasswordGenerator.genProgressForWords(8) == 44);
+
         System.out.println();
         System.out.println("===== 通过 " + passed + " / 失败 " + failed + " =====");
         if (failed > 0) System.exit(1);

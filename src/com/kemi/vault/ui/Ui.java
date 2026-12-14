@@ -631,8 +631,9 @@ public final class Ui {
     public static EditText input(Context c, String hint) {
         EditText e = new EditText(c);
         e.setHint(hint);
-        // 星A4：填了内容后 hint 不再显示，描述兜底字段名（labelFor 另行绑定）
-        if (hint != null && !hint.isEmpty()) e.setContentDescription(hint);
+        // REVIEW-181：不设 contentDescription(hint)——它会抢占
+        // labelFor 绑定、读屏重复读。字段名靠 bindLabel 的
+        // labelFor，无标签的框由调用方显式 setContentDescription。
         e.setHintTextColor(HINT);
         e.setTextColor(TEXT);
         e.setTextSize(15f);

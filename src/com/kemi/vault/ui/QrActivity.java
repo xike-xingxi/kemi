@@ -121,24 +121,41 @@ public class QrActivity extends BaseActivity {
         qrCard.setGravity(Gravity.CENTER);
 
         ImageView iv = new ImageView(this);
-        try {
-            boolean[][] modules = QrEncoder.encode(payload);
-            // U11：小屏/分屏不溢出
-            int screenWdp = (int) (getResources().getDisplayMetrics().widthPixels
-                    / getResources().getDisplayMetrics().density);
-            int qrDp = Math.min(QR_SIZE_DP, Math.max(160, screenWdp - 64));
-            int sizePx = Ui.dp(this, qrDp);
-            Bitmap bmp = renderQr(modules, sizePx);
-            iv.setImageBitmap(bmp);
-            int dim = sizePx;
-            iv.setContentDescription("「" + title + "」的二维码");
-            qrCard.addView(iv, new LinearLayout.LayoutParams(dim, dim));
-        } catch (Exception ex) {
-            // 内容太长放不进二维码
-            TextView err = Ui.text(this,
-                "这条内容太长，塞不进一个二维码。\n改用「导出加密库」整个传吧。", 13f, Ui.DANGER);
-            err.setGravity(Gravity.CENTER);
-            qrCard.addView(err);
+        // U11：小屏/分屏不溢出
+        int screenWdp = (int) (getResources().getDisplayMetrics().widthPixels
+                / getResources().getDisplayMetrics().density);
+        int qrDp = Math.min(QR_SIZE_DP, Math.max(160, screenWdp - 64));
+        final int sizePx = Ui.dp(this, qrDp);
+        iv.setContentDescription("「" + title + "」的二维码");
+        qrCard.addView(iv, new LinearLayout.LayoutParams(sizePx, sizePx));
+        TextView qrStatus = Ui.text(this, "正在生成二维码…", 13f, Ui.TEXT_DIM);
+        qrStatus.setGravity(Gravity.CENTER);
+        qrCard.addView(qrStatus);
+        if (payload == null) {
+            // 星N21：编码失败显式报错，不画空码
+            qrStatus.setText("这条记录编码失败，没法生成二维码。改用「导出加密库」整个传吧。");
+            qrStatus.setTextColor(Ui.DANGER);
+        } else {
+            // 星P4：编码+渲染移后台线程，主线程只占位
+            new Thread(() -> {
+                Bitmap bmp = null;
+                try {
+                    boolean[][] modules = QrEncoder.encode(payload);
+                    bmp = renderQr(modules, sizePx);
+                } catch (Exception ignored) {
+                }
+                final Bitmap fBmp = bmp;
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    if (fBmp != null) {
+                        iv.setImageBitmap(fBmp);
+                        qrStatus.setVisibility(android.view.View.GONE);
+                    } else {
+                        qrStatus.setText("这条内容太长，塞不进一个二维码。\n改用「导出加密库」整个传吧。");
+                        qrStatus.setTextColor(Ui.DANGER);
+                    }
+                });
+            }).start();
         }
 
         int qrCardWidth = ViewGroup.LayoutParams.WRAP_CONTENT;
@@ -164,6 +181,11 @@ public class QrActivity extends BaseActivity {
         TextView copyText = Ui.secondaryButton(this, "复制文字（粘到新设备导入）");
         Ui.pressable(copyText);
         copyText.setOnClickListener(x -> {
+            if (payload == null) {
+                Toast.makeText(this, "编码失败，没有可复制的内容",
+                        Toast.LENGTH_SHORT).show();
+                return;
+            }
             // 走 ClipboardUtil：这份内容含明文密码，到期自动清
             com.kemi.vault.util.ClipboardUtil.copy(this, "可密记录", payload);
             Toast.makeText(this, "已复制，粘到新设备的「导入」里",

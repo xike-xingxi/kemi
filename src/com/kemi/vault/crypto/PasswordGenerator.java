@@ -170,6 +170,10 @@ public final class PasswordGenerator {
         if (space == 0) return 0;
 
         double bits = len * (Math.log(space) / Math.log(2));
+        // 星N23：重复/序列不能刷满。有效熵按「去重后字符数」与
+        // 模式惩罚折算：aaaa…、abcabc…、1234…、qwerty… 这类
+        // 长度再长也可预测，旧算法给满分会误导主密码把关。
+        bits = Math.min(bits, effectiveBits(password, space));
         // 位数映射到 0~100，80 位就算很强
         int score = (int) Math.min(100, Math.round(bits / 80.0 * 100));
 
@@ -181,6 +185,66 @@ public final class PasswordGenerator {
         return Math.max(0, Math.min(100, score));
     }
 
+    /**
+     * 有效熵估算（星N23）：基础熵扣掉重复字符、连续序列、
+     * 键盘序列、整串周期重复的折扣。短语（多词）按词数估：
+     * 每词约 11 bit（词表量级）+ 分隔/数字少量加成，不按
+     * 字符空间虚高、也不因只有小写被压死。
+     */
+    static double effectiveBits(String p, int space) {
+        int len = p.length();
+        double perChar = Math.log(Math.max(2, space)) / Math.log(2);
+        // 短语：3 个以上纯字母词（分隔符 - _ 空格 .）
+        String[] words = p.split("[-_ .]+");
+        int alphaWords = 0;
+        for (String w : words) {
+            if (w.length() >= 3 && w.matches("[A-Za-z]+")) alphaWords++;
+        }
+        if (alphaWords >= 3 && alphaWords == words.length) {
+            java.util.Set<String> uniq = new java.util.HashSet<>();
+            for (String w : words) uniq.add(w.toLowerCase(java.util.Locale.ROOT));
+            return uniq.size() * 11.0 + (words.length - uniq.size()) * 2.0;
+        }
+        java.util.Set<Character> uniq = new java.util.HashSet<>();
+        for (int i = 0; i < len; i++) uniq.add(p.charAt(i));
+        double bits = len * perChar;
+        // 去重折扣：不同字符越少，每位信息越少
+        double uniqRatio = uniq.size() / (double) Math.min(len, space);
+        bits *= 0.35 + 0.65 * Math.min(1.0, uniqRatio * 1.6);
+        // 同字符连排
+        int run = 1;
+        for (int i = 1; i < len; i++) {
+            if (p.charAt(i) == p.charAt(i - 1)) { run++; bits -= perChar * 0.8; }
+            else run = 1;
+        }
+        // 升/降序列与键盘行序列
+        String low = p.toLowerCase(java.util.Locale.ROOT);
+        String[] rows = {"0123456789", "abcdefghijklmnopqrstuvwxyz",
+                "qwertyuiop", "asdfghjkl", "zxcvbnm"};
+        for (int i = 0; i + 2 < len; i++) {
+            String tri = low.substring(i, i + 3);
+            for (String row : rows) {
+                if (row.contains(tri)
+                        || row.contains(new StringBuilder(tri).reverse().toString())) {
+                    bits -= perChar * 1.2;
+                    break;
+                }
+            }
+        }
+        // 整串小周期重复（abcabcabc / ababab）
+        for (int period = 1; period <= len / 2; period++) {
+            boolean rep = true;
+            for (int i = period; i < len; i++) {
+                if (p.charAt(i) != p.charAt(i - period)) { rep = false; break; }
+            }
+            if (rep) {
+                bits = Math.min(bits, period * perChar + 4);
+                break;
+            }
+        }
+        return Math.max(0, bits);
+    }
+
     /** 极度常用的弱密码，命中就判死 */
     private static boolean isCommonWeak(String p) {
         String low = p.toLowerCase(java.util.Locale.ROOT);
@@ -188,10 +252,42 @@ public final class PasswordGenerator {
             "123456", "password", "12345678", "qwerty", "abc123", "111111",
             "123456789", "1234567890", "admin", "letmein", "welcome", "monkey",
             "888888", "666666", "000000", "1qaz2wsx", "qwe123", "aaa111",
+            "123123", "11111111", "password1", "qwerty123", "abc1234",
+            "iloveyou", "sunshine", "football", "baseball", "dragon",
+            "master", "shadow", "superman", "trustno1", "starwars",
         };
         for (String b : bad) {
             if (low.equals(b) || low.startsWith(b)) return true;
         }
         return false;
+    }
+
+    // ---- 生成器滑条映射（纯函数，1.8.2 BLOCKING 补修）----
+    // 长度 8-52 ↔ 滑条 0-44；词数 4-8 ↔ 滑条 0-44。
+    // 已存长度必须往返不丢：initLen -> progress -> len == initLen
+    // （钳制范围内），模式切换切回字符按已存长度恢复滑条。
+
+    public static int clampGenLength(int len) {
+        return Math.max(8, Math.min(52, len));
+    }
+
+    public static int genProgressForLength(int len) {
+        return clampGenLength(len) - 8;
+    }
+
+    public static int genLengthForProgress(int progress) {
+        return 8 + Math.max(0, Math.min(44, progress));
+    }
+
+    public static int clampGenWords(int words) {
+        return Math.max(4, Math.min(8, words));
+    }
+
+    public static int genProgressForWords(int words) {
+        return (clampGenWords(words) - 4) * 44 / 4;
+    }
+
+    public static int genWordsForProgress(int progress) {
+        return 4 + Math.min(4, Math.max(0, progress) * 5 / 45);
     }
 }

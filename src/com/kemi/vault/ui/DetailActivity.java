@@ -225,7 +225,10 @@ public class DetailActivity extends BaseActivity {
             card.addView(Ui.labelInCard(this, entry.urls.size() > 1 ? "网址（" + entry.urls.size() + " 个）" : "网址"));
             for (String u : entry.urls) {
                 LinearLayout urlRow = Ui.row(this);
-                TextView l = Ui.text(this, u, 14f, Ui.LINK);
+                // 星N9：展示掩掉 userinfo 里的密码串，复制仍是原文
+                TextView l = Ui.text(this,
+                        com.kemi.vault.util.DomainUtil.maskUserinfo(u),
+                        14f, Ui.LINK);
                 l.setPaintFlags(l.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG); // 星A8 链接下划线
                 l.setGravity(Gravity.CENTER_VERTICAL);
                 l.setMinHeight(Ui.dp(this, 48)); // 星A8
@@ -234,10 +237,21 @@ public class DetailActivity extends BaseActivity {
                 l.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 Ui.pressable(l);
                 l.setOnClickListener(v -> copy(u, "网址"));
-                Ui.asButton(l, "复制网址 " + u);
+                Ui.asButton(l, "复制网址 "
+                        + com.kemi.vault.util.DomainUtil.maskUserinfo(u));
                 urlRow.addView(l, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 TextView open = Ui.pill(this, "打开", Ui.ACCENT, 0x1A000000);
                 open.setOnClickListener(v -> {
+                    // 星N12：只开 http/https，intent:/javascript:
+                    // 等任意 scheme 不 ACTION_VIEW（导入数据可带
+                    // 恶意 scheme），改为复制让用户自己判断
+                    if (!com.kemi.vault.util.DomainUtil.isHttpUrl(u)) {
+                        Toast.makeText(this,
+                                "这个网址不是 http/https，已帮你复制",
+                                Toast.LENGTH_LONG).show();
+                        copy(u, "网址");
+                        return;
+                    }
                     try {
                         String url = u.contains("://") ? u : "https://" + u;
                         startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)));
@@ -381,13 +395,34 @@ public class DetailActivity extends BaseActivity {
             root.addView(Ui.spacer(this, 10));
         }
 
-        // 备注
+        // 备注（星N11：默认掩码，点按切换显隐，pill 复制）
         if (entry.notes != null && !entry.notes.isEmpty()) {
             LinearLayout card = Ui.card(this);
-            card.addView(Ui.labelInCard(this, "备注"));
-            TextView n = Ui.text(this, entry.notes, 14f, Ui.TEXT);
+            LinearLayout head = Ui.row(this);
+            head.addView(Ui.labelInCard(this, "备注"));
+            head.addView(Ui.flexible(this));
+            TextView cpNotes = Ui.pill(this, "复制", Ui.ACCENT, 0x1A000000);
+            cpNotes.setContentDescription("复制备注");
+            cpNotes.setOnClickListener(v -> {
+                copy(entry.notes, "备注");
+                Motion.copied(cpNotes);
+            });
+            head.addView(cpNotes);
+            card.addView(head);
+            TextView n = Ui.text(this, "••••••（点按显示）", 14f, Ui.TEXT_DIM);
             n.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
             n.setLineSpacing(0, 1.3f);
+            n.setMinHeight(Ui.dp(this, 48));
+            final boolean[] notesShown = {false};
+            Ui.pressable(n);
+            Ui.asButton(n, "备注已隐藏，点按显示");
+            n.setOnClickListener(v -> {
+                notesShown[0] = !notesShown[0];
+                n.setText(notesShown[0] ? entry.notes : "••••••（点按显示）");
+                n.setTextColor(notesShown[0] ? Ui.TEXT : Ui.TEXT_DIM);
+                Ui.asButton(n, notesShown[0]
+                        ? "备注已显示，点按隐藏" : "备注已隐藏，点按显示");
+            });
             card.addView(n);
             root.addView(card);
             root.addView(Ui.spacer(this, 10));
@@ -418,17 +453,30 @@ public class DetailActivity extends BaseActivity {
                 final String val0 = e.getValue();
                 boolean launchable = isLaunchable(key, val0);
 
-                TextView val = Ui.text(this, val0, 14f, Ui.TEXT);
-                val.setSingleLine(true);
+                // 星N11：自定义值默认掩码，点值切换显隐，pill 复制
+                TextView val = Ui.text(this, "••••••", 14f, Ui.TEXT);
+                val.setMaxLines(2); // 星A7 大字体允许两行
                 val.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 val.setGravity(Gravity.END);
+                val.setMinHeight(Ui.dp(this, 48));
+                final boolean[] valShown = {false};
                 Ui.pressable(val);
-                val.setOnClickListener(v -> copy(val0, key));
-                Ui.asButton(val, "复制" + key);
+                Ui.asButton(val, key + "已隐藏，点按显示");
+                val.setOnClickListener(v -> {
+                    valShown[0] = !valShown[0];
+                    val.setText(valShown[0] ? val0 : "••••••");
+                    Ui.asButton(val, key + (valShown[0]
+                            ? "已显示，点按隐藏" : "已隐藏，点按显示"));
+                });
                 row.addView(val, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 TextView cp = Ui.pill(this, "复制", Ui.ACCENT, 0x1A000000);
+                cp.setContentDescription("复制" + key);
+                LinearLayout.LayoutParams cpLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                cpLp.leftMargin = Ui.dp(this, 16); // 星I6 复制/相邻按钮间距
                 cp.setOnClickListener(v -> { copy(val0, key); Motion.copied(cp); });
-                row.addView(cp);
+                row.addView(cp, cpLp);
 
                 // QQ / 微信：多给一个「打开」按钮，省得自己去翻手机
                 if (launchable) {
@@ -661,15 +709,21 @@ public class DetailActivity extends BaseActivity {
         v.setPadding(0, Ui.dp(this, 2), 0, 0);
         Ui.pressable(v);
         v.setOnClickListener(x -> copy(value, label));
-        v.setSingleLine(true);
+        v.setMaxLines(2); // 星A7 大字体允许两行不截断
         v.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        Ui.asButton(v, "复制" + label + " " + value); // 星A1
+        // REVIEW-181：值与复制 pill 合并停靠——值不单独停靠，
+        // pill 描述带 label+值，读屏一站读完
+        v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         box.addView(v);
         row.addView(box, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView cp = Ui.pill(this, "复制", Ui.ACCENT, 0x1A000000);
         cp.setContentDescription("复制" + label + " " + value); // 星A1
+        LinearLayout.LayoutParams cpLp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        cpLp2.leftMargin = Ui.dp(this, 16); // 星I6 间距防误触
         cp.setOnClickListener(x -> { copy(value, label); Motion.copied(cp); });
-        row.addView(cp);
+        row.addView(cp, cpLp2);
 
         if (launchable && isLaunchable(label, value)) {
             TextView open = Ui.text(this, "打开", 13f, Ui.ACCENT);

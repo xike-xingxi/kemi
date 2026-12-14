@@ -142,6 +142,66 @@ public class XingyuFixTest {
         check("N5 锁库后拒绝回滚",
                 !v.restoreStateIfUnchanged(before5, after5));
 
+        // ---- 1.8.2 星B3 三态矩阵 + 失败注入接缝 ----
+        check("B3 查询出错阻断", BiometricKeyPolicy.decide(true,
+                BiometricKeyPolicy.KEY_ERROR, null, true)
+                == BiometricKeyPolicy.BLOCKED);
+        check("B3 钥匙不存在清密文", BiometricKeyPolicy.decide(true,
+                BiometricKeyPolicy.KEY_ABSENT, null, false)
+                == BiometricKeyPolicy.PURGE_BLOB_ONLY);
+        check("B3 无托管无钥匙保留", BiometricKeyPolicy.decide(false,
+                BiometricKeyPolicy.KEY_ABSENT, null, false)
+                == BiometricKeyPolicy.KEEP);
+        check("B3 绑认证保留", BiometricKeyPolicy.decide(true,
+                BiometricKeyPolicy.KEY_EXISTS, Boolean.TRUE, false)
+                == BiometricKeyPolicy.KEEP);
+        check("B3 不绑认证作废", BiometricKeyPolicy.decide(true,
+                BiometricKeyPolicy.KEY_EXISTS, Boolean.FALSE, true)
+                == BiometricKeyPolicy.PURGE_KEY_AND_BLOB);
+        final boolean[] touched = {false};
+        BiometricKeyPolicy.PurgeOps okOps = new BiometricKeyPolicy.PurgeOps() {
+            public boolean clearBlob() { touched[0] = true; return true; }
+            public boolean deleteKey() { return true; }
+        };
+        check("B3 KEEP 不动托管", BiometricKeyPolicy.executePurge(
+                BiometricKeyPolicy.KEEP, okOps)
+                == BiometricKeyPolicy.OUTCOME_KEEP && !touched[0]);
+        check("B3 BLOCKED 不动托管", BiometricKeyPolicy.executePurge(
+                BiometricKeyPolicy.BLOCKED, okOps)
+                == BiometricKeyPolicy.OUTCOME_BLOCKED && !touched[0]);
+        BiometricKeyPolicy.PurgeOps clearFail = new BiometricKeyPolicy.PurgeOps() {
+            public boolean clearBlob() { return false; }
+            public boolean deleteKey() { touched[0] = true; return true; }
+        };
+        check("B3 清密文失败阻断且不删钥匙",
+                BiometricKeyPolicy.executePurge(
+                        BiometricKeyPolicy.PURGE_KEY_AND_BLOB, clearFail)
+                        == BiometricKeyPolicy.OUTCOME_BLOCKED && !touched[0]);
+        BiometricKeyPolicy.PurgeOps clearThrow = new BiometricKeyPolicy.PurgeOps() {
+            public boolean clearBlob() { throw new RuntimeException("x"); }
+            public boolean deleteKey() { return true; }
+        };
+        check("B3 清密文抛异常阻断", BiometricKeyPolicy.executePurge(
+                BiometricKeyPolicy.PURGE_BLOB_ONLY, clearThrow)
+                == BiometricKeyPolicy.OUTCOME_BLOCKED);
+        BiometricKeyPolicy.PurgeOps deleteFail = new BiometricKeyPolicy.PurgeOps() {
+            public boolean clearBlob() { return true; }
+            public boolean deleteKey() { return false; }
+        };
+        check("B3 密文已清删钥匙失败按已作废",
+                BiometricKeyPolicy.executePurge(
+                        BiometricKeyPolicy.PURGE_KEY_AND_BLOB, deleteFail)
+                        == BiometricKeyPolicy.OUTCOME_PURGED);
+
+        // ---- 1.8.2 星T6 Prefs 纯函数（下沉 LockPolicy）----
+        check("T6 连错4次不限流", LockPolicy.unlockWaitSeconds(4, 0) == 0);
+        check("T6 连错5次等2秒", LockPolicy.unlockWaitSeconds(5, 0) == 2);
+        check("T6 等待递减", LockPolicy.unlockWaitSeconds(7, 5) == 3);
+        check("T6 等待上限60", LockPolicy.unlockWaitSeconds(20, 0) == 60);
+        check("T6 老档位0=从不", LockPolicy.reauthModeFromLegacySeconds(0) == 5);
+        check("T6 老档位30", LockPolicy.reauthModeFromLegacySeconds(30) == 1);
+        check("T6 老档位120=5分钟", LockPolicy.reauthModeFromLegacySeconds(120) == 3);
+
         System.out.println("===== 通过 " + passed + " / 失败 " + failed + " =====");
         if (failed > 0) System.exit(1);
     }

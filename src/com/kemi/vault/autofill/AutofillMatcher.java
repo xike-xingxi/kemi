@@ -90,4 +90,89 @@ public final class AutofillMatcher {
         return title != null && !title.trim().isEmpty()
                 && e.title != null && title.trim().equalsIgnoreCase(e.title.trim());
     }
+
+    // ---- 字段判定纯函数（星N2/N4，服务层只做结构解析）----
+
+    public static final int FIELD_NONE = 0;
+    public static final int FIELD_USERNAME = 1;
+    public static final int FIELD_PASSWORD = 2;
+    public static final int FIELD_NEW_PASSWORD = 3;
+    public static final int FIELD_CURRENT_PASSWORD = 4;
+    public static final int FIELD_EMAIL = 5;
+    public static final int FIELD_PHONE = 6;
+
+    /**
+     * 按 autofillHints 判定字段（星N2）：系统给的 hints 是
+     * App 自己声明的语义，比 hint/id 猜测可靠，优先于启发式。
+     * 认不出返回 FIELD_NONE，调用方再走启发式。
+     */
+    public static int classifyHints(String[] hints) {
+        if (hints == null) return FIELD_NONE;
+        for (String h : hints) {
+            if (h == null) continue;
+            String x = h.trim().toLowerCase(java.util.Locale.ROOT);
+            switch (x) {
+                case "newpassword": return FIELD_NEW_PASSWORD;
+                case "currentpassword": return FIELD_CURRENT_PASSWORD;
+                case "password": return FIELD_PASSWORD;
+                case "username": return FIELD_USERNAME;
+                case "emailaddress": case "email": return FIELD_EMAIL;
+                case "phone": case "phonenumber": return FIELD_PHONE;
+                default: break;
+            }
+        }
+        return FIELD_NONE;
+    }
+
+    /**
+     * 改密表单保存时抓哪个密码框（星N4）：旧/新/确认三框时
+     * 旧版抓第一个（旧密码），存进库的是已失效的旧密码。
+     * 规则：newPassword hint 优先；多个框值里出现两次的
+     * （新+确认相同）优先；否则取最后一个非空。
+     *
+     * @param kinds  每框 FIELD_*（密码类）
+     * @param values 每框当前值
+     * @return 选中下标，无可用返回 -1
+     */
+    public static int chooseSavePasswordIndex(int[] kinds, String[] values) {
+        if (kinds == null || values == null) return -1;
+        int n = Math.min(kinds.length, values.length);
+        for (int i = 0; i < n; i++) {
+            if (kinds[i] == FIELD_NEW_PASSWORD
+                    && values[i] != null && !values[i].isEmpty()) return i;
+        }
+        // 新+确认同值出现两次，且不是第一个（旧密码）独占
+        for (int i = n - 1; i >= 0; i--) {
+            if (values[i] == null || values[i].isEmpty()) continue;
+            int same = 0;
+            for (int j = 0; j < n; j++) {
+                if (values[i].equals(values[j])) same++;
+            }
+            if (same >= 2) return i;
+        }
+        for (int i = n - 1; i >= 0; i--) {
+            if (kinds[i] != FIELD_CURRENT_PASSWORD
+                    && values[i] != null && !values[i].isEmpty()) return i;
+        }
+        for (int i = n - 1; i >= 0; i--) {
+            if (values[i] != null && !values[i].isEmpty()) return i;
+        }
+        return -1;
+    }
+
+    /**
+     * 填充时填哪个密码框（星N4 对侧）：改密表单填当前密码框，
+     * 不往新密码框里糊旧密码。current hint 优先，其次普通
+     * password，最后才 new。
+     */
+    public static int chooseFillPasswordIndex(int[] kinds) {
+        if (kinds == null || kinds.length == 0) return -1;
+        for (int i = 0; i < kinds.length; i++) {
+            if (kinds[i] == FIELD_CURRENT_PASSWORD) return i;
+        }
+        for (int i = 0; i < kinds.length; i++) {
+            if (kinds[i] == FIELD_PASSWORD) return i;
+        }
+        return 0;
+    }
 }

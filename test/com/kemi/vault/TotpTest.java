@@ -73,6 +73,23 @@ public class TotpTest {
         check("坏 secret 的链接被拒", Totp.parseOtpAuth("otpauth://totp/x?secret=A") == null);
         check("空输入被拒", Totp.parseOtpAuth("") == null && Totp.parseOtpAuth(null) == null);
 
+        // ---- 1.8.2 星N13/N14 ----
+        check("SHA-256 归一", "SHA256".equals(Totp.normalizeAlgo("SHA-256")));
+        check("未知算法归一为 null", Totp.normalizeAlgo("MD5") == null);
+        Totp.OtpAuth p256 = Totp.parseOtpAuth(
+                "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&algorithm=SHA-256");
+        check("otpauth SHA-256 不降级", p256 != null && "SHA256".equals(p256.algo));
+        check("otpauth 未知算法整条拒", Totp.parseOtpAuth(
+                "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&algorithm=MD5") == null);
+        boolean padThrew = false;
+        try { Totp.base32Decode("JB=SWY3D"); } catch (Exception e) { padThrew = true; }
+        check("Base32 中间填充被拒", padThrew);
+        boolean lenThrew = false;
+        try { Totp.base32Decode("A"); } catch (Exception e) { lenThrew = true; }
+        check("Base32 非法长度被拒", lenThrew);
+        check("Base32 分组空格仍容忍",
+                Totp.base32Decode("JBSW Y3DP").length == 5);
+
         System.out.println();
         System.out.println("TotpTest: 通过 " + passed + "，失败 " + failed);
         if (failed > 0) System.exit(1);

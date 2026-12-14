@@ -42,6 +42,24 @@ run_class() {
   fi
 }
 
+# 星D9：测试名单自动发现断言——test 目录新增 *Test.java
+# 忘加名单会漏跑，名单外/名单内对不上直接判失败。
+# 辅助类（非 *Test）不在断言范围。
+KNOWN_TESTS="CryptoTest VaultTest GenTest DomainTest QrTest TotpTest AutofillMatchTest PasteParserTest ExtraTest V3Test XingyuFixTest VaultStoreTest PendingSaveTest PendingTest"
+for f in test/com/kemi/vault/*Test.java; do
+  t=$(basename "$f" .java)
+  case " $KNOWN_TESTS " in
+    *" $t "*) ;;
+    *) echo "!! 新测试类 $t 没加进 run_tests.sh 名单，漏跑风险，判失败"
+       echo "   把它加进 PURE_TESTS 或对应组，并更新 KNOWN_TESTS"
+       exit 1 ;;
+  esac
+done
+for t in $KNOWN_TESTS; do
+  [ -f "test/com/kemi/vault/$t.java" ] || {
+    echo "!! 名单里的 $t 文件不存在，判失败"; exit 1; }
+done
+
 echo "== 编译纯 JVM 源码 =="
 mapfile -t PURE_SRC < <(grep -rlL 'import android\|import org.json' src --include='*.java')
 PURE_TESTS="CryptoTest VaultTest GenTest DomainTest QrTest TotpTest AutofillMatchTest PasteParserTest ExtraTest V3Test XingyuFixTest"
@@ -87,8 +105,11 @@ else
   MISSING=""
   [ -z "$ORG_JSON" ] && MISSING="$MISSING org.json jar（放 toolchain/org.json.jar 或设 ORG_JSON_JAR）"
   [ ! -f "$ANDROID_JAR_FILE" ] && MISSING="$MISSING android.jar（放 toolchain/android-35/android.jar 或设 ANDROID_JAR）"
-  SKIPPED_COUNT=41
-  SKIPPED_WHAT="PendingSaveTest(11) + PendingTest(30)，缺：$MISSING"
+  # 跳过数动态数：check( 出现次数减定义行，避免硬编码漂移
+  PS_N=$(( $(grep -c 'check(' test/com/kemi/vault/PendingSaveTest.java) - 1 ))
+  PT_N=$(( $(grep -c 'check(' test/com/kemi/vault/PendingTest.java) - 1 ))
+  SKIPPED_COUNT=$(( PS_N + PT_N ))
+  SKIPPED_WHAT="PendingSaveTest($PS_N) + PendingTest($PT_N)，缺：$MISSING"
   echo "跳过 $SKIPPED_WHAT"
 fi
 

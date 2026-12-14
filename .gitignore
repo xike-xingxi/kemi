@@ -3,6 +3,20 @@
 keys/
 *.keystore
 *.jks
+# 星D7：无扩展名 keystore / 证书 / 私钥 / 口令文件 / 明文导出
+*.p12
+*.pfx
+*.pem
+*.key
+*.der
+.kemi_pass
+kemi.keystore
+keystore
+*keystore*
+!release/*.apk
+# 明文 CSV 导出绝不进仓（星N24 导出物）
+*.csv
+kemi-export-*.json
 
 # 密码写在环境变量或本地文件里
 .env

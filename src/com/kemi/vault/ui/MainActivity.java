@@ -52,6 +52,31 @@ public class MainActivity extends BaseActivity {
     /** 撤销条自动隐藏计时，连删时先撤旧计时免得新条被提前藏 */
     private Runnable undoHide;
     private String lastFingerprint = "";
+    private ScrollView listScroll;
+    /** 搜索播报防抖（REVIEW-181）：结果稳定 500ms 后再播 */
+    private Runnable announcePending;
+
+    /**
+     * 进程内界面状态 holder（星I3/N10）：旋转/重建恢复搜索词、
+     * 筛选、滚动、展开组、撤销条（只存 id+标题，不存 Entry
+     * 明文，星P8）。不进 Bundle——Bundle 会落盘/进系统备份
+     * 通道，搜索词不该明文残留。进程被杀则 holder 一起没，
+     * 库也已锁，恢复本来就走不到。
+     */
+    private static final class UiState {
+        String query = "";
+        String filterCategoryId;
+        java.util.Set<String> expanded = new java.util.HashSet<>();
+        int scrollY;
+        String lastDeletedId;
+        String lastDeletedTitle;
+    }
+    private static UiState uiState;
+
+    /** 锁库清 holder（REVIEW-182）：搜索词/撤销标题不跨锁定残留 */
+    public static void clearUiStateOnLock() {
+        uiState = null;
+    }
     /** 列表入场 stagger 只播首次进入/解锁后，搜索重建不播 */
     private boolean listStaggerPending = true;
 
@@ -78,21 +103,49 @@ public class MainActivity extends BaseActivity {
             finish();
             return;
         }
-        if (savedInstanceState != null) {
-            String[] ex = savedInstanceState.getStringArray("expanded");
-            if (ex != null) expandedGroups.addAll(java.util.Arrays.asList(ex));
+        UiState restore = savedInstanceState != null ? uiState : null;
+        if (restore != null) {
+            expandedGroups.addAll(restore.expanded);
+            filterCategoryId = restore.filterCategoryId;
         }
         buildUi();
-        if (savedInstanceState != null && searchInput != null) {
-            searchInput.setText(savedInstanceState.getString("query", ""));
+        if (restore != null && searchInput != null) {
+            searchInput.setText(restore.query);
+            searchInput.setSelection(restore.query.length());
         }
         refreshList();
+        if (restore != null) {
+            if (listScroll != null && restore.scrollY > 0) {
+                final int y = restore.scrollY;
+                listScroll.post(() -> listScroll.scrollTo(0, y));
+            }
+            // 撤销条恢复：按 id 查回收站，还在就重显（星I3）
+            if (restore.lastDeletedId != null) {
+                for (Entry t : vault.trashEntries()) {
+                    if (restore.lastDeletedId.equals(t.id)) {
+                        lastDeleted = t;
+                        showUndoBar(t);
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        out.putString("query", searchInput == null ? "" : searchInput.getText().toString());
-        out.putStringArray("expanded", expandedGroups.toArray(new String[0]));
+        // 星N10：搜索词/展开组不进 Bundle，存进程内 holder
+        UiState st = new UiState();
+        st.query = searchInput == null ? ""
+                : searchInput.getText().toString();
+        st.filterCategoryId = filterCategoryId;
+        st.expanded = new java.util.HashSet<>(expandedGroups);
+        st.scrollY = listScroll == null ? 0 : listScroll.getScrollY();
+        if (lastDeleted != null) {
+            st.lastDeletedId = lastDeleted.id;
+            st.lastDeletedTitle = lastDeleted.title;
+        }
+        uiState = st;
     }
 
     @Override
@@ -221,6 +274,7 @@ public class MainActivity extends BaseActivity {
         LinearLayout searchBox = Ui.row(this);
         searchBox.setPadding(pad, Ui.dp(this, 4), pad, Ui.dp(this, 8));
         searchInput = Ui.input(this, "搜索名称、账号、网址");
+        searchInput.setContentDescription("搜索名称、账号、网址");
         searchInput.setSingleLine(true);
         searchInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         searchInput.setOnEditorActionListener((v, actionId, ev) -> {
@@ -271,6 +325,7 @@ public class MainActivity extends BaseActivity {
 
         // ---- 列表 ----
         ScrollView scroll = new ScrollView(this);
+        listScroll = scroll;
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         listContainer = Ui.column(this);
@@ -348,9 +403,15 @@ public class MainActivity extends BaseActivity {
      * 复制下来粘到这里。发送端也可以直接把内容复制成文字发过来。
      */
     private void showPasteImportDialog() {
+        showPasteImportDialog(null);
+    }
+
+    private void showPasteImportDialog(String prefill) {
         EditText input = Ui.input(this, "粘贴 KEMI1: 开头的内容");
+        input.setContentDescription("粘贴导入内容");
         input.setSingleLine(false);
         input.setMinLines(3);
+        if (prefill != null) input.setText(prefill);
         LinearLayout box = Ui.column(this);
         int pad = Ui.dp(this, 20);
         box.setPadding(pad, pad, pad, pad);
@@ -359,14 +420,12 @@ public class MainActivity extends BaseActivity {
         android.app.AlertDialog dlg = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("导入一条记录")
             .setView(Ui.dialogScroll(this, box))
-            .setPositiveButton("导入", null)
+            .setPositiveButton("预览", null)
             .setNegativeButton("取消", null)
             .create());
         Ui.keepOpen(dlg, () -> {
                 String text = input.getText().toString().trim();
-                // v3 接收：decodeFull 带分类定义/墓碑/置顶/包名，
-                // 分类先 importCategory 落位重映射，再 merge 走新旧/墓碑判定；
-                // 软删条目绝不分配新 id 当新条目存（会绕过墓碑复活）。
+                // v3 接收：decodeFull 带分类定义/墓碑/置顶/包名
                 com.kemi.vault.transfer.QrPayload.Decoded d =
                         com.kemi.vault.transfer.QrPayload.decodeFull(text);
                 if (d == null || (d.entry == null && d.tombstone == null)) {
@@ -378,89 +437,133 @@ public class MainActivity extends BaseActivity {
                     Toast.makeText(this, "库已锁定，先解锁再导入", Toast.LENGTH_SHORT).show();
                     return false;
                 }
-                Ui.ensureCategoriesInVault(this, vault);
-                // 星语 N5：导入前拍快照，落盘失败退回内存
-                final Vault.StateSnapshot beforeImport =
-                        vault.snapshotState();
-                Entry e = d.entry;
-                if (e != null && !e.isDeleted() && vault.findById(e.id) == null) {
-                    // X13：粘贴导入查重（标题+账号相同先问；同 id 走 merge 判定不问）
-                    for (Entry x : vault.entries()) {
-                        if (x.title.equals(e.title) && x.username.equals(e.username) && !e.username.isEmpty()) {
-                            input.setError("库里已经有一条「" + e.title + " / " + e.username + "」了，确认要再导一条就再点一次导入");
-                            if (!"dup-ok".equals(input.getTag())) { input.setTag("dup-ok"); return false; }
-                            break;
-                        }
-                    }
-                }
-                if (d.category != null) {
-                    com.kemi.vault.data.Category mapped =
-                            vault.importCategory(d.category);
-                    if (mapped != null && e != null
-                            && (e.categoryId == null || e.categoryId.isEmpty()
-                                || d.category.id.equals(e.categoryId))) {
-                        e.categoryId = mapped.id;
-                        e.type = mapped.number;
-                    }
-                }
-                final Vault.MergeResult mr;
-                if (e != null) {
-                    java.util.List<Entry> one = new java.util.ArrayList<>();
-                    one.add(e);
-                    mr = vault.merge(one);
-                } else {
-                    // 只有墓碑的载荷：走 mergeData 让删除判定生效
-                    com.kemi.vault.data.VaultData data =
-                            new com.kemi.vault.data.VaultData();
-                    data.tombstones.add(d.tombstone);
-                    mr = vault.mergeData(data);
-                }
-                // 分类可能新增/另存，先写回 SP 再落盘，免得保存时 SP 旧定义盖回去
-                com.kemi.vault.data.FieldStore.syncFromVault(this, vault);
-                final Vault.StateSnapshot afterImport =
-                        vault.snapshotState();
-                lastFingerprint = "";
-                com.kemi.vault.data.VaultSaver.saveAsync(this, vault,
-                    new com.kemi.vault.data.VaultSaver.Done() {
-                        @Override public void onSaved() {
-                            String msg = "导入结果：" + mr.describe();
-                            if (!mr.skippedTitles.isEmpty()) {
-                                msg += "（跳过的是本机更新或已删除的，不会复活）";
-                            }
-                            Toast.makeText(MainActivity.this, msg,
-                                    Toast.LENGTH_LONG).show();
-                            rebuildChips();
-                            refreshList();
-                        }
-                        @Override public void onError(String msg) {
-                            Vault cur = App.get().getVault();
-                            boolean rolledBack = cur != null && cur
-                                    .restoreStateIfUnchanged(
-                                            beforeImport, afterImport);
-                            if (rolledBack) {
-                                com.kemi.vault.data.FieldStore
-                                        .syncFromVault(MainActivity.this, cur);
-                                lastFingerprint = "";
-                                rebuildChips();
-                                refreshList();
-                                Toast.makeText(MainActivity.this,
-                                        "导入没存上，已退回导入前。检查存储空间后重新导入",
-                                        Toast.LENGTH_LONG).show();
-                            } else {
-                                Toast.makeText(MainActivity.this,
-                                        "导入没存上，导入内容还留在内存里，请尽快再保存一次",
-                                        Toast.LENGTH_LONG).show();
-                            }
-                        }
-                    });
+                // 星N21：先预览确认再导入，不粘完就直接进库
+                showPastePreview(d, text);
                 return true;
         });
     }
 
+    /** 粘贴导入预览（星N21）：标题/账号/分类/墓碑摘要，确认才导 */
+    private void showPastePreview(
+            com.kemi.vault.transfer.QrPayload.Decoded d, String rawText) {
+        StringBuilder msg = new StringBuilder();
+        Entry e = d.entry;
+        if (e != null) {
+            msg.append("标题：").append(e.title == null || e.title.isEmpty()
+                    ? "(未命名)" : e.title);
+            String who = !e.username.isEmpty() ? e.username
+                    : !e.email.isEmpty() ? e.email : e.phone;
+            if (who != null && !who.isEmpty()) {
+                msg.append("\n账号：").append(who);
+            }
+            if (d.category != null && d.category.name != null
+                    && !d.category.name.isEmpty()) {
+                msg.append("\n分类：").append(d.category.name);
+            }
+            if (e.isDeleted()) {
+                msg.append("\n这是一条已删除记录的同步信息，导入后按删除判定处理。");
+            }
+            // 查重提示（原 X13 两段确认并入预览）
+            if (!e.isDeleted() && vault.findById(e.id) == null) {
+                for (Entry x : vault.entries()) {
+                    if (x.title.equals(e.title)
+                            && x.username.equals(e.username)
+                            && !e.username.isEmpty()) {
+                        msg.append("\n\n注意：库里已经有一条「")
+                                .append(e.title).append(" / ")
+                                .append(e.username).append("」，确认后会再导一条。");
+                        break;
+                    }
+                }
+            }
+        } else if (d.tombstone != null) {
+            msg.append("这是一条删除记录的同步信息，导入后对应条目会被移入回收站/保持删除，不会复活。");
+        }
+        Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
+            .setTitle("确认导入？")
+            .setMessage(msg.toString())
+            .setNegativeButton("重来", (dd, w) ->
+                    // REVIEW-181 星I1：取消保留粘贴原文，不用重粘
+                    showPasteImportDialog(rawText))
+            .setPositiveButton("确认导入", (dd, w) -> doPasteImport(d))
+            .create());
+    }
+
+    private void doPasteImport(com.kemi.vault.transfer.QrPayload.Decoded d) {
+            Ui.ensureCategoriesInVault(this, vault);
+            // 星语 N5：导入前拍快照，落盘失败退回内存
+            final Vault.StateSnapshot beforeImport =
+                    vault.snapshotState();
+            Entry e = d.entry;
+            if (d.category != null) {
+                com.kemi.vault.data.Category mapped =
+                        vault.importCategory(d.category);
+                if (mapped != null && e != null
+                        && (e.categoryId == null || e.categoryId.isEmpty()
+                            || d.category.id.equals(e.categoryId))) {
+                    e.categoryId = mapped.id;
+                    e.type = mapped.number;
+                }
+            }
+            final Vault.MergeResult mr;
+            if (e != null) {
+                java.util.List<Entry> one = new java.util.ArrayList<>();
+                one.add(e);
+                mr = vault.merge(one);
+            } else {
+                // 只有墓碑的载荷：走 mergeData 让删除判定生效
+                com.kemi.vault.data.VaultData data =
+                        new com.kemi.vault.data.VaultData();
+                data.tombstones.add(d.tombstone);
+                mr = vault.mergeData(data);
+            }
+            // 分类可能新增/另存，先写回 SP 再落盘，免得保存时 SP 旧定义盖回去
+            com.kemi.vault.data.FieldStore.syncFromVault(this, vault);
+            final Vault.StateSnapshot afterImport =
+                    vault.snapshotState();
+            lastFingerprint = "";
+            com.kemi.vault.data.VaultSaver.saveAsync(this, vault,
+                new com.kemi.vault.data.VaultSaver.Done() {
+                    @Override public void onSaved() {
+                        String msg = "导入结果：" + mr.describe();
+                        if (!mr.skippedTitles.isEmpty()) {
+                            msg += "（跳过的是本机更新或已删除的，不会复活）";
+                        }
+                        Toast.makeText(MainActivity.this, msg,
+                                Toast.LENGTH_LONG).show();
+                        rebuildChips();
+                        refreshList();
+                    }
+                    @Override public void onError(String msg) {
+                        Vault cur = App.get().getVault();
+                        boolean rolledBack = cur != null && cur
+                                .restoreStateIfUnchanged(
+                                        beforeImport, afterImport);
+                        if (rolledBack) {
+                            com.kemi.vault.data.FieldStore
+                                    .syncFromVault(MainActivity.this, cur);
+                            lastFingerprint = "";
+                            rebuildChips();
+                            refreshList();
+                            Toast.makeText(MainActivity.this,
+                                    "导入没存上，已退回导入前。检查存储空间后重新导入",
+                                    Toast.LENGTH_LONG).show();
+                        } else {
+                            Toast.makeText(MainActivity.this,
+                                    "导入没存上，导入内容还留在内存里，请尽快再保存一次",
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    }
+                });
+    }
+
     /** 顶栏回收站按钮带数量 */
     private void updateTrashBtn() {
+        updateTrashBtn(vault == null ? 0 : vault.trashEntries().size());
+    }
+
+    private void updateTrashBtn(int n) {
         if (trashBtn == null) return;
-        int n = vault == null ? 0 : vault.trashEntries().size();
         trashBtn.setText(n > 0 ? "回收站(" + n + ")" : "回收站");
         trashBtn.setContentDescription(n > 0 ? "回收站，" + n + " 条" : "回收站，空");
     }
@@ -506,18 +609,32 @@ public class MainActivity extends BaseActivity {
         chipsBox.addView(chip, lp);
     }
 
+    /**
+     * 星P1 列表重建评估（结论：暂不虚拟化）：ScrollView 全量
+     * 建 View，条目量级（个人密码库通常几十到一两百条）下
+     * 重建成本可接受，且已有 200ms 搜索防抖 + 指纹跳过重建
+     * 兜底。立项虚拟化（RecyclerView）条件：条目 >300 条，
+     * 或真机实测重建掉帧/搜索卡顿——届时一并评估保存深拷贝
+     * （星P2）与分组归组成本。README 同步此口径。
+     */
     private void refreshList() {
         if (listContainer == null || vault == null) return;
         String q = searchInput == null ? "" : searchInput.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
-        updateTrashBtn();
         // P4：指纹没变就跳过全量重建（冷进双刷、返回主页无变化）。
         // v3 指纹纳入：回收站数量、置顶数、分类定义（改名不刷条目
         // updatedAt，只看 size+maxUpdatedAt 会漏刷分类名/chip）。
+        // 星P6：一次 allEntries 快照算齐计数/置顶/指纹，
+        // 不再连调 entries/trashEntries/entriesSorted/searchEntries
+        // （各自拷贝+排序）。本地排序过滤与核心 searchEntries
+        // 同口径（entryComparator 置顶优先 + 预拆词 AND）。
+        List<Entry> snapshot = vault.allEntries();
         long maxUp = 0;
         long sumUp = 0;
         long entryHash = 0;
         int pinnedCount = 0;
-        for (Entry e : vault.allEntries()) {
+        int liveCount = 0;
+        int trashCount = 0;
+        for (Entry e : snapshot) {
             maxUp = Math.max(maxUp, e.updatedAt);
             // 建议 5：库里有未来时间戳条目时 maxUp 不动，普通编辑
             // 靠 updatedAt 之和 + 标题/分类哈希感知，指纹不漏刷
@@ -526,15 +643,20 @@ public class MainActivity extends BaseActivity {
             entryHash = entryHash * 31
                     + (e.categoryId == null ? 0 : e.categoryId.hashCode());
             entryHash = entryHash * 31 + e.type;
-            if (e.pinned && !e.isDeleted()) pinnedCount++;
+            if (e.isDeleted()) trashCount++;
+            else {
+                liveCount++;
+                if (e.pinned) pinnedCount++;
+            }
         }
+        updateTrashBtn(trashCount);
         StringBuilder catFp = new StringBuilder();
         Ui.ensureCategoriesInVault(this, vault);
         for (com.kemi.vault.data.Category cat : vault.categories()) {
             catFp.append(cat.id).append('=').append(cat.name)
                     .append('#').append(cat.number).append(';');
         }
-        String fp = vault.entries().size() + "|" + vault.trashEntries().size()
+        String fp = liveCount + "|" + trashCount
                 + "|" + pinnedCount + "|" + maxUp + "|" + sumUp
                 + "|" + entryHash + "|" + q + "|"
                 + filterCategoryId + "|" + Prefs.getSortMode(this)
@@ -543,11 +665,20 @@ public class MainActivity extends BaseActivity {
         lastFingerprint = fp;
         listContainer.removeAllViews();
 
-        List<Entry> all = vault.entriesSorted(Prefs.getSortMode(this));
-
-        // 搜索+分类筛选走核心 searchEntries（置顶优先、不含回收站已处理）
-        List<Entry> filtered = vault.searchEntries(
-                q, Prefs.getSortMode(this), filterCategoryId);
+        List<Entry> all = new ArrayList<>();
+        for (Entry e : snapshot) {
+            if (!e.isDeleted()) all.add(e);
+        }
+        java.util.Collections.sort(all,
+                Vault.entryComparator(Prefs.getSortMode(this)));
+        java.util.List<String> words = Entry.splitQuery(q);
+        List<Entry> filtered = new ArrayList<>();
+        for (Entry e : all) {
+            if (filterCategoryId != null && !filterCategoryId.isEmpty()
+                    && !filterCategoryId.equals(e.categoryId)) continue;
+            if (!words.isEmpty() && !e.matchesWords(words)) continue;
+            filtered.add(e);
+        }
         // X22 首次引导卡（可关闭，只出现一次）
         if (!Prefs.isGuideShown(this) && q.isEmpty()) {
             LinearLayout guide = Ui.card(this);
@@ -593,11 +724,17 @@ public class MainActivity extends BaseActivity {
             if (q.isEmpty()) listContainer.post(() -> Motion.stagger(listContainer));
         }
 
-        // 星A5：搜索/筛选结果播报（只在指纹变化真刷新时到这里，不刷屏）
+        // 星A5 + REVIEW-181：搜索/筛选结果播报防抖——连续
+        // 输入/切筛选时取消上一条，稳定 500ms 后只播最后结果
+        if (announcePending != null) {
+            listContainer.removeCallbacks(announcePending);
+            announcePending = null;
+        }
         if (!q.isEmpty() || filterCategoryId != null) {
-            listContainer.announceForAccessibility(filtered.isEmpty()
-                    ? "没有匹配的条目"
-                    : "找到 " + filtered.size() + " 条");
+            final int n = filtered.size();
+            announcePending = () -> listContainer.announceForAccessibility(
+                    n == 0 ? "没有匹配的条目" : "找到 " + n + " 条");
+            listContainer.postDelayed(announcePending, 500);
         }
         if (items.isEmpty()) {
             emptyView.setVisibility(View.VISIBLE);
@@ -724,8 +861,12 @@ public class MainActivity extends BaseActivity {
         badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); // 星A2 装饰徽章
         badge.setGravity(Gravity.CENTER);
         badge.setBackground(Ui.roundRect(fieldColor(gFieldId, gFieldName), Ui.R_BADGE, this));
-        int bs = Ui.dp(this, 42);
-        head.addView(badge, new LinearLayout.LayoutParams(bs, bs));
+        // 星A7：42dp 改最小尺寸，大字体徽章能长开
+        badge.setMinWidth(Ui.dp(this, 42));
+        badge.setMinHeight(Ui.dp(this, 42));
+        head.addView(badge, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
         head.addView(Ui.hspacer(this, 12));
 
         LinearLayout mid = Ui.column(this);
@@ -874,9 +1015,11 @@ public class MainActivity extends BaseActivity {
         badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); // 星A2 装饰徽章
         badge.setGravity(Gravity.CENTER);
         badge.setBackground(Ui.roundRect(color, Ui.R_BADGE, this));
-        int bs = Ui.dp(this, 42);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(bs, bs);
-        row.addView(badge, blp);
+        badge.setMinWidth(Ui.dp(this, 42)); // 星A7 最小尺寸非固定
+        badge.setMinHeight(Ui.dp(this, 42));
+        row.addView(badge, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
 
         row.addView(Ui.hspacer(this, 12));
 

@@ -272,6 +272,7 @@ public final class Vault {
         }
         key = null;
         salt = null;
+        for (Entry e : entries) e.clearSearchCache(); // 星N25
         entries.clear();
         categories.clear();
         tombstones.clear();
@@ -486,7 +487,7 @@ public final class Vault {
         return entriesSorted(SORT_TITLE);
     }
 
-    static Comparator<Entry> entryComparator(final int sortMode) {
+    public static Comparator<Entry> entryComparator(final int sortMode) {
         return new Comparator<Entry>() {
             @Override public int compare(Entry a, Entry b) {
                 if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
@@ -514,11 +515,12 @@ public final class Vault {
      */
     public synchronized List<Entry> searchEntries(String query, int sortMode, String categoryId) {
         List<Entry> sorted = entriesSorted(sortMode);
+        java.util.List<String> words = Entry.splitQuery(query);
         List<Entry> out = new ArrayList<>();
         for (Entry e : sorted) {
             if (categoryId != null && !categoryId.isEmpty()
                     && !categoryId.equals(e.categoryId)) continue;
-            if (query != null && !query.trim().isEmpty() && !e.matchesQuery(query)) continue;
+            if (!words.isEmpty() && !e.matchesWords(words)) continue;
             out.add(e);
         }
         return out;

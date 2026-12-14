@@ -19,6 +19,14 @@ import android.content.Context;
  * 排队期间锁库也不会让这次改动静默没落盘（快照已拍，照常写）。
  * 快照与入队在同一把 LOCK 内完成，快照顺序就是落盘顺序，
  * 同步版也走同一队列等待完成，不会插队把旧快照盖到新快照上。
+ *
+ * 星P2 队列合并：worker 忙时，同一 Vault 的待写异步保存只保留
+ * 最新快照（旧快照被新快照完全覆盖，写它纯浪费），回调合并
+ * 一起通知；同步 save 是 barrier，永不合并、按序等待。快照
+ * 仍在受理时拍（保锁库不丢/回滚语义），深拷贝仍在调用线程
+ * ——条目量级下实测可接受，>300 条立项虚拟化时一并评估
+ * （星P1）。写盘不持 LOCK，受理不被加密/写盘堵住，合并才
+ * 有机会发生；顺序由单 worker + 入队锁保证。
  */
 public final class VaultSaver {
 
@@ -32,17 +40,40 @@ public final class VaultSaver {
         void onError(String message);
     }
 
-    /** S1：所有落盘串行排队，杜绝两次保存同时写同一个 .tmp */
-    private static final java.util.concurrent.ExecutorService QUEUE =
-            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
-                Thread t = new Thread(r, "kemi-vault-saver");
-                t.setDaemon(true);
-                return t;
-            });
     private static final Object LOCK = new Object();
+    private static final java.util.ArrayDeque<Job> QUEUE =
+            new java.util.ArrayDeque<>();
+    private static boolean workerRunning = false;
+
+    private static final class Callback {
+        final Activity act;
+        final Done done;
+        Callback(Activity act, Done done) {
+            this.act = act;
+            this.done = done;
+        }
+    }
+
+    private static final class Job {
+        final Context ctx;
+        final Vault vault;
+        Vault.SaveSnapshot snap;
+        final boolean barrier;
+        final java.util.List<Callback> callbacks = new java.util.ArrayList<>();
+        final java.util.concurrent.CountDownLatch latch;
+        volatile Exception error;
+
+        Job(Context ctx, Vault vault, Vault.SaveSnapshot snap, boolean barrier) {
+            this.ctx = ctx;
+            this.vault = vault;
+            this.snap = snap;
+            this.barrier = barrier;
+            this.latch = barrier ? new java.util.concurrent.CountDownLatch(1) : null;
+        }
+    }
 
     /**
-     * 写一份已拍好的快照（只在队列线程或持 LOCK 时调用）。
+     * 写一份已拍好的快照（只在 worker 线程调用）。
      * B-3/B-3R：.bak 刷新判定只看磁盘迁移标志（覆盖导入后
      * 内存已是 v3、磁盘仍是旧格式时标志仍在，首次落盘照样
      * 刷新），收口在 VaultStore.writeVaultFile——迁移首次
@@ -51,9 +82,59 @@ public final class VaultSaver {
      */
     private static void writeSnapshot(Context ctx, Vault vault,
                                       Vault.SaveSnapshot snap) throws Exception {
-        synchronized (LOCK) {
-            VaultStore.writeVaultFile(ctx, snap.toFileBytes(), false, vault);
-            if (vault != null) FieldStore.syncFromVault(ctx, vault);
+        VaultStore.writeVaultFile(ctx, snap.toFileBytes(), false, vault);
+        if (vault != null) FieldStore.syncFromVault(ctx, vault);
+    }
+
+    /** 入队并确保 worker 在跑（调用方持 LOCK） */
+    private static void enqueueLocked(Job job) {
+        QUEUE.addLast(job);
+        if (!workerRunning) {
+            workerRunning = true;
+            Thread t = new Thread(VaultSaver::workerLoop, "kemi-vault-saver");
+            t.setDaemon(true);
+            t.start();
+        }
+        LOCK.notifyAll();
+    }
+
+    private static void workerLoop() {
+        for (;;) {
+            Job job;
+            synchronized (LOCK) {
+                while (QUEUE.isEmpty()) {
+                    try {
+                        LOCK.wait(30_000);
+                    } catch (InterruptedException ignored) {
+                    }
+                    if (QUEUE.isEmpty()) {
+                        workerRunning = false;
+                        return;
+                    }
+                }
+                job = QUEUE.pollFirst();
+            }
+            Exception err = null;
+            try {
+                writeSnapshot(job.ctx, job.vault, job.snap);
+            } catch (Exception e) {
+                err = e;
+            }
+            job.error = err;
+            if (job.latch != null) job.latch.countDown();
+            final Exception fErr = err;
+            for (Callback cb : job.callbacks) {
+                if (cb.done == null) continue;
+                cb.act.runOnUiThread(() -> {
+                    if (fErr == null) {
+                        cb.done.onSaved();
+                    } else {
+                        cb.done.onError("没存上，改动还在内存里，重启前再保存一次。原因："
+                                + (fErr.getMessage() == null
+                                ? "未知错误" : fErr.getMessage()));
+                    }
+                });
+            }
         }
     }
 
@@ -62,54 +143,40 @@ public final class VaultSaver {
         // B-1：分类门控开时 SP 灌入，门控关时以库内分类为准刷 SP 缓存
         FieldStore.reconcileCategories(ctx, vault);
         if ("kemi-vault-saver".equals(Thread.currentThread().getName())) {
-            // 队列线程自己调同步版：直接写，免得等自己死锁
+            // worker 线程自己调同步版：直接写，免得等自己死锁
             writeSnapshot(ctx, vault, vault.snapshotForSave());
             return;
         }
-        final Vault.SaveSnapshot snap;
-        final java.util.concurrent.Future<?> done;
+        Job job;
         synchronized (LOCK) {
-            snap = vault.snapshotForSave();
-            done = QUEUE.submit(() -> {
-                writeSnapshot(ctx, vault, snap);
-                return null;
-            });
+            job = new Job(ctx.getApplicationContext(), vault,
+                    vault.snapshotForSave(), true);
+            enqueueLocked(job);
         }
-        try {
-            done.get();
-        } catch (java.util.concurrent.ExecutionException e) {
-            Throwable cause = e.getCause();
-            if (cause instanceof Exception) throw (Exception) cause;
-            throw e;
-        }
+        job.latch.await();
+        if (job.error != null) throw job.error;
     }
 
     /** 异步落盘：受理时拍快照，后台线程加密+写文件，结果回主线程 */
-    public static void saveAsync(final Activity act, final Vault vault, final Done done) {
+    public static void saveAsync(final Activity act, final Vault vault,
+                                 final Done done) {
         // B-1：分类门控开时 SP 灌入，门控关时以库内分类为准刷 SP 缓存
         FieldStore.reconcileCategories(act, vault);
-        final Vault.SaveSnapshot snap;
         try {
             synchronized (LOCK) {
-                snap = vault.snapshotForSave();
-                QUEUE.execute(() -> {
-                    Exception err = null;
-                    try {
-                        writeSnapshot(act, vault, snap);
-                    } catch (Exception e) {
-                        err = e;
-                    }
-                    final Exception fErr = err;
-                    act.runOnUiThread(() -> {
-                        if (done == null) return;
-                        if (fErr == null) {
-                            done.onSaved();
-                        } else {
-                            done.onError("没存上，改动还在内存里，重启前再保存一次。原因："
-                                    + (fErr.getMessage() == null ? "未知错误" : fErr.getMessage()));
-                        }
-                    });
-                });
+                Vault.SaveSnapshot snap = vault.snapshotForSave();
+                Job tail = QUEUE.peekLast();
+                if (tail != null && !tail.barrier && tail.vault == vault) {
+                    // 星P2 合并：待写旧快照被最新快照覆盖，
+                    // 回调合并，落盘结果一起通知
+                    tail.snap = snap;
+                    tail.callbacks.add(new Callback(act, done));
+                } else {
+                    Job job = new Job(act.getApplicationContext(), vault,
+                            snap, false);
+                    job.callbacks.add(new Callback(act, done));
+                    enqueueLocked(job);
+                }
             }
         } catch (Exception e) {
             // 受理时库已锁定等：快照没拍成，这次改动明确没落盘，说清不静默

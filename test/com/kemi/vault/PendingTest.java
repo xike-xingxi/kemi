@@ -117,6 +117,17 @@ public class PendingTest {
             "https://com.tencent.mm".equals(norm("com.tencent.mm")));
 
         System.out.println();
+        // ---- 1.8.2 星N21/N13 QrPayload ----
+        check("N21 空墓碑编码返回 null", QrPayload.encodeTombstone(null) == null);
+        check("N13 坏算法载荷整条拒", QrPayload.decodeFull(
+                "KEMI1:{\"t\":\"x\",\"s\":\"JBSWY3DPEHPK3PXP\",\"a\":\"MD5\"}") == null);
+        check("N13 坏密钥载荷整条拒", QrPayload.decodeFull(
+                "KEMI1:{\"t\":\"x\",\"s\":\"!!!!\"}") == null);
+        QrPayload.Decoded d256 = QrPayload.decodeFull(
+                "KEMI1:{\"t\":\"x\",\"s\":\"JBSWY3DPEHPK3PXP\",\"a\":\"SHA-256\"}");
+        check("N13 SHA-256 载荷归一", d256 != null && d256.entry != null
+                && "SHA256".equals(d256.entry.totpAlgo));
+
         System.out.println("===== 通过 " + pass + " / 失败 " + fail + " =====");
         if (fail > 0) System.exit(1);
     }

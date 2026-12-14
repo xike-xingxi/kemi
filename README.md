@@ -4,7 +4,7 @@
 开指纹解锁时，主密码经 Android Keystore 加密后托管在本机（见下）。
 
 包名：`com.kemi.vault`
-当前版本：**1.8.1**（条目格式 v3：置顶 / 回收站 / 自定义分类随库 / 删除墓碑 / App 包名关联，液态玻璃 + 动效；星语圈选第一批 14 条 UI/交互/无障碍落地）
+当前版本：**1.8.2**（条目格式 v3：置顶 / 回收站 / 自定义分类随库 / 删除墓碑 / App 包名关联，液态玻璃 + 动效；蒂可批次：指纹托管 fail-closed 三态、出包链修复、归蒂可 40 条审查项落地）
 
 ## 为什么是「完全本地」
 
@@ -33,14 +33,14 @@
 
 | | |
 |---|---|
-| 字段分类 | 登录 / 银行卡 / 身份 / 笔记，可自定义增删改；分类定义随加密库与二维码传递（格式 v3，合并规则见下） |
+| 字段分类 | 登录 / 银行卡 / 身份可新建，另可自定义增删改；「笔记」为存量兼容分类（老条目可看可改，不再新建）；分类定义随加密库与二维码传递（格式 v3，合并规则见下） |
 | 多账号 | 同站多条记录按站点分组折叠；一条记录也可关联邮箱/手机号等账号 |
 | 密码生成 | 随机字符（长度/字符集/排除易混）或短语模式，记住上次选项 |
 | 动态验证码 | TOTP（Base32 密钥，可带算法/位数/周期参数），实时出码 |
 | 自动填充 | 系统级 Autofill Service；需先在可密里解锁、填充前确认；浏览器按域名、原生 App 按包名精确匹配 |
 | 二维码传递 | 把一条记录编成二维码（含 TOTP 密钥、置顶、分类定义、包名，不含密码历史）；载荷是明文，别经聊天软件发；接收方用任意扫码工具扫出文字，在可密主页「导入」里粘贴导入 |
 | 指纹 / 人脸解锁 | 走 Android Keystore 托管加密后的主密码；也可被设备锁屏密码替代（见已知限制） |
-| 剪贴板保护 | 默认开启，复制后 30 秒自动清空（可在设置改） |
+| 剪贴板保护 | 默认开启，复制后 30 秒自动清空（可在设置改）；锁库时立即清自己放的那份。进程被系统杀掉时定时清理跑不了，剪贴板内容可能残留到下次复制——这是系统层限制 |
 | 置顶 / 回收站 | 常用条目置顶（任何排序下靠前）；删除先进回收站保留 30 天可恢复，彻底删除后导入旧备份不会复活（删除记录保留 365 天） |
 | 背景 / 界面 | 五套代码绘制的渐变 + 液态玻璃顶/底栏与卡片、克制动效（系统减动效时全关） |
 
@@ -57,7 +57,7 @@ src/com/kemi/vault/
 └── util/       域名解析等工具
 
 res/            资源（配色、图标、主题）
-test/           单元测试，470 项（纯 JVM 429 项 + 需 org.json/android.jar 的 41 项）
+test/           单元测试，529 项（纯 JVM 484 项 + 需 org.json/android.jar 的 45 项）
 ```
 
 ## 构建
@@ -65,13 +65,18 @@ test/           单元测试，470 项（纯 JVM 429 项 + 需 org.json/android.
 没有 Gradle。直接用 `aapt2` + `javac` + `d8` + `apksigner` 拼出来，
 速度快，依赖少，一个脚本搞定。
 
-### 需要
+### 需要（出包环境）
 
-- JDK 17+
-- Android SDK 的 `android.jar`（API 35）
-- `aapt2`、`d8`、`apksigner`、`zipalign`（在 build-tools 里）
+- JDK 17 LTS
+- Android SDK 的 `android.jar`（android-35）
+- build-tools 35.0.1 的 `aapt2`、`d8`、`apksigner`、`zipalign`
+  （zipalign 必需，缺失预检就报错）
+- org.json jar（单测 Pending 组用，放 `toolchain/org.json.jar`
+  或设 `ORG_JSON_JAR`）
 - `zip`、`keytool`（生成签名时）
 - GNU grep/sed（Linux/Termux；脚本用了 GNU 写法）
+- keystore/口令**只在最后签名步需要**：前面 0-6 步（单测到
+  对齐）不需要签名条件，口令也不会暴露给单测子进程
 
 ### 准备 `android.jar`
 
@@ -103,14 +108,23 @@ export KSPASS='你的口令'        # 方式一：环境变量
 # 方式二：把口令写进 ~/.kemi_pass 并 chmod 600 ~/.kemi_pass
 ```
 
-两个都没有，构建会直接停下来报错。
+两个都没有，构建会跑完 0-6 步、在签名步停下并明说缺什么
+（exit 2），未签名产物留在 `build/apk/unsigned.apk`，不会
+冒充正式包，旧正式包与版本号都不动。
 
 ### 出包
 
 ```bash
-bash build.sh          # 版本号不变
-bash build.sh --bump   # 版本号 +1（十进制进位）
+bash build.sh                  # 版本号不变，出正式签名包
+bash build.sh --bump           # 版本号 +1（十进制进位）
+bash build.sh --unsigned-check # 只跑 0-6 步验证未签名产物
+                               # （不可安装/不可发布，不动旧包）
 ```
+
+`core-lambda-stubs.jar`（javac 生成 lambda 需要）脚本会自动
+找：`CORE_LAMBDA_STUBS_JAR` 环境变量 → android.jar 同目录 →
+`toolchain/` → d8 同目录；都找不到就现场生成等价 stub，且
+守卫它不进 dex。d8 带 `--lib android.jar --release`。
 
 产物在仓库根目录：`可密-<版本>.apk`（另有一份 `可密.apk` 副本），构建末尾打印 SHA-256。
 出包前默认先跑 `run_tests.sh` 且要求跑全：Pending 组（41 项）因缺
@@ -152,20 +166,20 @@ bash run_tests.sh
 |---|---|---|
 | CryptoTest | 31 | 加密 + PBKDF2 已知向量 |
 | VaultTest | 37 | 存储与序列化、改密迭代升级/回滚 |
-| GenTest | 25 | 密码生成 |
-| DomainTest | 30 | 域名处理 |
+| GenTest | 35 | 密码生成 |
+| DomainTest | 40 | 域名处理 |
 | QrTest | 18 | 二维码编码 |
-| TotpTest | 21 | TOTP（RFC 6238 向量 + otpauth 解析） |
-| AutofillMatchTest | 16 | 自动填充站点匹配 |
+| TotpTest | 28 | TOTP（RFC 6238 向量 + otpauth 解析） |
+| AutofillMatchTest | 23 | 自动填充站点匹配 |
 | PasteParserTest | 15 | 粘贴识别 + CSV 导入（表头/TOTP 列/密码空格） |
 | ExtraTest | 22 | 1.7.7 新增逻辑（搜索/合并/域名/TOTP/坏输入等） |
-| V3Test | 169 | 格式 v3：置顶/回收站/分类合并/墓碑/包名/迁移/CSV + BLOCKING 补修回归 |
-| XingyuFixTest | 31 | 星语审查补修：锁定判定/降级密钥处置/导入回滚守卫 |
-| VaultStoreTest | 14 | 原子写/.bak/大小上限/迁移后 .bak 刷新（纯 File 核心） |
+| V3Test | 162 | 格式 v3：置顶/回收站/分类合并/墓碑/包名/迁移/CSV + BLOCKING 补修回归 |
+| XingyuFixTest | 48 | 星语审查补修：锁定判定/降级密钥处置/导入回滚守卫 |
+| VaultStoreTest | 25 | 原子写/.bak/大小上限/迁移后 .bak 刷新（纯 File 核心） |
 | PendingSaveTest | 11 | 待确认暂存序列化与加密链路、包名与旧格式兼容（需 org.json + android.jar） |
-| PendingTest | 30 | 二维码载荷编解码、v3 字段往返、纯备注/TOTP/手机条目（需 org.json + android.jar） |
+| PendingTest | 34 | 二维码载荷编解码、v3 字段往返、纯备注/TOTP/手机条目（需 org.json + android.jar） |
 
-合计 **470 项**；其中纯 JVM 组 429 项、Pending 组 41 项
+合计 **529 项**；其中纯 JVM 组 484 项、Pending 组 45 项
 2026-12-14 实跑全过（Pending 组需 org.json jar 与 android.jar，
 放 `toolchain/org.json.jar` 与 `toolchain/android-35/` 后由
 run_tests.sh 一并跑，或用 ORG_JSON_JAR/ANDROID_JAR 环境变量指定）。
@@ -200,6 +214,14 @@ run_tests.sh 一并跑，或用 ORG_JSON_JAR/ANDROID_JAR 环境变量指定）�
   CSV 不是完整迁移，完整迁移用加密备份。
   CSV 文件别经聊天软件发，用完即删。导入时未知分类名会新建分类。
 
+## 列表性能口径（星P1 评估）
+
+主页列表是 ScrollView 全量建 View，暂不做虚拟化
+（RecyclerView）：个人密码库通常几十到一两百条，全量重建
+成本可接受，且已有 200ms 搜索防抖 + 指纹跳过重建兜底。
+立项虚拟化条件：条目超过 300 条，或真机实测重建掉帧/
+搜索卡顿——届时一并评估保存深拷贝与分组归组成本。
+
 ## 已知限制
 
 - **自动填充只认标准登录表单**。有的 App 用自定义控件，系统拿不到字段信息，就填不了。
@@ -214,7 +236,7 @@ run_tests.sh 一并跑，或用 ORG_JSON_JAR/ANDROID_JAR 环境变量指定）�
 
 从 `release/` 里拿 APK 直接装。需要 Android 24（7.0）以上（Manifest minSdk 24；README 旧版写的 26 已更正）。
 
-注意：`release/` 里目前仍是 1.7.4 的 APK，尚未包含 1.7.5 / 1.7.6 / 1.7.7 / 1.8.0 / 1.8.1 的源码改动（本机无签名 keystore，未塞错签包）；
+注意：`release/` 里目前仍是 1.7.4 的 APK，尚未包含 1.7.5 / 1.7.6 / 1.7.7 / 1.8.0 / 1.8.1 / 1.8.2 的源码改动（本机无签名 keystore，未塞错签包）；
 新包打出后会同步到这里并更新下面的哈希。
 
 `release/` 里 1.7.4 APK 的 SHA-256（装之前可核对，确认成品没被换过）：

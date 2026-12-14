@@ -103,21 +103,26 @@ public final class QrPayload {
             }
             return PREFIX + o.toString();
         } catch (Exception ex) {
-            return PREFIX + "{}";
+            // 星N21：编码失败显式返回 null，调用方报错；
+            // 绝不静默返回 KEMI1:{} 照常画一张空码
+            return null;
         }
     }
 
     /** 只编码一块墓碑（分享「这条已删」时用，接收端走合并判定防复活） */
     public static String encodeTombstone(Tombstone t) {
+        if (t == null || t.id == null || t.id.isEmpty() || t.deletedAt <= 0) {
+            return null;
+        }
         try {
             JSONObject o = new JSONObject();
             JSONObject z = new JSONObject();
-            z.put("i", nz(t == null ? "" : t.id));
-            z.put("x", t == null ? 0 : t.deletedAt);
+            z.put("i", t.id);
+            z.put("x", t.deletedAt);
             o.put("z", z);
             return PREFIX + o.toString();
         } catch (Exception ex) {
-            return PREFIX + "{}";
+            return null;
         }
     }
 
@@ -179,8 +184,16 @@ public final class QrPayload {
             e.password = o.optString("p", "");
             e.notes = o.optString("o", "");
             e.totpSecret = o.optString("s", "");
-            String algo = o.optString("a", "SHA1");
-            e.totpAlgo = com.kemi.vault.crypto.Totp.isKnownAlgo(algo) ? algo : "SHA1";
+            // 星N13：算法归一（SHA-256 也认），真不认识/密钥
+            // 格式不对整条拒绝，不降级 SHA1、不收坏密钥
+            String algo = com.kemi.vault.crypto.Totp.normalizeAlgo(
+                    o.optString("a", "SHA1"));
+            if (algo == null) return null;
+            e.totpAlgo = algo;
+            if (!e.totpSecret.isEmpty()
+                    && !com.kemi.vault.crypto.Totp.isValidSecret(e.totpSecret)) {
+                return null;
+            }
             int digits = o.optInt("d", 6);
             e.totpDigits = (digits >= 6 && digits <= 8) ? digits : 6;
             int period = o.optInt("r", 30);

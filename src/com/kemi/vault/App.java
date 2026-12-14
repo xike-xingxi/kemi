@@ -219,7 +219,13 @@ public class App extends Application {
 
     /** 锁定并清空 */
     public void lock() {
+        // 星N8：锁库立刻清自己放进剪贴板的那份，不等定时器
+        com.kemi.vault.util.ClipboardUtil.clearIfOurs(this);
+        com.kemi.vault.ui.MainActivity.clearUiStateOnLock();
         if (vault != null) {
+            // 星N17：分类定义已在库内（门控关）时清 SP 明文名
+            // 缓存；老库迁移未落盘前 SP 是唯一定义源，绝不清
+            com.kemi.vault.data.FieldStore.clearCacheOnLock(this, vault);
             vault.lock();
             vault = null;
         }

@@ -52,6 +52,7 @@ public class PendingSave {
     /** 最多攒这么多，太多说明用户根本没在管，别无限堆 */
     private static final int MAX = 20;
     private static final String KEY_COUNT = "count_cache";
+    private static final String KEY_EVICTED = "evicted_count";
     private static final long EXPIRE_MS = 7L * 24 * 3600 * 1000; // S12：7 天过期
 
     private final SharedPreferences sp;
@@ -138,7 +139,10 @@ public class PendingSave {
                 byte[] blob = Base64.decode(enc, Base64.NO_WRAP);
                 byte[] plain = Crypto.decrypt(getOrCreateKey(), blob);
                 try {
-                    List<Item> items = pruneExpired(itemsFromBytes(plain));
+                    List<Item> raw = itemsFromBytes(plain);
+                    List<Item> items = pruneExpired(raw);
+                    // 星N20：过期清掉后落盘+同步计数，不留陈旧 count
+                    if (items.size() != raw.size()) persist(items);
                     return items;
                 } finally {
                     Crypto.wipe(plain);
@@ -146,7 +150,8 @@ public class PendingSave {
             } catch (Exception e) {
                 // 密钥没了/数据坏了：这批暂存解不开，清掉重来，别一直报错
                 Log.w(TAG, "暂存解密失败，清掉重来：" + e.getClass().getSimpleName());
-                sp.edit().remove(KEY_ENC).apply();
+                // 星N20：计数同步清零，不留「有 N 条待确认」假象
+                sp.edit().remove(KEY_ENC).putInt(KEY_COUNT, 0).commit();
                 return new ArrayList<>();
             }
         }
@@ -215,6 +220,7 @@ public class PendingSave {
                     && eq(x.username, item.username)
                     && eq(x.password, item.password)
                     && eq(x.email, item.email)
+                    && eq(x.phone, item.phone)
                     && eq(x.url, item.url)
                     && eq(x.packageName, item.packageName)) {
                 return;
@@ -222,8 +228,15 @@ public class PendingSave {
         }
 
         list.add(0, item);
+        int evicted = 0;
         while (list.size() > MAX) {
             list.remove(list.size() - 1);
+            evicted++;
+        }
+        if (evicted > 0) {
+            // 星N20：满了静默淘汰最旧的要留痕，待确认页提示
+            sp.edit().putInt(KEY_EVICTED,
+                    sp.getInt(KEY_EVICTED, 0) + evicted).commit();
         }
         persist(list);
     }
@@ -242,14 +255,20 @@ public class PendingSave {
     }
 
     public void clear() {
-        sp.edit().remove(KEY_ENC).remove(KEY_LEGACY).putInt(KEY_COUNT, 0).apply();
+        sp.edit().remove(KEY_ENC).remove(KEY_LEGACY)
+                .putInt(KEY_COUNT, 0).putInt(KEY_EVICTED, 0).commit();
+    }
+
+    /** 因满 20 条被淘汰的累计数（星N20），待确认页显示提示 */
+    public int evictedCount() {
+        return sp.getInt(KEY_EVICTED, 0);
     }
 
     /** P9：条数明文缓存（非敏感），进主页/设置页不再主线程解密暂存 */
     public int count() {
         if (sp.contains(KEY_COUNT)) return sp.getInt(KEY_COUNT, 0);
         int n = all().size();
-        sp.edit().putInt(KEY_COUNT, n).apply();
+        sp.edit().putInt(KEY_COUNT, n).commit();
         return n;
     }
 
@@ -272,11 +291,12 @@ public class PendingSave {
             } finally {
                 Crypto.wipe(plain);
             }
-            sp.edit()
+            boolean ok = sp.edit()
                     .putString(KEY_ENC, Base64.encodeToString(blob, Base64.NO_WRAP))
                     .putInt(KEY_COUNT, list.size())
                     .remove(KEY_LEGACY)
-                    .apply();
+                    .commit();
+            if (!ok) Log.w(TAG, "暂存写入未落盘");
         } catch (Exception e) {
             // 只记异常类名，绝不把内容打进日志
             Log.w(TAG, "暂存写入失败：" + e.getClass().getSimpleName());

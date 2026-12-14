@@ -111,11 +111,43 @@ public class PendingActivity extends BaseActivity {
 
     private LinearLayout listContainer;
 
+    /** 加载代次（星P4）：后发先至的旧结果不覆盖新列表 */
+    private int loadGen = 0;
+
     private void refresh() {
         if (listContainer == null) return;
+        // 星P4：解密暂存移后台线程，主线程只显 loading；
+        // 代次防陈旧（连刷/存完刷新时旧结果晚到不覆盖）
+        final int gen = ++loadGen;
         listContainer.removeAllViews();
+        TextView loading = Ui.text(this, "正在读取待确认记录…", 13f, Ui.TEXT_DIM);
+        loading.setGravity(Gravity.CENTER);
+        loading.setPadding(0, Ui.dp(this, 24), 0, Ui.dp(this, 24));
+        listContainer.addView(loading);
+        new Thread(() -> {
+            List<PendingSave.Item> items = store.all();
+            int evicted = store.evictedCount();
+            runOnUiThread(() -> {
+                if (gen != loadGen || isFinishing()) return;
+                renderItems(items, evicted);
+            });
+        }).start();
+    }
 
-        List<PendingSave.Item> items = store.all();
+    private void renderItems(List<PendingSave.Item> items, int evicted) {
+        listContainer.removeAllViews();
+        if (evicted > 0) {
+            // 星N20：满 20 条淘汰过最旧的，明说不静默
+            LinearLayout warn = Ui.card(this);
+            TextView wt = Ui.text(this,
+                    "待确认最多留 20 条，之前有 " + evicted
+                    + " 条最旧的已被挤掉。及时处理下面的记录。",
+                    13f, Ui.WARN);
+            wt.setLineSpacing(0, 1.35f);
+            warn.addView(wt);
+            listContainer.addView(warn);
+            listContainer.addView(Ui.spacer(this, 10));
+        }
 
         if (items.isEmpty()) {
             LinearLayout card = Ui.card(this);
@@ -261,6 +293,7 @@ public class PendingActivity extends BaseActivity {
     /** 存之前让用户改个名字，不然一堆包名认不出是哪家 */
     private void askTitleThenSave(PendingSave.Item it) {
         android.widget.EditText input = Ui.input(this, "给这条起个名字");
+        input.setContentDescription("给这条起个名字");
         String guess = it.title == null ? "" : it.title;
         input.setText(guess);
         if (input.getText().length() > 0) {

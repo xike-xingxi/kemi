@@ -426,21 +426,43 @@ public final class Entry {
 
     /** 多关键词 AND 搜索（F1）：空格拆词，每词都要在任一字段命中 */
     public boolean matchesQuery(String query) {
-        if (query == null || query.trim().isEmpty()) return true;
-        String hay = searchHaystack();
+        return matchesWords(splitQuery(query));
+    }
+
+    /** 查询词预拆（星P5/N25：整表搜索只拆一次，不逐条 split） */
+    public static java.util.List<String> splitQuery(String query) {
+        java.util.List<String> out = new ArrayList<>();
+        if (query == null) return out;
         for (String w : query.trim().toLowerCase(java.util.Locale.ROOT).split("\\s+")) {
-            if (!w.isEmpty() && !hay.contains(w)) return false;
+            if (!w.isEmpty()) out.add(w);
+        }
+        return out;
+    }
+
+    public boolean matchesWords(java.util.List<String> words) {
+        if (words == null || words.isEmpty()) return true;
+        String hay = searchHaystack();
+        for (String w : words) {
+            if (!hay.contains(w)) return false;
         }
         return true;
     }
 
     private transient String cachedHaystack;
-    private transient int cachedHaystackHash;
+    private transient long cachedHaystackHash;
 
-    /** 小写搜索串缓存（P6）：字段指纹变了才重拼 */
+    /** 锁库时清搜索缓存明文（星N25），Vault.lock 统一调用 */
+    public void clearSearchCache() {
+        cachedHaystack = null;
+        cachedHaystackHash = 0;
+    }
+
+    /**
+     * 小写搜索串缓存：64 位 FNV 指纹（旧 32 位 Objects.hash
+     * 碰撞会返回陈旧结果，星N25），字段变了才重拼。
+     */
     public String searchHaystack() {
-        int h = java.util.Objects.hash(title, username, email, phone, notes,
-                urls == null ? 0 : urls.hashCode(), custom == null ? 0 : custom.hashCode());
+        long h = haystackFingerprint();
         if (cachedHaystack != null && h == cachedHaystackHash) return cachedHaystack;
         StringBuilder sb = new StringBuilder();
         appendLower(sb, title); appendLower(sb, username); appendLower(sb, email);
@@ -452,6 +474,31 @@ public final class Entry {
         cachedHaystack = sb.toString();
         cachedHaystackHash = h;
         return cachedHaystack;
+    }
+
+    private long haystackFingerprint() {
+        long h = 0xcbf29ce484222325L;
+        String[] fields = {title, username, email, phone, notes};
+        for (String f : fields) h = fnv(h, f);
+        if (urls != null) for (String u : urls) h = fnv(h, u);
+        if (custom != null) {
+            for (Map.Entry<String, String> e : custom.entrySet()) {
+                h = fnv(h, e.getKey());
+                h = fnv(h, e.getValue());
+            }
+        }
+        return h;
+    }
+
+    private static long fnv(long h, String s) {
+        if (s == null) return h * 0x100000001b3L;
+        for (int i = 0; i < s.length(); i++) {
+            h ^= s.charAt(i);
+            h *= 0x100000001b3L;
+        }
+        h ^= 0x9e37;
+        h *= 0x100000001b3L;
+        return h;
     }
 
     private static void appendLower(StringBuilder sb, String s) {

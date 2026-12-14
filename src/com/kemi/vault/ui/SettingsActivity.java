@@ -155,7 +155,16 @@ public class SettingsActivity extends BaseActivity {
         addSwitchRow(sec, "复制后自动清空剪贴板",
             Prefs.isClipboardClearEnabled(this),
             (v, checked) -> {
-                Prefs.setClipboardClearEnabled(this, checked);
+                if (checked) {
+                    Prefs.setClipboardClearEnabled(this, true);
+                    buildUi();
+                } else {
+                    // 星N7：关掉安全设置要再验主密码，取消回弹
+                    requireMasterPassword("关闭剪贴板自动清空", () -> {
+                        Prefs.setClipboardClearEnabled(this, false);
+                        buildUi();
+                    }, this::buildUi);
+                }
             });
         addDivider(sec);
         boolean clipOn = Prefs.isClipboardClearEnabled(this);
@@ -173,10 +182,13 @@ public class SettingsActivity extends BaseActivity {
         addSwitchRow(sec, bioName(), bioOn, (v, checked) -> {
             if (checked) {
                 enableBiometric();
-            } else {
-                com.kemi.vault.crypto.BiometricVault.disable(this);
+            } else if (com.kemi.vault.crypto.BiometricVault.disable(this)) {
                 buildUi();
                 toast(bioName() + "已关闭");
+            } else {
+                // 星B3：关不掉明说，开关按真实状态回弹
+                buildUi();
+                toast("指纹托管没关干净，再关一次");
             }
             // 界面按真实存储状态回弹一次。
             // 开关控件点一下自己就会变绿，但那只是视觉，
@@ -308,13 +320,20 @@ public class SettingsActivity extends BaseActivity {
         // ---- 锁定按钮 ----
         TextView lockBtn = Ui.secondaryButton(this, "立即锁定");
         Ui.pressable(lockBtn);
-        lockBtn.setOnClickListener(v -> {
-            App.get().lock();
-            Intent i = new Intent(this, UnlockActivity.class);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-            startActivity(i);
-            finish();
-        });
+        // 星I6：立即锁定在拇指区，加确认防误触（锁了要重输密码）
+        lockBtn.setOnClickListener(v -> Ui.showSecure(
+                new AlertDialog.Builder(this, Ui.dialogTheme(this))
+                .setTitle("立即锁定？")
+                .setMessage("锁定后要用主密码（或指纹）重新进来。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("锁定", (d, w) -> {
+                    App.get().lock();
+                    Intent i = new Intent(this, UnlockActivity.class);
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                            | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                    startActivity(i);
+                    finish();
+                }).create()));
         root.addView(lockBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -922,7 +941,7 @@ public class SettingsActivity extends BaseActivity {
             cb.onChanged(sw, state[0]);
         });
         Ui.asCheckable(sw, label + (checked ? "，已开启" : "，已关闭"), checked); // 星A2
-        row.setOnClickListener(v -> sw.performClick());
+        // 星I6：只有开关本体可点（48dp+），整行可点误触率高
         row.addView(sw);
         parent.addView(row);
     }
@@ -958,12 +977,22 @@ public class SettingsActivity extends BaseActivity {
             if (modes[i] == current) { idx = i; break; }
         }
 
+        final int curIdx = idx;
         Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("验证时机")
             .setSingleChoiceItems(names, idx, (d, which) -> {
-                Prefs.setReauthMode(this, modes[which]);
                 d.dismiss();
-                buildUi();
+                // 星N7：改弱验证时机（等更久/仅重启/从不）要再验
+                // 主密码；改强直接生效。modes 按强到弱排。
+                if (which > curIdx) {
+                    requireMasterPassword("改弱验证时机", () -> {
+                        Prefs.setReauthMode(this, modes[which]);
+                        buildUi();
+                    }, this::buildUi);
+                } else {
+                    Prefs.setReauthMode(this, modes[which]);
+                    buildUi();
+                }
             })
             .setNegativeButton("取消", null)
             .create());
@@ -1067,6 +1096,7 @@ public class SettingsActivity extends BaseActivity {
                     boolean wrongPw = false;
                     final boolean bioWasOn =
                             com.kemi.vault.crypto.BiometricVault.isEnabled(this);
+                    final boolean[] bioOff = {true}; // 星B3 作废结果
                     // 改密回滚用：changeMasterPassword 先换内存密钥再落盘，
                     // 落盘失败时内存/磁盘不一致会把用户锁死（见 Vault 的快照说明）。
                     // 先拍快照，失败就把内存密钥退回旧的，跟磁盘重新一致
@@ -1093,7 +1123,8 @@ public class SettingsActivity extends BaseActivity {
                         // 托管里存的还是旧主密码：改密必须作废一切旧凭据副本，
                         // 否则指纹解锁解出旧密码必然失败、还误报「主密码不对」
                         if (bioWasOn) {
-                            com.kemi.vault.crypto.BiometricVault.disable(this);
+                            bioOff[0] = com.kemi.vault.crypto
+                                    .BiometricVault.disable(this);
                         }
                     } catch (Vault.WrongPasswordException e) {
                         wrongPw = true;
@@ -1118,8 +1149,9 @@ public class SettingsActivity extends BaseActivity {
                         } else if (fErr != null) {
                             Toast.makeText(this, "没改成，密码还是旧的。再试一次", Toast.LENGTH_LONG).show();
                         } else if (bioWasOn) {
-                            Toast.makeText(this,
-                                    "主密码已改。" + bioName() + "已关闭，需要在设置里重新开启。旧备份记得重新导出",
+                            Toast.makeText(this, bioOff[0]
+                                    ? "主密码已改。" + bioName() + "已关闭，需要在设置里重新开启。旧备份记得重新导出"
+                                    : "主密码已改，但旧指纹记录没清干净，请手动关掉指纹再重新开启",
                                     Toast.LENGTH_LONG).show();
                             buildUi();
                         } else {
@@ -1128,6 +1160,82 @@ public class SettingsActivity extends BaseActivity {
                     });
                 }).start();
                 return true;
+        });
+    }
+
+    /** 导入/导出进行中守卫（星I7）：防重复点、防中途返回丢状态 */
+    private boolean ioBusy = false;
+
+    /**
+     * 敏感操作再验证（星N7）：导出、改弱安全设置前验一次
+     * 主密码。库开着时旁人拿手机就能导出明文 CSV/改弱锁定，
+     * 这道门把「解锁后」与「导出/改弱」分开。后台验密，
+     * 取消/验错走 onCancel 回弹界面。
+     */
+    private void requireMasterPassword(String title, Runnable onOk,
+                                       Runnable onCancel) {
+        // REVIEW-182：再验证与解锁同一套限流，验错计失败，
+        // 不能在设置页无限试主密码绕过解锁限流
+        int wait = Prefs.unlockWaitSeconds(this);
+        if (wait > 0) {
+            toast("密码连错太多次，等 " + wait + " 秒再试");
+            if (onCancel != null) onCancel.run();
+            return;
+        }
+        EditText[] o = new EditText[1];
+        android.widget.LinearLayout row =
+                Ui.passwordRow(this, "当前主密码", o);
+        row.setPadding(Ui.dp(this, 20), Ui.dp(this, 8),
+                Ui.dp(this, 20), Ui.dp(this, 8));
+        EditText input = o[0];
+        android.app.AlertDialog dlg = Ui.showSecure(
+                new AlertDialog.Builder(this, Ui.dialogTheme(this))
+                .setTitle(title)
+                .setMessage("输一次当前主密码确认是本人操作。")
+                .setView(row)
+                .setNegativeButton("取消", (d, w) -> {
+                    if (onCancel != null) onCancel.run();
+                })
+                .setPositiveButton("确认", null)
+                .create());
+        Ui.keepOpen(dlg, () -> {
+            String pw = input.getText().toString();
+            if (pw.isEmpty()) {
+                input.setError("先输入当前主密码");
+                input.requestFocus();
+                return false;
+            }
+            toast("正在验证主密码，约需几秒…");
+            final char[] cs = pw.toCharArray();
+            new Thread(() -> {
+                boolean ok = false;
+                try {
+                    byte[] bytes =
+                            com.kemi.vault.data.VaultStore.read(this);
+                    if (bytes != null) {
+                        com.kemi.vault.data.Vault probe =
+                                com.kemi.vault.data.Vault.open(
+                                        bytes, cs.clone());
+                        probe.lock();
+                        ok = true;
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    com.kemi.vault.crypto.Crypto.wipe(cs);
+                }
+                final boolean fOk = ok;
+                runOnUiThread(() -> {
+                    if (fOk) {
+                        Prefs.resetUnlockFails(this);
+                        onOk.run();
+                    } else {
+                        Prefs.recordUnlockFail(this);
+                        toast("主密码不对，没执行");
+                        if (onCancel != null) onCancel.run();
+                    }
+                });
+            }).start();
+            return true;
         });
     }
 
@@ -1142,7 +1250,8 @@ public class SettingsActivity extends BaseActivity {
             .setTitle("导出加密库？")
             .setMessage("文件里有全部条目（含回收站和分类），靠主密码保护。主密码弱的话，先改强再导出。文件别发给不信任的人。")
             .setNegativeButton("取消", null)
-            .setPositiveButton("继续导出", (d, w) -> launchExport())
+            .setPositiveButton("继续导出", (d, w) ->
+                    requireMasterPassword("导出加密库", this::launchExport, null))
             .create());
     }
 
@@ -1150,7 +1259,7 @@ public class SettingsActivity extends BaseActivity {
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("application/octet-stream");
-        String stamp = new SimpleDateFormat("yyyyMMdd-HHmm", Locale.getDefault())
+        String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.getDefault())
                 .format(new Date());
         i.putExtra(Intent.EXTRA_TITLE, "可密备份-" + stamp + ".kemivault");
         startActivityForResult(i, REQ_EXPORT);
@@ -1165,7 +1274,9 @@ public class SettingsActivity extends BaseActivity {
 
         if (req == REQ_EXPORT_CSV) {
             Vault v = App.get().getVault();
-            if (v == null) return;
+            if (v == null || ioBusy) return;
+            ioBusy = true; // 星I7 进行中守卫
+            Toast.makeText(this, "正在导出…", Toast.LENGTH_SHORT).show();
             new Thread(() -> {
                 Exception err = null;
                 try {
@@ -1179,15 +1290,20 @@ public class SettingsActivity extends BaseActivity {
                     }
                 } catch (Exception e) { err = e; }
                 final Exception fe = err;
-                runOnUiThread(() -> Toast.makeText(this,
-                    fe == null
-                        ? "已导出 CSV。这是明文文件，用完请删除。"
-                        : "导出失败，换个位置再试",
-                    Toast.LENGTH_LONG).show());
+                runOnUiThread(() -> {
+                    ioBusy = false;
+                    Toast.makeText(this,
+                        fe == null
+                            ? "已导出 CSV。这是明文文件，用完请删除。"
+                            : "导出失败，换个位置再试",
+                        Toast.LENGTH_LONG).show();
+                });
             }).start();
         } else if (req == REQ_EXPORT) {
             Vault v = App.get().getVault();
-            if (v == null) return;
+            if (v == null || ioBusy) return;
+            ioBusy = true;
+            Toast.makeText(this, "正在导出…", Toast.LENGTH_SHORT).show();
             // B-1：导出备份前对齐分类（迁移灌入/v3 库内为准），备份才带齐
             com.kemi.vault.data.FieldStore.reconcileCategories(this, v);
             // P8：整库加密+写文件走后台，流 try-with-resources
@@ -1203,6 +1319,7 @@ public class SettingsActivity extends BaseActivity {
                 } catch (Exception e) { err = e; }
                 final Exception fe = err;
                 runOnUiThread(() -> {
+                    ioBusy = false;
                     if (fe == null) {
                         Prefs.setLastExportAt(this, System.currentTimeMillis());
                         lastSettingsFp = "";
@@ -1232,7 +1349,9 @@ public class SettingsActivity extends BaseActivity {
                     + "不带算法/位数/周期）。完整迁移请用加密备份。"
                     + "别经聊天软件发送，用完请删除。")
             .setNegativeButton("取消", null)
-            .setPositiveButton("继续导出", (dd, w) -> launchExportCsv())
+            .setPositiveButton("继续导出", (dd, w) ->
+                    requireMasterPassword("导出 CSV（明文）",
+                            this::launchExportCsv, null))
             .create());
         android.widget.Button pos = d.getButton(AlertDialog.BUTTON_POSITIVE);
         if (pos != null) pos.setTextColor(Ui.DANGER);
@@ -1242,7 +1361,7 @@ public class SettingsActivity extends BaseActivity {
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("text/csv");
-        String stamp = new SimpleDateFormat("yyyyMMdd-HHmm", Locale.getDefault())
+        String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.getDefault())
                 .format(new Date());
         i.putExtra(Intent.EXTRA_TITLE, "可密导出-" + stamp + ".csv");
         startActivityForResult(i, REQ_EXPORT_CSV);
@@ -1309,8 +1428,14 @@ public class SettingsActivity extends BaseActivity {
                     return false;
                 }
 
+                if (ioBusy) return true;
+                ioBusy = true; // 星I7：导入进行中不可重复/不可取消半途
                 // 解密导入库 + 合并 + 落盘都在后台线程，别在主线程跑 PBKDF2
-                Toast.makeText(this, "正在导入…", Toast.LENGTH_SHORT).show();
+                android.app.AlertDialog impProgress = Ui.showSecure(
+                        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+                        .setTitle("正在导入")
+                        .setMessage("解密合并中，别关掉可密，完成后会提示结果。")
+                        .setCancelable(false).create());
                 new Thread(() -> {
                     String okMsg = null;
                     Exception err = null;
@@ -1411,6 +1536,8 @@ public class SettingsActivity extends BaseActivity {
                     final boolean fSaveFailed = saveFailed;
                     final boolean fRolledBack = rolledBack;
                     runOnUiThread(() -> {
+                        ioBusy = false;
+                        impProgress.dismiss();
                         if (fWrong) {
                             Toast.makeText(this, "那个库文件的密码不对",
                                     Toast.LENGTH_LONG).show();

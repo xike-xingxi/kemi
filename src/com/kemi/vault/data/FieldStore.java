@@ -168,18 +168,21 @@ public final class FieldStore {
         for (Field f : all(c)) {
             if (f.name.equalsIgnoreCase(clean)) return f.id;
         }
-        String id = "f_" + System.currentTimeMillis();
+        // 星N17：UUID 防毫秒撞 id；名字/顺序/编号同一次
+        // editor commit 落盘，不留半截定义
+        String id = "f_" + java.util.UUID.randomUUID().toString();
         SharedPreferences p = sp(c);
         String order = p.getString(KEY_ORDER, "");
-        p.edit()
+        int next = p.getInt(KEY_NEXT_NUM, 1000);
+        boolean ok = p.edit()
                 .putString(KEY_NAME_PREFIX + id, clean)
                 .putBoolean(KEY_BUILTIN_PREFIX + id, false)
                 .putString(KEY_ORDER, order.isEmpty() ? id : order + "," + id)
-                .apply();
-        // 编号一旦分配就固定，删别的字段不会影响它
-        allocNumber(c, id);
+                .putInt(KEY_NEXT_NUM, next + 1)
+                .putInt(KEY_NUM_PREFIX + id, next)
+                .commit();
         invalidate();
-        return id;
+        return ok ? id : null;
     }
 
     /**
@@ -344,6 +347,33 @@ public final class FieldStore {
         if (order.length() > 0) e.putString(KEY_ORDER, order.toString());
         e.putInt(KEY_NEXT_NUM, Math.max(1000, maxNum + 1));
         e.apply();
+        invalidate();
+    }
+
+    /**
+     * 锁库清 SP 明文分类名缓存（星N17）：仅当分类定义已在
+     * 加密库内（门控关）才清，解锁时 reconcile 从库内刷回；
+     * 老库迁移未落盘（门控开）SP 是唯一定义源，绝不清。
+     * nextNum 保留防编号复用串类。进程被杀时若没走锁库，
+     * 缓存仍在——残留已在台账注明。
+     */
+    public static void clearCacheOnLock(Context c, Vault vault) {
+        if (c == null || vault == null) return;
+        if (vault.isCategoryImportPending()) return;
+        SharedPreferences p = sp(c);
+        SharedPreferences.Editor e = p.edit();
+        String order = p.getString(KEY_ORDER, "");
+        if (order != null) {
+            for (String id : order.split(",")) {
+                String t = id.trim();
+                if (t.isEmpty()) continue;
+                e.remove(KEY_NAME_PREFIX + t);
+                e.remove(KEY_BUILTIN_PREFIX + t);
+                e.remove(KEY_NUM_PREFIX + t);
+            }
+        }
+        e.remove(KEY_ORDER);
+        e.commit();
         invalidate();
     }
 

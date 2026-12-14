@@ -195,17 +195,26 @@ public final class DomainUtil {
         }
         s = s.substring(0, cut);
 
-        // 端口单独记下来，后面按「主机:端口」归组
+        // 先剥 userinfo（星N9）：user:pass@host 里的冒号在 @ 之前，
+        // 先切端口会把 pass@host 当端口、把 user 当主机，归组全错，
+        // 含密码串还可能被当条目标题展示。
+        int at = s.lastIndexOf('@');
+        if (at >= 0) s = s.substring(at + 1);
+
+        // 端口单独记下来，后面按「主机:端口」归组（IPv6 字面量不处理）
         String port = "";
         int colon = s.indexOf(':');
         if (colon >= 0) {
-            port = s.substring(colon);      // 含冒号
-            s = s.substring(0, colon);
+            String rest = s.substring(colon + 1);
+            if (rest.matches("\\d{1,5}")) {
+                port = s.substring(colon);  // 含冒号
+                s = s.substring(0, colon);
+            } else {
+                return "";
+            }
         }
-
-        // 去掉 user@
-        int at = s.lastIndexOf('@');
-        if (at >= 0) s = s.substring(at + 1);
+        // 尾点（FQDN 根点）与无尾点是同一主机，不去会漏填（星N9）
+        while (s.endsWith(".")) s = s.substring(0, s.length() - 1);
 
         s = s.trim();
         if (s.isEmpty()) return "";
@@ -234,41 +243,128 @@ public final class DomainUtil {
             return (looksLikeHost && s.length() >= 3) ? s + port : "";
         }
 
-        // 主域名取最后两段。够用，不做完整公共后缀解析
-        // （co.uk / com.cn 这种会归成 co.uk / com.cn，
-        //  对「找同站账号」这个用途来说影响不大，不值得为它引一份后缀表）
         String[] parts = s.split("\\.");
         if (parts.length <= 2) return s + port;
 
+        // 共享托管后缀（星N9 扩表）：后缀本身不是站点，租户在它
+        // 前面一段——alice.github.io 与 bob.github.io 不是同站，
+        // 跨租户互认会把密码填到别人站上。取「租户+后缀」。
+        String shared = sharedSuffixOf(s);
+        if (shared != null) {
+            String[] sp = shared.split("\\.");
+            if (parts.length > sp.length) {
+                StringBuilder sb = new StringBuilder();
+                for (int i = parts.length - sp.length - 1; i < parts.length; i++) {
+                    if (sb.length() > 0) sb.append('.');
+                    sb.append(parts[i]);
+                }
+                return sb.toString() + port;
+            }
+            return s + port;
+        }
+
         String last2 = parts[parts.length - 2] + "." + parts[parts.length - 1];
-        // 二级后缀 / 共享托管后缀（S13：alice.github.io 与 bob.github.io 不是同站）取三段
-        if ((isSecondLevel(parts[parts.length - 2]) || isSharedSuffix(last2)) && parts.length >= 3) {
+        // 二级后缀（co.uk/com.cn/me.uk/or.jp…）取三段
+        if (isSecondLevelSuffix(last2) && parts.length >= 3) {
             return parts[parts.length - 3] + "." + last2 + port;
         }
         return last2 + port;
     }
 
-    /** 常见共享托管后缀：命中时多取一段，避免把不同用户站点判成同站 */
-    private static boolean isSharedSuffix(String last2) {
-        switch (last2) {
-            case "github.io": case "gitlab.io": case "netlify.app": case "vercel.app":
-            case "pages.dev": case "blogspot.com": case "wordpress.com": case "appspot.com":
-            case "herokuapp.com": case "firebaseapp.com": case "web.app": case "workers.dev":
-            case "r2.dev": case "surge.sh": case "gitbook.io": case "readthedocs.io":
-                return true;
-            default:
-                return false;
+    /** 共享托管后缀表（精简版公共后缀，星N9）；命中返回后缀本身 */
+    private static final String[] SHARED_SUFFIXES = {
+        "github.io", "gitlab.io", "netlify.app", "vercel.app",
+        "pages.dev", "blogspot.com", "wordpress.com", "appspot.com",
+        "herokuapp.com", "firebaseapp.com", "web.app", "workers.dev",
+        "r2.dev", "surge.sh", "gitbook.io", "readthedocs.io",
+        "azurewebsites.net", "cloudfront.net", "bitbucket.io",
+        "s3.amazonaws.com", "storage.googleapis.com",
+        "blob.core.windows.net", "cloudfunctions.net", "run.app",
+        "fly.dev", "onrender.com", "railway.app", "deno.dev",
+        "repl.co", "glitch.me", "shinyapps.io", "pythonanywhere.com",
+        "ngrok.io", "ngrok-free.app", "trycloudflare.com",
+    };
+
+    private static String sharedSuffixOf(String host) {
+        String best = null;
+        for (String suf : SHARED_SUFFIXES) {
+            if ((host.equals(suf) || host.endsWith("." + suf))
+                    && (best == null || suf.length() > best.length())) {
+                best = suf;
+            }
         }
+        return best;
     }
 
-    private static boolean isSecondLevel(String s) {
-        switch (s) {
+    /**
+     * 二级公共后缀：通用类（co/com/net/org/gov/edu/ac）只在
+     * 两字母国家域下成立（foo.com.cn），foo.com.com 不是；
+     * 另补 me.uk/or.jp 这类通用类盖不住的（星N9）。
+     */
+    private static boolean isSecondLevelSuffix(String last2) {
+        String[] p = last2.split("\\.");
+        if (p.length != 2) return false;
+        switch (last2) {
+            case "me.uk": case "sch.uk": case "ltd.uk": case "plc.uk":
+            case "net.uk": case "nhs.uk": case "police.uk": case "mod.uk":
+            case "or.jp": case "ne.jp": case "go.jp": case "ad.jp":
+            case "ed.jp": case "gr.jp": case "lg.jp":
+            case "asn.au": case "id.au":
+            case "gen.nz": case "kiwi.nz": case "maori.nz":
+            case "com.br": case "com.tw": case "com.hk": case "com.sg":
+            case "com.my": case "com.ph": case "com.vn": case "com.tr":
+            case "com.mx": case "com.ar": case "com.co": case "com.pe":
+            case "co.kr": case "co.in": case "co.id": case "co.th":
+            case "co.za": case "co.il": case "co.nz": case "co.jp":
+                return true;
+            default:
+                break;
+        }
+        if (p[1].length() != 2) return false;
+        switch (p[0]) {
             case "co": case "com": case "net": case "org":
             case "gov": case "edu": case "ac":
                 return true;
             default:
                 return false;
         }
+    }
+
+    /**
+     * 展示用网址掩码（星N9）：user:pass@host 里的凭据不许原样
+     * 出现在详情页/读屏描述里，掩成 ***@host。无 userinfo 原样返回。
+     */
+    public static String maskUserinfo(String url) {
+        if (url == null) return "";
+        int scheme = url.indexOf("://");
+        int start = scheme >= 0 ? scheme + 3 : 0;
+        int cut = url.length();
+        for (char c : new char[]{'/', '?', '#'}) {
+            int i = url.indexOf(c, start);
+            if (i >= 0 && i < cut) cut = i;
+        }
+        int at = url.lastIndexOf('@', cut - 1);
+        if (at < start) return url;
+        return url.substring(0, start) + "***@" + url.substring(at + 1);
+    }
+
+    /** 网址 scheme 是否 http/https（星N12 打开白名单）；无 scheme 视为可补 https */
+    public static boolean isHttpUrl(String url) {
+        if (url == null) return false;
+        String s = url.trim().toLowerCase(Locale.ROOT);
+        if (s.isEmpty()) return false;
+        int p = s.indexOf("://");
+        if (p < 0) {
+            // intent:... / javascript:... 这类无 // 的 scheme 同样拒
+            int colon = s.indexOf(':');
+            if (colon > 0 && s.substring(0, colon).matches("[a-z][a-z0-9+.-]*")
+                    && !s.substring(colon + 1).matches("\\d+.*")) {
+                return false;
+            }
+            return true;
+        }
+        String scheme = s.substring(0, p);
+        return scheme.equals("http") || scheme.equals("https");
     }
 
     /**
@@ -283,13 +379,27 @@ public final class DomainUtil {
      * @param urls  条目的网址列表
      */
     public static boolean siteMatches(String query, List<String> urls) {
-        // S13：比较时剥端口——页面 webDomain 无端口，条目网址带 :8443 也应命中
-        String q = stripPort(rootDomain(query));
+        // S13：页面 webDomain 无端口，条目网址带 :8443 也应命中；
+        // 但两边都带端口且不同 = 同主机不同服务，不互填（星N9）。
+        String qRoot = rootDomain(query);
+        String q = stripPort(qRoot);
         if (q.isEmpty() || urls == null) return false;
+        String qPort = portOf(qRoot);
         for (String u : urls) {
-            if (u != null && q.equals(stripPort(rootDomain(u)))) return true;
+            if (u == null) continue;
+            String uRoot = rootDomain(u);
+            if (!q.equals(stripPort(uRoot))) continue;
+            String uPort = portOf(uRoot);
+            if (!qPort.isEmpty() && !uPort.isEmpty() && !qPort.equals(uPort)) continue;
+            return true;
         }
         return false;
+    }
+
+    private static String portOf(String host) {
+        if (host == null) return "";
+        int i = host.lastIndexOf(':');
+        return i > 0 ? host.substring(i) : "";
     }
 
     private static String stripPort(String host) {

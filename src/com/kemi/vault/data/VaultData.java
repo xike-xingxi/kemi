@@ -178,6 +178,13 @@ public final class VaultData {
      * 墓碑同 id 取较新 deletedAt。
      */
     static void dedupeInPlace(VaultData d) {
+        // 星N22：空 id 条目补新 UUID——空 id 无法被 findById/
+        // 墓碑/合并认领，会成影子条目；补号后下次保存落盘。
+        for (Entry e : d.entries) {
+            if (e != null && (e.id == null || e.id.isEmpty())) {
+                e.id = java.util.UUID.randomUUID().toString();
+            }
+        }
         List<Entry> es = dedupeEntries(d.entries);
         d.entries.clear();
         d.entries.addAll(es);

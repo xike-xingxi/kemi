@@ -81,8 +81,16 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
             // 之前是一遍扫描，谁在前面谁先占位；某些页面的密码框
             // 排在账号框前面、或者 inputType 判得不准，就会把密码
             // 填到本来该放账号的框里。分两遍扫，密码永远是密码。
+            // 星N4：改密表单填充选当前密码框，不糊新密码框
+            java.util.List<FieldInfo> pwFields = new java.util.ArrayList<>();
             for (FieldInfo f : fields) {
-                if (f.isPassword) { passwordId = f.id; break; }
+                if (f.isPassword) pwFields.add(f);
+            }
+            if (!pwFields.isEmpty()) {
+                int[] kinds = new int[pwFields.size()];
+                for (int i = 0; i < kinds.length; i++) kinds[i] = pwFields.get(i).kind;
+                passwordId = pwFields.get(
+                        AutofillMatcher.chooseFillPasswordIndex(kinds)).id;
             }
             for (FieldInfo f : fields) {
                 if (f.isPassword || f.isUrl) continue;
@@ -121,8 +129,19 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
                 SaveInfo.Builder save = new SaveInfo.Builder(
                         SaveInfo.SAVE_DATA_TYPE_PASSWORD,
                         new AutofillId[]{passwordId});
-                if (usernameId != null) save.setOptionalIds(new AutofillId[]{usernameId});
-                if (emailId != null) save.setOptionalIds(new AutofillId[]{emailId});
+                // 星N3：setOptionalIds 是覆盖语义，连调两次只剩
+                // 最后一个——合并成一个数组一次传入（账号/邮箱/
+                // 手机 + 其余密码框，改密保存要拿到新密码值）
+                java.util.List<AutofillId> optional = new java.util.ArrayList<>();
+                if (usernameId != null) optional.add(usernameId);
+                if (emailId != null) optional.add(emailId);
+                if (phoneId != null) optional.add(phoneId);
+                for (FieldInfo f : pwFields) {
+                    if (!f.id.equals(passwordId)) optional.add(f.id);
+                }
+                if (!optional.isEmpty()) {
+                    save.setOptionalIds(optional.toArray(new AutofillId[0]));
+                }
                 resp.setSaveInfo(save.build());
                 callback.onSuccess(resp.build());
                 return;
@@ -227,6 +246,26 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
 
                 // 邮箱框也算一种"账号"，填的时候优先用账号，账号空就填邮箱
                 if (f.isEmail) f.isUsername = true;
+
+                // 星N2：autofillHints 是 App 自己声明的语义，
+                // 优先于 hint/id 猜测（API26+ 才有）
+                f.kind = AutofillMatcher.FIELD_NONE;
+                if (android.os.Build.VERSION.SDK_INT >= 26) {
+                    f.kind = AutofillMatcher.classifyHints(
+                            node.getAutofillHints());
+                }
+                if (f.kind != AutofillMatcher.FIELD_NONE) {
+                    f.isPassword = f.kind == AutofillMatcher.FIELD_PASSWORD
+                            || f.kind == AutofillMatcher.FIELD_NEW_PASSWORD
+                            || f.kind == AutofillMatcher.FIELD_CURRENT_PASSWORD;
+                    f.isEmail = f.kind == AutofillMatcher.FIELD_EMAIL;
+                    f.isPhone = f.kind == AutofillMatcher.FIELD_PHONE;
+                    f.isUsername = f.kind == AutofillMatcher.FIELD_USERNAME
+                            || f.isEmail;
+                    if (f.isPassword) f.isUrl = false;
+                } else if (f.isPassword) {
+                    f.kind = AutofillMatcher.FIELD_PASSWORD;
+                }
 
                 out.add(f);
             }
@@ -433,12 +472,29 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
             String email = "";
             String phone = "";
 
+            // 星N4：改密三框（旧/新/确认）保存取新密码，
+            // 不抓第一个旧密码存进库
+            java.util.List<FieldInfo> pwFields = new java.util.ArrayList<>();
+            for (FieldInfo f : fields) {
+                if (f.isPassword) pwFields.add(f);
+            }
+            if (!pwFields.isEmpty()) {
+                int[] kinds = new int[pwFields.size()];
+                String[] values = new String[pwFields.size()];
+                for (int i = 0; i < kinds.length; i++) {
+                    kinds[i] = pwFields.get(i).kind;
+                    CharSequence v = pwFields.get(i).value;
+                    values[i] = v == null ? "" : v.toString();
+                }
+                int pick = AutofillMatcher.chooseSavePasswordIndex(kinds, values);
+                if (pick >= 0) password = values[pick];
+            }
             for (FieldInfo f : fields) {
                 CharSequence v = f.value;
                 if (v == null) continue;
                 String s = v.toString();
                 if (s.isEmpty()) continue;
-                if (f.isPassword && password.isEmpty()) password = s;
+                if (f.isPassword) continue;
                 else if (f.isEmail && email.isEmpty()) email = s;
                 else if (f.isPhone && phone.isEmpty()) phone = s;
                 else if (f.isUsername && username.isEmpty()) username = s;
@@ -488,6 +544,7 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
         boolean isUsername;
         boolean isEmail;
         boolean isPhone;
+        int kind;             // AutofillMatcher.FIELD_*（星N2/N4）
         CharSequence value;   // onSaveRequest 时才有
     }
 

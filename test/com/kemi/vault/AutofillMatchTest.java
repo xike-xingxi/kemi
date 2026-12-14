@@ -1,5 +1,6 @@
 package com.kemi.vault;
 
+import com.kemi.vault.autofill.AutofillMatcher;
 import com.kemi.vault.util.DomainUtil;
 
 import java.util.Arrays;
@@ -60,6 +61,29 @@ public class AutofillMatchTest {
                 "bank.com", Collections.<String>emptyList()));
         check("认不出域名的条目网址不命中", !DomainUtil.siteMatches(
                 "bank.com", urls("随手写的备注")));
+
+        // ---- 1.8.2 星N2/N4/T8 ----
+        check("hints 认 newPassword", AutofillMatcher.classifyHints(
+                new String[]{"newPassword"}) == AutofillMatcher.FIELD_NEW_PASSWORD);
+        check("hints 认 emailAddress", AutofillMatcher.classifyHints(
+                new String[]{"emailAddress"}) == AutofillMatcher.FIELD_EMAIL);
+        check("hints 认不出返回 NONE", AutofillMatcher.classifyHints(
+                new String[]{"postalCode"}) == AutofillMatcher.FIELD_NONE);
+        int[] kinds = {AutofillMatcher.FIELD_CURRENT_PASSWORD,
+                AutofillMatcher.FIELD_NEW_PASSWORD,
+                AutofillMatcher.FIELD_NEW_PASSWORD};
+        check("改密保存取新密码框", AutofillMatcher.chooseSavePasswordIndex(
+                kinds, new String[]{"old", "new1", "new1"}) == 1);
+        int[] kinds2 = {AutofillMatcher.FIELD_PASSWORD,
+                AutofillMatcher.FIELD_PASSWORD,
+                AutofillMatcher.FIELD_PASSWORD};
+        check("无 hint 改密取同值新密码", AutofillMatcher.chooseSavePasswordIndex(
+                kinds2, new String[]{"old", "new1", "new1"}) == 2);
+        check("改密填充取当前密码框", AutofillMatcher.chooseFillPasswordIndex(
+                kinds) == 0);
+        check("普通填充取密码框", AutofillMatcher.chooseFillPasswordIndex(
+                new int[]{AutofillMatcher.FIELD_NEW_PASSWORD,
+                        AutofillMatcher.FIELD_PASSWORD}) == 1);
 
         System.out.println();
         System.out.println("AutofillMatchTest: 通过 " + passed + "，失败 " + failed);

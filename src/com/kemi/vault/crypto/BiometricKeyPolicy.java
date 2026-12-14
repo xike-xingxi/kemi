@@ -31,6 +31,22 @@ public final class BiometricKeyPolicy {
     public static final int PURGE_KEY_AND_BLOB = 1;
     /** 只清托管密文（密钥已不存在，密文无用） */
     public static final int PURGE_BLOB_ONLY = 2;
+    /**
+     * 异常阻断（星B3 fail-closed）：判定/查询过程出错时拒绝
+     * 本次指纹、回退主密码，但钥匙和密文都不动——正常指纹
+     * 遇暂时故障不误清，降级钥匙遇清理故障也不许再用一次。
+     */
+    public static final int BLOCKED = 3;
+
+    /** 钥匙查询三态：查实存在 / 查实不存在 / 查询出错（星B3） */
+    public static final int KEY_EXISTS = 0;
+    public static final int KEY_ABSENT = 1;
+    public static final int KEY_ERROR = 2;
+
+    /** 清理执行结果三态 */
+    public static final int OUTCOME_KEEP = 0;
+    public static final int OUTCOME_PURGED = 1;
+    public static final int OUTCOME_BLOCKED = 2;
 
     private BiometricKeyPolicy() {
     }
@@ -45,12 +61,60 @@ public final class BiometricKeyPolicy {
     public static int decide(boolean hasBlob, boolean keyExists,
                              Boolean requiresAuth,
                              boolean hasRecordedLevel) {
-        if (!keyExists) {
+        return decide(hasBlob, keyExists ? KEY_EXISTS : KEY_ABSENT,
+                requiresAuth, hasRecordedLevel);
+    }
+
+    /**
+     * 三态版判定（星B3）：查询出错（KEY_ERROR）一律 BLOCKED，
+     * 不再和「钥匙不存在」混成 null 误清正常托管。
+     */
+    public static int decide(boolean hasBlob, int keyState,
+                             Boolean requiresAuth,
+                             boolean hasRecordedLevel) {
+        if (keyState == KEY_ERROR) return BLOCKED;
+        if (keyState == KEY_ABSENT) {
             return hasBlob ? PURGE_BLOB_ONLY : KEEP;
         }
         if (requiresAuth != null) {
             return requiresAuth ? KEEP : PURGE_KEY_AND_BLOB;
         }
         return hasRecordedLevel ? KEEP : PURGE_KEY_AND_BLOB;
+    }
+
+    /** 清理动作接缝（失败注入单测用，不引 Robolectric） */
+    public interface PurgeOps {
+        /** 清托管密文+等级记录并同步落盘，成功返回 true */
+        boolean clearBlob();
+        /** 删钥匙并复查别名已消失，成功返回 true */
+        boolean deleteKey();
+    }
+
+    /**
+     * 执行清理（星B3 九格处置的执行层）：
+     *   KEEP/BLOCKED 不动任何东西；
+     *   作废先清密文（切断可用性）验成功才删钥匙，
+     *   清密文失败/抛异常 -> BLOCKED（钥匙不动、本次拒绝）；
+     *   密文已清但删钥匙失败 -> PURGED（孤儿钥匙无密文可解，
+     *   调用方记日志留痕，重开指纹时生成覆盖）。
+     */
+    public static int executePurge(int action, PurgeOps ops) {
+        if (action == KEEP) return OUTCOME_KEEP;
+        if (action == BLOCKED) return OUTCOME_BLOCKED;
+        boolean cleared;
+        try {
+            cleared = ops.clearBlob();
+        } catch (Exception e) {
+            return OUTCOME_BLOCKED;
+        }
+        if (!cleared) return OUTCOME_BLOCKED;
+        if (action == PURGE_KEY_AND_BLOB) {
+            try {
+                ops.deleteKey();
+            } catch (Exception ignored) {
+                // 密文已清，孤儿钥匙无密文可解，按已作废处理
+            }
+        }
+        return OUTCOME_PURGED;
     }
 }

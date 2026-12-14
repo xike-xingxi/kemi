@@ -140,18 +140,13 @@ public final class Prefs {
 
     /** 纯计算版解锁等待（T6 可测）：连错次数+距上次秒数 -> 还要等几秒 */
     public static int unlockWaitSecondsPure(int failCount, long elapsedSec) {
-        if (failCount < 5) return 0;
-        int wait = 1 << Math.min(failCount - 4, 6);
-        if (wait > 60) wait = 60;
-        long left = wait - elapsedSec;
-        return left > 0 ? (int) left : 0;
+        return com.kemi.vault.util.LockPolicy
+                .unlockWaitSeconds(failCount, elapsedSec);
     }
 
     /** 纯计算版老 autoLockSeconds 折算（T6 可测） */
     public static int reauthModeFromLegacy(int oldSeconds) {
-        if (oldSeconds <= 0) return REAUTH_NEVER;
-        if (oldSeconds <= 30) return REAUTH_30S;
-        if (oldSeconds <= 60) return REAUTH_1M;
-        return REAUTH_5M;
+        return com.kemi.vault.util.LockPolicy
+                .reauthModeFromLegacySeconds(oldSeconds);
     }
 }

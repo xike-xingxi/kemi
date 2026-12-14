@@ -14,17 +14,31 @@ public final class Totp {
     private Totp() {
     }
 
-    /** Base32 解码。密钥就是 Base32 字符串，JDK 没有内置解码器，自己写。 */
+    /**
+     * Base32 解码。密钥就是 Base32 字符串，JDK 没有内置解码器，自己写。
+     * 星N14 收紧：空格/连字符分组容忍保留，但 '=' 只许在末尾填充、
+     * 数据长度 mod 8 不能是 1/3/6（不可能的编码长度）、尾部多余
+     * bit 必须为 0——过宽容会把抄错一截的密钥也当有效，出码全错
+     * 还查不出来。
+     */
     public static byte[] base32Decode(String s) {
         if (s == null) return new byte[0];
-        // 去掉空格、连字符，转大写，去掉末尾的 =
         StringBuilder sb = new StringBuilder();
+        boolean seenPad = false;
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
-            if (c == ' ' || c == '-' || c == '=') continue;
+            if (c == ' ' || c == '-') continue;
+            if (c == '=') { seenPad = true; continue; }
+            if (seenPad) {
+                throw new IllegalArgumentException("Base32 填充位置不对");
+            }
             sb.append(Character.toUpperCase(c));
         }
         String in = sb.toString();
+        int rem = in.length() % 8;
+        if (rem == 1 || rem == 3 || rem == 6) {
+            throw new IllegalArgumentException("Base32 长度不对");
+        }
         final String ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
         int buffer = 0;
@@ -42,6 +56,10 @@ public final class Totp {
                 out.write((buffer >> bitsLeft) & 0xFF);
             }
         }
+        // 尾部不足一字节的 bit 必须全 0，否则是抄错/截断的编码
+        if (bitsLeft > 0 && (buffer & ((1 << bitsLeft) - 1)) != 0) {
+            throw new IllegalArgumentException("Base32 尾部 bit 异常");
+        }
         return out.toByteArray();
     }
 
@@ -50,16 +68,33 @@ public final class Totp {
     public static final String ALGO_SHA256 = "SHA256";
     public static final String ALGO_SHA512 = "SHA512";
 
-    /** 把算法名翻译成 JCE 的 Mac 名；不认识的一律按 SHA1 */
+    /**
+     * 算法名归一（星N13）：SHA-256 / sha_256 / "SHA 256" 都认成
+     * SHA256。以前带连字符的不识别、静默降级 SHA1，出码全错。
+     * 真不认识的返回 null，调用方必须显式拒绝，不许降级。
+     */
+    public static String normalizeAlgo(String algo) {
+        if (algo == null) return ALGO_SHA1; // 未指定默认 SHA1
+        String a = algo.trim().toUpperCase(java.util.Locale.ROOT)
+                .replace("-", "").replace("_", "").replace(" ", "");
+        if (a.isEmpty() || ALGO_SHA1.equals(a)) return ALGO_SHA1;
+        if (ALGO_SHA256.equals(a)) return ALGO_SHA256;
+        if (ALGO_SHA512.equals(a)) return ALGO_SHA512;
+        return null;
+    }
+
+    /** 把算法名翻译成 JCE 的 Mac 名；不认识的抛错，绝不静默降级 SHA1 */
     public static String macName(String algo) {
-        if (ALGO_SHA256.equals(algo)) return "HmacSHA256";
-        if (ALGO_SHA512.equals(algo)) return "HmacSHA512";
+        String a = normalizeAlgo(algo);
+        if (a == null) throw new IllegalArgumentException("不认识的 TOTP 算法：" + algo);
+        if (ALGO_SHA256.equals(a)) return "HmacSHA256";
+        if (ALGO_SHA512.equals(a)) return "HmacSHA512";
         return "HmacSHA1";
     }
 
-    /** 算法名是否合法 */
+    /** 算法名是否合法（归一后认识即合法，含带连字符写法） */
     public static boolean isKnownAlgo(String algo) {
-        return ALGO_SHA1.equals(algo) || ALGO_SHA256.equals(algo) || ALGO_SHA512.equals(algo);
+        return normalizeAlgo(algo) != null;
     }
 
     /**
@@ -195,8 +230,11 @@ public final class Totp {
                             out.secret = v.replace(" ", "");
                             break;
                         case "algorithm": {
-                            String a = v.toUpperCase(java.util.Locale.ROOT);
-                            if (isKnownAlgo(a)) out.algo = a;
+                            // 星N13：归一后还不认识就整条拒绝，
+                            // 不降级 SHA1 出错码
+                            String a = normalizeAlgo(v);
+                            if (a == null) return null;
+                            out.algo = a;
                             break;
                         }
                         case "digits": {
