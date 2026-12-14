@@ -9,7 +9,6 @@ import android.service.autofill.FillResponse;
 import android.service.autofill.SaveCallback;
 import android.service.autofill.SaveInfo;
 import android.service.autofill.SaveRequest;
-import android.text.InputType;
 import android.view.autofill.AutofillId;
 import android.view.autofill.AutofillValue;
 
@@ -34,11 +33,6 @@ import java.util.List;
  */
 public class KemiAutofillService extends android.service.autofill.AutofillService {
 
-    /** 密码字段的 inputType 变体 */
-    private static final int VARIATION_PASSWORD = 0x00000080;      // TYPE_TEXT_VARIATION_PASSWORD
-    private static final int VARIATION_WEB_PASSWORD = 0x00000090;  // TYPE_TEXT_VARIATION_WEB_PASSWORD
-    private static final int VARIATION_VISIBLE = 0x00000010;       // TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-    private static final int NUMBER_VARIATION_PASSWORD = 0x00000010;
 
     @Override
     public void onFillRequest(FillRequest request,
@@ -189,9 +183,8 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
                     ? "" : node.getContentDescription().toString();
             String className = safe(node.getClassName());
 
-            boolean isInput = className.contains("EditText")
-                    || className.contains("AutoCompleteTextView")
-                    || (inputType & InputType.TYPE_MASK_CLASS) != 0;
+            boolean isInput = AutofillMatcher.isInputField(
+                    className, inputType);
 
             if (isInput) {
                 FieldInfo f = new FieldInfo();
@@ -199,73 +192,24 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
                 f.inputType = inputType;
                 f.value = nodeValue;
 
-                int variation = inputType & InputType.TYPE_MASK_VARIATION;
-                int klass = inputType & InputType.TYPE_MASK_CLASS;
-
-                f.isPassword =
-                    (klass == InputType.TYPE_CLASS_TEXT
-                        && (variation == VARIATION_PASSWORD
-                            || variation == VARIATION_WEB_PASSWORD
-                            || variation == VARIATION_VISIBLE))
-                    || (klass == InputType.TYPE_CLASS_NUMBER
-                        && variation == NUMBER_VARIATION_PASSWORD);
-
-                String combined = (hint + " " + idEntry + " " + tag).toLowerCase(java.util.Locale.ROOT);
-
-                f.isEmail = combined.contains("email")
-                        || combined.contains("mail")
-                        || combined.contains("邮箱")
-                        || combined.contains("邮件")
-                        || variation == 0x00000020;   // TEXT_VARIATION_EMAIL_ADDRESS
-
-                f.isPhone = combined.contains("phone")
-                        || combined.contains("mobile")
-                        || combined.contains("tel")
-                        || combined.contains("手机")
-                        || combined.contains("电话")
-                        || klass == InputType.TYPE_CLASS_PHONE;
-
-                // 网址框必须单独认出来。不认的话它既不是密码也不是邮箱，
-                // 但 hint/idEntry 里很容易撞上 "name" 之类，
-                // 会被当成账号框，填进去一串网址或者反过来把账号填到网址上。
-                f.isUrl = combined.contains("url")
-                        || combined.contains("网址")
-                        || combined.contains("website")
-                        || combined.contains("domain")
-                        || combined.contains("链接");
-
-                f.isUsername = !f.isPassword && !f.isUrl && (
-                        combined.contains("user")
-                        || combined.contains("account")
-                        || combined.contains("login")
-                        || combined.contains("name")
-                        || combined.contains("账号")
-                        || combined.contains("帐号")
-                        || combined.contains("用户名")
-                        || combined.contains("用户"));
-
-                // 邮箱框也算一种"账号"，填的时候优先用账号，账号空就填邮箱
-                if (f.isEmail) f.isUsername = true;
-
-                // 星N2：autofillHints 是 App 自己声明的语义，
-                // 优先于 hint/id 猜测（API26+ 才有）
-                f.kind = AutofillMatcher.FIELD_NONE;
-                if (android.os.Build.VERSION.SDK_INT >= 26) {
-                    f.kind = AutofillMatcher.classifyHints(
-                            node.getAutofillHints());
-                }
-                if (f.kind != AutofillMatcher.FIELD_NONE) {
-                    f.isPassword = f.kind == AutofillMatcher.FIELD_PASSWORD
-                            || f.kind == AutofillMatcher.FIELD_NEW_PASSWORD
-                            || f.kind == AutofillMatcher.FIELD_CURRENT_PASSWORD;
-                    f.isEmail = f.kind == AutofillMatcher.FIELD_EMAIL;
-                    f.isPhone = f.kind == AutofillMatcher.FIELD_PHONE;
-                    f.isUsername = f.kind == AutofillMatcher.FIELD_USERNAME
-                            || f.isEmail;
-                    if (f.isPassword) f.isUrl = false;
-                } else if (f.isPassword) {
-                    f.kind = AutofillMatcher.FIELD_PASSWORD;
-                }
+                // T8：分类判定抽 AutofillMatcher.classifyField
+                // 纯函数（逐分支对照原 walk，行为不变）；
+                // autofillHints 语义优先（API26+ 才有）
+                int packed = AutofillMatcher.classifyField(
+                        inputType, hint, idEntry, tag,
+                        android.os.Build.VERSION.SDK_INT >= 26
+                                ? node.getAutofillHints() : null);
+                f.kind = AutofillMatcher.kindOf(packed);
+                f.isPassword = AutofillMatcher.hasFlag(
+                        packed, AutofillMatcher.FLAG_PASSWORD);
+                f.isEmail = AutofillMatcher.hasFlag(
+                        packed, AutofillMatcher.FLAG_EMAIL);
+                f.isPhone = AutofillMatcher.hasFlag(
+                        packed, AutofillMatcher.FLAG_PHONE);
+                f.isUrl = AutofillMatcher.hasFlag(
+                        packed, AutofillMatcher.FLAG_URL);
+                f.isUsername = AutofillMatcher.hasFlag(
+                        packed, AutofillMatcher.FLAG_USERNAME);
 
                 out.add(f);
             }

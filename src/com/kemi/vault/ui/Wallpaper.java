@@ -84,15 +84,21 @@ public final class Wallpaper {
         }
     }
 
-    /** 光晕画在哪个位置（相对宽高的比例） */
+    /**
+     * 光晕位置常量表（相对宽高比例，蒂P10）：旧版每次
+     * draw 都 new float[]，常量表零分配。下标=kind，
+     * 值与旧 switch 逐一相同，视觉零变化。
+     */
+    private static final float[][] GLOW_POS = {
+            {0.82f, 0.06f}, // PURPLE_BLUE
+            {0.85f, 0.08f}, // DEEP_BLUE
+            {0.15f, 0.05f}, // VIOLET
+            {0.5f, 0f},     // MINIMAL
+            {0.8f, 0.15f},  // FOREST
+    };
+
     private static float[] glowPos(int kind) {
-        switch (kind) {
-            case DEEP_BLUE: return new float[]{0.85f, 0.08f};
-            case VIOLET:    return new float[]{0.15f, 0.05f};
-            case MINIMAL:   return new float[]{0.5f, 0f};
-            case FOREST:    return new float[]{0.8f, 0.15f};
-            default:        return new float[]{0.82f, 0.06f};
-        }
+        return GLOW_POS[kind >= 0 && kind < GLOW_POS.length ? kind : 0];
     }
 
     /**
@@ -165,7 +171,10 @@ public final class Wallpaper {
                             0xC7000000, 0x00000000, Shader.TileMode.CLAMP);
                 }
                 paint.setShader(scrim);
-                canvas.drawRect(b, paint);
+                // 蒂P10：遮罩 42% 以下 alpha 恒 0，只画上
+                // 42% 区域，少一层全屏过度绘制，像素不变
+                canvas.drawRect(b.left, b.top, b.right,
+                        b.top + h * 0.42f, paint);
                 paint.setShader(null);
             }
 

@@ -101,7 +101,7 @@ public class HealthActivity extends BaseActivity {
         TextView back = Ui.text(this, "‹ 返回", 15f, Ui.TEXT_ON_BG_DIM);
         back.setTypeface(back.getTypeface(),
                 android.graphics.Typeface.BOLD);
-        back.setPadding(0, Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14));
+        back.setPadding(0, Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14)); back.setMinHeight(Ui.dp(this, 48)); back.setMinWidth(Ui.dp(this, 48));
         Ui.asButton(back, "返回");
         Ui.pressable(back);
         back.setOnClickListener(v -> finish());

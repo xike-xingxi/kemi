@@ -37,7 +37,10 @@ public class MainActivity extends BaseActivity {
     private EditText searchInput;
     /** 搜索框的清空按钮，有内容时才出现 */
     private TextView searchClear;
-    private TextView emptyView;
+    private LinearLayout emptyView;
+    private TextView emptyTitle;
+    private TextView emptyGuide;
+    private TextView emptyButton;
     /** 搜索防抖 */
     private android.os.Handler searchHandler;
     private Runnable searchPending;
@@ -368,13 +371,20 @@ public class MainActivity extends BaseActivity {
         scroll.addView(listContainer);
         root.addView(scroll);
 
-        emptyView = Ui.text(this, "", 14f, Ui.TEXT_ON_BG_DIM);
-        emptyView.setGravity(Gravity.CENTER);
-        emptyView.setBackground(Ui.darkGlass(Ui.R_CARD, this));
-        emptyView.setPadding(pad, Ui.dp(this, 18), pad, Ui.dp(this, 18));
+        // 星M6 空状态卡片化：标题+引导+明确按钮（纯 UI）
+        TextView[] emptyParts = new TextView[3];
+        emptyView = Ui.emptyStateCard(this, emptyParts);
+        emptyTitle = emptyParts[0];
+        emptyGuide = emptyParts[1];
+        emptyButton = emptyParts[2];
         LinearLayout.LayoutParams emptyLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        emptyLp.setMargins(pad, Ui.dp(this, 24), pad, 0);
+        // B-1（1.8.6 独立复核打回）：空卡在 root 里排在
+        // weight=1 的滚动区之后、贴 root 底边，而底栏是
+        // FrameLayout 浮层压在上面——底边距 0 时卡片按钮
+        // 被底栏面板遮住。底边距给足 112dp，与
+        // listContainer 底 padding 同口径，整卡抬到底栏上方。
+        emptyLp.setMargins(pad, Ui.dp(this, 24), pad, Ui.dp(this, 112));
         emptyView.setLayoutParams(emptyLp);
         emptyView.setVisibility(View.GONE);
         root.addView(emptyView);
@@ -941,21 +951,38 @@ public class MainActivity extends BaseActivity {
         if (items.isEmpty()) {
             emptyView.setVisibility(View.VISIBLE);
             if (all.isEmpty()) {
-                emptyView.setText("还没有密码。点下面的按钮加第一条。");
+                emptyTitle.setText("还没有密码");
+                emptyGuide.setText("把第一条账号存进来，之后找密码、复制、自动填充都方便。");
+                emptyButton.setText("新增第一条");
+                Ui.asButton(emptyButton, "新增第一条");
+                emptyButton.setOnClickListener(v -> startActivity(
+                        new Intent(this, EditActivity.class)));
             } else if (!q.isEmpty()) {
-                emptyView.setText("没有匹配「" + q + "」的条目，点这里清除搜索");
+                emptyTitle.setText("没有匹配的条目");
+                emptyGuide.setText("没有找到「" + q + "」，换个关键词，或者清除搜索看全部。");
+                emptyButton.setText("清除搜索");
+                Ui.asButton(emptyButton, "清除搜索和分类筛选");
+                emptyButton.setOnClickListener(v -> {
+                    if (searchInput != null) searchInput.setText("");
+                    filterCategoryId = null;
+                    lastFingerprint = "";
+                    resetScrollOnNextRefresh = true;
+                    rebuildChips();
+                    refreshList();
+                });
             } else {
-                emptyView.setText("这个分类下还没有条目，点这里看全部");
+                emptyTitle.setText("这个分类下还没有条目");
+                emptyGuide.setText("条目在别的分类里，或者还没存进来。看全部就能找到。");
+                emptyButton.setText("看全部");
+                Ui.asButton(emptyButton, "清除分类筛选，看全部");
+                emptyButton.setOnClickListener(v -> {
+                    filterCategoryId = null;
+                    lastFingerprint = "";
+                    resetScrollOnNextRefresh = true;
+                    rebuildChips();
+                    refreshList();
+                });
             }
-            emptyView.setOnClickListener(v -> {
-                if (searchInput != null) searchInput.setText("");
-                filterCategoryId = null;
-                lastFingerprint = "";
-                resetScrollOnNextRefresh = true;
-                rebuildChips();
-                refreshList();
-            });
-            Ui.asButton(emptyView, "清除搜索和分类筛选");
         } else {
             emptyView.setVisibility(View.GONE);
         }
@@ -1112,6 +1139,8 @@ public class MainActivity extends BaseActivity {
         num.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 6), 0);
         head.addView(num);
         final TextView arrow = Ui.text(this, "▾", 13f, Ui.TEXT_DIM);
+        arrow.setImportantForAccessibility(
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO); // 装饰字形，组头描述已带展开状态
         head.addView(arrow);
 
         wrap.addView(head);

@@ -74,7 +74,7 @@ public class QrActivity extends BaseActivity {
         // 顶栏：固定在滚动区外面，标题居中
         TextView back = Ui.text(this, "‹ 返回", 15f, Ui.TEXT_ON_BG_DIM);
         back.setTypeface(back.getTypeface(), android.graphics.Typeface.BOLD);
-        back.setPadding(0, Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14)); Ui.asButton(back, "返回");
+        back.setPadding(0, Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14)); back.setMinHeight(Ui.dp(this, 48)); back.setMinWidth(Ui.dp(this, 48)); Ui.asButton(back, "返回");
         Ui.pressable(back);
         back.setOnClickListener(x -> finish());
         View top = Ui.topBar(this, back, "传一条", null);
@@ -96,7 +96,10 @@ public class QrActivity extends BaseActivity {
             st.setPadding(0, Ui.dp(this, 4), 0, 0);
             headBox.addView(st);
         }
-        root.addView(Ui.glassPanel(this, headBox, false, false));
+        root.addView(Ui.glassPanel(this, headBox, false, false),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
 
         root.addView(Ui.spacer(this, 20));
 

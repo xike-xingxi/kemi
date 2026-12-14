@@ -33,8 +33,15 @@ public class UnlockActivity extends BaseActivity {
     private TextView errorView;
     private TextView actionButton;
     private TextView fingerprintButton;
-    /** 自动弹过了就不再弹，免得 onResume 反复触发 */
+    /** 自动弹过了就不再弹，免得 onResume 反复触发；
+     *  onPause（非系统框显示时）复位，切后台回来能再弹 */
     private boolean autoPrompted;
+    /** 系统指纹框正在显示：onPause 不复位，防自循环重弹 */
+    private boolean promptInFlight;
+    private boolean resumedFlag;
+    /** 待执行的自动弹 runnable，onPause 时取消 */
+    private Runnable pendingAutoPrompt;
+    private int autoPromptRetries;
     private boolean isCreating;
     private static int cachedAvatarRes = -1;
     private TextView backupButton;
@@ -59,6 +66,10 @@ public class UnlockActivity extends BaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        resumedFlag = true;
+        // 星N8：进程被杀后剪贴板待清记录靠这里兜底——
+        // 过期且内容仍是我们放的那份才清（只存哈希）
+        com.kemi.vault.util.ClipboardUtil.clearExpiredIfOurs(this);
         // 背景可能在设置里改过，回来重铺一次
         if (scroll != null) {
             com.kemi.vault.ui.Wallpaper.applyCurrent(scroll, this);
@@ -75,19 +86,61 @@ public class UnlockActivity extends BaseActivity {
         // 同样应该立刻能扫脸；只在 onCreate 弹的话回来还得手点一次。
         // autoPrompted 挡住重复弹 —— onResume 会被反复调用，
         // 不拦着就弹个没完，用户想取消都取消不掉。
-        if (autoPrompted) return;
+        if (autoPrompted || promptInFlight) return;
         if (isCreating) return;
         if (scroll == null) return;
+        // API 24–27 无 BiometricPrompt：自动弹/按钮条件
+        // 并入 isAvailable，不再只看硬件支持就弹注定失败的框
+        if (!com.kemi.vault.crypto.BiometricPromptHelper.isAvailable()) return;
         if (!com.kemi.vault.crypto.BiometricVault.isSupported(this)) return;
         if (!com.kemi.vault.crypto.BiometricVault.isEnabled(this)) return;
 
         autoPrompted = true;
+        autoPromptRetries = 0;
         // 立刻弹会和入场动画撞一起，系统框常被盖掉，等布局画完再弹
-        scroll.postDelayed(new Runnable() {
+        pendingAutoPrompt = new Runnable() {
             @Override public void run() {
+                pendingAutoPrompt = null;
+                // 守卫不消费：已切后台就不弹、复位标记，
+                // 下次 onResume 再试；窗口还没拿到焦点
+                // （入场/切回动画中）延后重试，不把机会吃掉
+                if (!resumedFlag) {
+                    autoPrompted = false;
+                    return;
+                }
+                if (!hasWindowFocus()) {
+                    if (autoPromptRetries < 10) {
+                        autoPromptRetries++;
+                        pendingAutoPrompt = this;
+                        scroll.postDelayed(this, 300);
+                        return;
+                    }
+                    // 焦点重试耗尽：不无焦点照样弹（系统框
+                    // 可能被盖掉还吃掉机会），复位标记等
+                    // 下次 onResume 再试
+                    autoPrompted = false;
+                    return;
+                }
                 startFingerprintUnlock();
             }
-        }, 260);
+        };
+        scroll.postDelayed(pendingAutoPrompt, 260);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        resumedFlag = false;
+        if (scroll != null && pendingAutoPrompt != null) {
+            scroll.removeCallbacks(pendingAutoPrompt);
+            pendingAutoPrompt = null;
+        }
+        // 切后台回来指纹要能再自动弹（B1）：复位标记。
+        // 系统框显示时也会走 onPause，那时不复位——否则
+        // 框一关 onResume 立刻重弹，用户取消都取消不掉。
+        if (!promptInFlight) {
+            autoPrompted = false;
+        }
     }
 
     /** 页根，onResume 里要重铺背景 */
@@ -250,6 +303,7 @@ public class UnlockActivity extends BaseActivity {
         root.addView(backupButton, bakLp);
         // X22：没有可用指纹时自动聚焦
         boolean bioReady = !isCreating
+                && com.kemi.vault.crypto.BiometricPromptHelper.isAvailable()
                 && com.kemi.vault.crypto.BiometricVault.isSupported(this)
                 && com.kemi.vault.crypto.BiometricVault.isEnabled(this);
         if (!bioReady) {
@@ -279,6 +333,7 @@ public class UnlockActivity extends BaseActivity {
         // 只在「已有库 + 设备支持 + 用户开启过」时才出现。
         // 创建库的时候当然没有，所以 isCreating 时一律不显示。
         if (!isCreating
+                && com.kemi.vault.crypto.BiometricPromptHelper.isAvailable()
                 && com.kemi.vault.crypto.BiometricVault.isSupported(this)
                 && com.kemi.vault.crypto.BiometricVault.isEnabled(this)) {
             fingerprintButton = Ui.text(this, bioLabel(), 15f,
@@ -543,6 +598,7 @@ public class UnlockActivity extends BaseActivity {
      * 顺序反了就是 UserNotAuthenticatedException。
      */
     private void startFingerprintUnlock() {
+        if (promptInFlight) return; // 系统框已在显示，不叠弹
         errorView.setVisibility(View.GONE);
 
         if (!com.kemi.vault.crypto.BiometricPromptHelper.isAvailable()) {
@@ -559,11 +615,24 @@ public class UnlockActivity extends BaseActivity {
         }
         if (cipher == null) {
             String why = com.kemi.vault.crypto.BiometricVault.getLastError();
+            // PURGED 后托管已清，隐藏指纹按钮免得反复点注定
+            // 失败的入口；BLOCKED（暂时查不了）保留按钮重试
+            if (!com.kemi.vault.crypto.BiometricVault.isEnabled(this)
+                    && fingerprintButton != null) {
+                fingerprintButton.setVisibility(View.GONE);
+            }
+            // B-3：cipher-null（含 BLOCKED 暂时查不了）不
+            // 在此复位 autoPrompted——复位只靠 onPause
+            //（promptInFlight=false 时）。本前台不再自动
+            // 重弹免得反复失败；切后台回来 onPause 已复位、
+            // onResume 能再自动弹，手动点按钮也不受影响。
             showError(why != null && !why.isEmpty()
                     ? why + "，请输入主密码"
                     : "指纹记录不见了，请输入主密码");
             return;
         }
+
+        promptInFlight = true;
 
         com.kemi.vault.crypto.BiometricPromptHelper.show(
                 this, "解锁可密", "验证指纹后就能打开保险库",
@@ -571,11 +640,17 @@ public class UnlockActivity extends BaseActivity {
                 new com.kemi.vault.crypto.BiometricPromptHelper.Callback() {
                     @Override
                     public void onSuccess(javax.crypto.Cipher unlocked) {
+                        promptInFlight = false;
                         char[] pw = com.kemi.vault.crypto.BiometricVault
                                 .loadWithCipher(UnlockActivity.this, unlocked);
                         if (pw == null) {
                             String why = com.kemi.vault.crypto
                                     .BiometricVault.getLastError();
+                            if (!com.kemi.vault.crypto.BiometricVault
+                                            .isEnabled(UnlockActivity.this)
+                                    && fingerprintButton != null) {
+                                fingerprintButton.setVisibility(View.GONE);
+                            }
                             showError(why != null && !why.isEmpty()
                                     ? why + "，请输入主密码"
                                     : "指纹记录失效了，请输入主密码");
@@ -586,8 +661,37 @@ public class UnlockActivity extends BaseActivity {
 
                     @Override
                     public void onFailed(String reason) {
-                        if (reason != null && (reason.contains("取消") || reason.toLowerCase().contains("cancel"))) return;
-                        showError("没认出来，再试一次，或者输主密码解锁。");
+                        onFailed(com.kemi.vault.crypto
+                                .BiometricPromptHelper.ERR_LOCAL, reason);
+                    }
+
+                    @Override
+                    public void onFailed(int code, String reason) {
+                        promptInFlight = false;
+                        // 已有框在显示被守卫挡下：不报错、不动标记
+                        if (code == com.kemi.vault.crypto
+                                .BiometricPromptHelper.ERR_ALREADY_SHOWING) {
+                            return;
+                        }
+                        // 用户取消静默，且本前台不再自动重弹
+                        // （autoPrompted 保持 true，onPause 才复位）
+                        if (com.kemi.vault.crypto.BiometricPromptHelper
+                                .isCancelCode(code)) {
+                            return;
+                        }
+                        // lockout/未录入等非取消失败：准确文案。
+                        // B-3：不在回调里复位 autoPrompted——
+                        // 系统框关闭紧接着的 onResume 会立刻
+                        // 重弹成自循环（lockout 时尤其）。复位
+                        // 只靠 onPause（promptInFlight=false
+                        // 时）：切后台回来能再自动弹，本前台
+                        // 想重试手动点按钮。
+                        String msg = com.kemi.vault.crypto
+                                .BiometricPromptHelper
+                                .describeError(code, reason);
+                        showError(msg == null || msg.isEmpty()
+                                ? "没认出来，再试一次，或者输主密码解锁。"
+                                : msg);
                     }
                 });
     }
@@ -653,9 +757,16 @@ public class UnlockActivity extends BaseActivity {
                         public void onGlobalLayout() {
                             errorView.getViewTreeObserver()
                                     .removeOnGlobalLayoutListener(this);
-                            scroll.smoothScrollTo(0, Math.max(0,
+                            int targetY = Math.max(0,
                                     errorView.getTop() - Ui.dp(
-                                            UnlockActivity.this, 24)));
+                                            UnlockActivity.this, 24));
+                            // 减动效直接落位，不平滑滚动
+                            if (Motion.mode(UnlockActivity.this)
+                                    == Motion.OFF) {
+                                scroll.scrollTo(0, targetY);
+                            } else {
+                                scroll.smoothScrollTo(0, targetY);
+                            }
                         }
                     });
             errorView.requestLayout();

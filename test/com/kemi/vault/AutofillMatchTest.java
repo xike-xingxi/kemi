@@ -1,6 +1,7 @@
 package com.kemi.vault;
 
 import com.kemi.vault.autofill.AutofillMatcher;
+import com.kemi.vault.data.Entry;
 import com.kemi.vault.util.DomainUtil;
 
 import java.util.Arrays;
@@ -84,6 +85,142 @@ public class AutofillMatchTest {
         check("普通填充取密码框", AutofillMatcher.chooseFillPasswordIndex(
                 new int[]{AutofillMatcher.FIELD_NEW_PASSWORD,
                         AutofillMatcher.FIELD_PASSWORD}) == 1);
+
+
+        // ---- 1.8.6 T8：findCandidates 上限/排除 ----
+        java.util.List<Entry> many = new java.util.ArrayList<>();
+        for (int i = 0; i < 12; i++) {
+            Entry e = new Entry();
+            e.title = "站" + i;
+            e.urls.add("https://bank.com");
+            e.updatedAt = i;
+            many.add(e);
+        }
+        check("候选上限 8 截断", AutofillMatcher.findCandidates(
+                many, "bank.com", null).size() == 8);
+        check("截断保留最近修改", AutofillMatcher.findCandidates(
+                many, "bank.com", null).get(0).updatedAt == 11);
+        Entry del = new Entry();
+        del.title = "已删"; del.urls.add("https://bank.com");
+        del.deletedAt = 1;
+        Entry note = new Entry();
+        note.title = "笔记"; note.type = Entry.TYPE_NOTE;
+        note.urls.add("https://bank.com");
+        Entry card = new Entry();
+        card.title = "卡"; card.type = Entry.TYPE_CARD;
+        card.urls.add("https://bank.com");
+        check("deleted/note/card 排除", AutofillMatcher.findCandidates(
+                Arrays.asList(del, note, card), "bank.com", null).isEmpty());
+
+        // ---- T8：isSameSite 三路 ----
+        Entry site = new Entry();
+        site.title = "招商银行";
+        site.urls.add("https://cmbchina.com");
+        site.packageNames.add("com.cmbchina.app");
+        check("isSameSite 域名路", AutofillMatcher.isSameSite(
+                site, "https://login.cmbchina.com", null, null));
+        check("isSameSite 包名路", AutofillMatcher.isSameSite(
+                site, null, "com.cmbchina.app", null));
+        check("isSameSite 标题路忽略大小写", AutofillMatcher.isSameSite(
+                site, null, null, " 招商银行 "));
+        check("isSameSite 包名不放宽", !AutofillMatcher.isSameSite(
+                site, null, "com.cmbchina.app2", null));
+        check("isSameSite 已删不算", !AutofillMatcher.isSameSite(
+                del, "https://bank.com", null, "已删"));
+
+        // ---- T8：classifyHints/choose* 空数组 ----
+        check("classifyHints 空数组 NONE", AutofillMatcher.classifyHints(
+                new String[0]) == AutofillMatcher.FIELD_NONE);
+        check("classifyHints null NONE", AutofillMatcher.classifyHints(
+                null) == AutofillMatcher.FIELD_NONE);
+        check("chooseSave 空数组 -1", AutofillMatcher
+                .chooseSavePasswordIndex(new int[0], new String[0]) == -1);
+        check("chooseFill 空数组 -1", AutofillMatcher
+                .chooseFillPasswordIndex(new int[0]) == -1);
+        check("chooseSave null -1", AutofillMatcher
+                .chooseSavePasswordIndex(null, null) == -1);
+
+        // ---- T8：classifyField 逐分支（原 walk 逻辑）----
+        int pw = AutofillMatcher.classifyField(
+                0x81, "", "", "", null); // TEXT|PASSWORD variation
+        check("classifyField 密码框", AutofillMatcher.hasFlag(
+                pw, AutofillMatcher.FLAG_PASSWORD)
+                && AutofillMatcher.kindOf(pw)
+                        == AutofillMatcher.FIELD_PASSWORD);
+        int user = AutofillMatcher.classifyField(
+                0x01, "用户名", "", "", null);
+        check("classifyField 用户名框", AutofillMatcher.hasFlag(
+                user, AutofillMatcher.FLAG_USERNAME)
+                && !AutofillMatcher.hasFlag(
+                        user, AutofillMatcher.FLAG_PASSWORD));
+        int mail = AutofillMatcher.classifyField(
+                0x21, "", "email", "", null); // TEXT|EMAIL variation
+        check("classifyField 邮箱框兼账号", AutofillMatcher.hasFlag(
+                mail, AutofillMatcher.FLAG_EMAIL)
+                && AutofillMatcher.hasFlag(
+                        mail, AutofillMatcher.FLAG_USERNAME));
+        int phone = AutofillMatcher.classifyField(
+                0x03, "手机号", "", "", null); // TYPE_CLASS_PHONE
+        check("classifyField 电话框", AutofillMatcher.hasFlag(
+                phone, AutofillMatcher.FLAG_PHONE));
+        int url = AutofillMatcher.classifyField(
+                0x01, "网址 username", "", "", null);
+        check("classifyField 网址框不算账号", AutofillMatcher.hasFlag(
+                url, AutofillMatcher.FLAG_URL)
+                && !AutofillMatcher.hasFlag(
+                        url, AutofillMatcher.FLAG_USERNAME));
+        int hinted = AutofillMatcher.classifyField(
+                0x01, "username", "", "",
+                new String[]{"newPassword"});
+        check("classifyField hints 覆盖启发式",
+                AutofillMatcher.kindOf(hinted)
+                        == AutofillMatcher.FIELD_NEW_PASSWORD
+                && AutofillMatcher.hasFlag(
+                        hinted, AutofillMatcher.FLAG_PASSWORD)
+                && !AutofillMatcher.hasFlag(
+                        hinted, AutofillMatcher.FLAG_USERNAME));
+        // ---- B-2：variation 真值（1.8.6 复核打回）----
+        int webPw = AutofillMatcher.classifyField(
+                0xe1, "", "", "", null); // TEXT|WEB_PASSWORD
+        check("classifyField WEB_PASSWORD 是密码框",
+                AutofillMatcher.hasFlag(webPw,
+                        AutofillMatcher.FLAG_PASSWORD)
+                && AutofillMatcher.kindOf(webPw)
+                        == AutofillMatcher.FIELD_PASSWORD);
+        int uri = AutofillMatcher.classifyField(
+                0x11, "", "", "", null); // TEXT|URI
+        check("classifyField URI 非密码是网址框",
+                !AutofillMatcher.hasFlag(uri,
+                        AutofillMatcher.FLAG_PASSWORD)
+                && AutofillMatcher.hasFlag(uri,
+                        AutofillMatcher.FLAG_URL)
+                && !AutofillMatcher.hasFlag(uri,
+                        AutofillMatcher.FLAG_USERNAME));
+        int webMail = AutofillMatcher.classifyField(
+                0xd1, "", "", "", null); // TEXT|WEB_EMAIL_ADDRESS
+        check("classifyField WEB_EMAIL 是邮箱框",
+                AutofillMatcher.hasFlag(webMail,
+                        AutofillMatcher.FLAG_EMAIL)
+                && AutofillMatcher.hasFlag(webMail,
+                        AutofillMatcher.FLAG_USERNAME)
+                && !AutofillMatcher.hasFlag(webMail,
+                        AutofillMatcher.FLAG_PASSWORD));
+        int visiblePw = AutofillMatcher.classifyField(
+                0x91, "", "", "", null); // TEXT|VISIBLE_PASSWORD
+        check("classifyField VISIBLE_PASSWORD 仍是密码框",
+                AutofillMatcher.hasFlag(visiblePw,
+                        AutofillMatcher.FLAG_PASSWORD));
+        int numPw = AutofillMatcher.classifyField(
+                0x12, "", "", "", null); // NUMBER|NUMBER_PASSWORD
+        check("classifyField 数字密码仍是密码框且非网址",
+                AutofillMatcher.hasFlag(numPw,
+                        AutofillMatcher.FLAG_PASSWORD)
+                && !AutofillMatcher.hasFlag(numPw,
+                        AutofillMatcher.FLAG_URL));
+        check("isInputField EditText", AutofillMatcher.isInputField(
+                "android.widget.EditText", 0));
+        check("isInputField 非输入", !AutofillMatcher.isInputField(
+                "android.widget.TextView", 0));
 
         System.out.println();
         System.out.println("AutofillMatchTest: 通过 " + passed + "，失败 " + failed);

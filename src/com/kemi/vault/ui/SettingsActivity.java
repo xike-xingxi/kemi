@@ -120,7 +120,7 @@ public class SettingsActivity extends BaseActivity {
         // 顶栏：固定在滚动区外面
         TextView back = Ui.text(this, "‹ 返回", 15f, Ui.TEXT_ON_BG_DIM);
         back.setTypeface(back.getTypeface(), android.graphics.Typeface.BOLD);
-        back.setPadding(0, Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14)); Ui.asButton(back, "返回");
+        back.setPadding(0, Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14)); back.setMinHeight(Ui.dp(this, 48)); back.setMinWidth(Ui.dp(this, 48)); Ui.asButton(back, "返回");
         Ui.pressable(back);
         back.setOnClickListener(v -> finish());
         View topWrap = Ui.topBar(this, back, "设置", null);
@@ -497,7 +497,7 @@ public class SettingsActivity extends BaseActivity {
         android.app.AlertDialog bioDlg = Ui.showSecure(new android.app.AlertDialog.Builder(this, Ui.dialogTheme(this))
                 .setTitle("开启" + bioName())
                 .setMessage("输一次当前主密码，之后就能用" + bioName() + "进来了。也可以用锁屏密码解锁。")
-                .setView(inRow)
+                .setView(Ui.dialogScroll(this, inRow))
                 .setNegativeButton("取消", null)
                 .setPositiveButton("开启", null)
                 .create());
@@ -583,10 +583,26 @@ public class SettingsActivity extends BaseActivity {
 
                     @Override
                     public void onFailed(String reason) {
+                        onFailed(com.kemi.vault.crypto
+                                .BiometricPromptHelper.ERR_LOCAL, reason);
+                    }
+
+                    @Override
+                    public void onFailed(int code, String reason) {
                         com.kemi.vault.crypto.Crypto.wipe(cs);
                         buildUi();      // 让开关回到真实状态
-                        if (reason != null && reason.contains("取消")) return;
-                        showBioError(reason);
+                        if (com.kemi.vault.crypto.BiometricPromptHelper
+                                .isCancelCode(code)
+                                || code == com.kemi.vault.crypto
+                                        .BiometricPromptHelper
+                                        .ERR_ALREADY_SHOWING) {
+                            return; // 用户取消静默
+                        }
+                        String msg = com.kemi.vault.crypto
+                                .BiometricPromptHelper
+                                .describeError(code, reason);
+                        showBioError(msg == null || msg.isEmpty()
+                                ? reason : msg);
                     }
                 });
     }
@@ -930,6 +946,8 @@ public class SettingsActivity extends BaseActivity {
             row.addView(Ui.flexible(this));
         }
         TextView arrow = Ui.text(this, "›", 17f, 0xFF3A3A4E);
+        arrow.setImportantForAccessibility(
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO); // 装饰字形，行描述已带语义
         row.addView(arrow);
 
         Ui.pressable(row);
@@ -1221,7 +1239,7 @@ public class SettingsActivity extends BaseActivity {
                 new AlertDialog.Builder(this, Ui.dialogTheme(this))
                 .setTitle(title)
                 .setMessage("输一次当前主密码确认是本人操作。")
-                .setView(row)
+                .setView(Ui.dialogScroll(this, row))
                 .setNegativeButton("取消", (d, w) -> {
                     if (onCancel != null) onCancel.run();
                 })
@@ -1268,6 +1286,46 @@ public class SettingsActivity extends BaseActivity {
         });
     }
 
+    /**
+     * 星N19：SAF 导出写入+回读校验。
+     * SAF 单文档授权只有这一个 uri 的写权限、没有父目录
+     * 权限，做不了「写临时文件再改名替换」；CREATE_DOCUMENT
+     * 选中已有文件时系统先截断它，写一半失败旧备份就没了
+     * （系统限制，留痕）。能做的是：openOutputStream 用
+     * "wt" 明确截断重写（不带模式时部分提供方是追加，
+     * 会把新旧内容拼一起），写后回读校验长度对得上才算
+     * 成功，校验不过按失败报、文案明说旧文件不可恢复。
+     */
+    private void writeExportVerified(Uri uri, byte[] bytes) throws Exception {
+        try (OutputStream os = getContentResolver()
+                .openOutputStream(uri, "wt")) {
+            if (os == null) throw new Exception("打不开目标文件");
+            os.write(bytes);
+            os.flush();
+        }
+        long written = -1;
+        try (android.os.ParcelFileDescriptor pfd = getContentResolver()
+                .openFileDescriptor(uri, "r")) {
+            if (pfd != null) written = pfd.getStatSize();
+        } catch (Exception ignored) {
+            // 个别提供方不支持 stat：退回读流数字节
+        }
+        if (written < 0) {
+            try (java.io.InputStream is = getContentResolver()
+                    .openInputStream(uri)) {
+                if (is == null) throw new Exception("导出后读不回校验");
+                long n = 0;
+                byte[] buf = new byte[8192];
+                int r;
+                while ((r = is.read(buf)) > 0) n += r;
+                written = n;
+            }
+        }
+        if (written != bytes.length) {
+            throw new Exception("导出校验长度对不上");
+        }
+    }
+
     // ---- 导出 ----
     private void exportVault() {
         Vault v = App.get().getVault();
@@ -1312,11 +1370,9 @@ public class SettingsActivity extends BaseActivity {
                     // B-1：分类门控开时灌入 SP 定义，门控关时以库内分类为准
                     com.kemi.vault.data.FieldStore.reconcileCategories(this, v);
                     String csv = com.kemi.vault.util.PasteParser.exportCsv(v);
-                    try (OutputStream os = getContentResolver().openOutputStream(uri)) {
-                        if (os == null) throw new Exception("打不开目标文件");
-                        os.write(csv.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                        os.flush();
-                    }
+                    byte[] csvBytes = csv.getBytes(
+                            java.nio.charset.StandardCharsets.UTF_8);
+                    writeExportVerified(uri, csvBytes);
                 } catch (Exception e) { err = e; }
                 final Exception fe = err;
                 runOnUiThread(() -> {
@@ -1324,7 +1380,7 @@ public class SettingsActivity extends BaseActivity {
                     Toast.makeText(this,
                         fe == null
                             ? "已导出 CSV。这是明文文件，用完请删除。"
-                            : "导出失败，换个位置再试",
+                            : "导出失败。如果刚才覆盖的是旧文件，旧文件已被截断、恢复不了；请换个位置或新文件名再导出一次",
                         Toast.LENGTH_LONG).show();
                 });
             }).start();
@@ -1340,11 +1396,7 @@ public class SettingsActivity extends BaseActivity {
                 Exception err = null;
                 try {
                     byte[] bytes = v.toFileBytes();
-                    try (OutputStream os = getContentResolver().openOutputStream(uri)) {
-                        if (os == null) throw new Exception("打不开目标文件");
-                        os.write(bytes);
-                        os.flush();
-                    }
+                    writeExportVerified(uri, bytes);
                 } catch (Exception e) { err = e; }
                 final Exception fe = err;
                 runOnUiThread(() -> {
@@ -1355,7 +1407,7 @@ public class SettingsActivity extends BaseActivity {
                         buildUi();
                         Toast.makeText(this, "已导出。这文件是加密的，没主密码打不开。", Toast.LENGTH_LONG).show();
                     } else {
-                        Toast.makeText(this, "导出失败，换个位置再试", Toast.LENGTH_LONG).show();
+                        Toast.makeText(this, "导出失败。如果刚才覆盖的是旧备份，旧备份已被截断、恢复不了；请换个位置或新文件名再导出一次", Toast.LENGTH_LONG).show();
                     }
                 });
             }).start();
@@ -1446,7 +1498,7 @@ public class SettingsActivity extends BaseActivity {
 
         android.app.AlertDialog impDlg = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("这个库文件的主密码")
-            .setView(pwRow)
+            .setView(Ui.dialogScroll(this, pwRow))
             .setNegativeButton("取消", null)
             .setPositiveButton("导入", null)
             .create());

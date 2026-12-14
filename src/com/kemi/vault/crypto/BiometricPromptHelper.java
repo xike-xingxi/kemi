@@ -19,11 +19,67 @@ import android.os.CancellationSignal;
  */
 public final class BiometricPromptHelper {
 
+    /** 已有一个系统框在显示，本次调用被守卫挡下（非系统错误码） */
+    public static final int ERR_ALREADY_SHOWING = -100;
+    /** 本地失败（系统太旧/拿不到密钥/异常），非系统错误码 */
+    public static final int ERR_LOCAL = -101;
+
     public interface Callback {
         /** 验证通过，cipher 已可用 */
         void onSuccess(javax.crypto.Cipher cipher);
         /** 用户取消或识别失败太多次 */
         void onFailed(String reason);
+        /**
+         * 带系统错误码的失败（BiometricPrompt.BIOMETRIC_ERROR_*）。
+         * 默认转旧签名；需要区分取消/锁定/未录入的调用方
+         * 覆写这个，文案走 describeError。
+         */
+        default void onFailed(int code, String reason) {
+            onFailed(reason);
+        }
+    }
+
+    /** 系统框是否正在显示（防重复弹框互相打架） */
+    private static volatile boolean promptInFlight = false;
+
+    public static boolean isPromptInFlight() {
+        return promptInFlight;
+    }
+
+    /** 取消类错误（用户主动取消/点负按钮）：界面应静默 */
+    public static boolean isCancelCode(int code) {
+        return code == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED
+                || code == BiometricPrompt.BIOMETRIC_ERROR_CANCELED
+                || code == 13; // 负按钮（framework 无此常量，值同 androidx ERROR_NEGATIVE_BUTTON）
+    }
+
+    /** 错误码→准确文案；取消类返回空串（静默），其余给可行动提示 */
+    public static String describeError(int code, String systemMsg) {
+        switch (code) {
+            case BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED:
+            case BiometricPrompt.BIOMETRIC_ERROR_CANCELED:
+            case 13: // 负按钮，同上
+                return "";
+            case BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT:
+                return "试太多次被暂时锁定，等一会儿再试，或者输主密码解锁";
+            case BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT:
+                return "指纹已被系统锁定，先输主密码解锁，再到系统设置里重新录入指纹";
+            case BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS:
+                return "这台手机还没录入指纹/人脸，先在系统设置里录入，或者输主密码解锁";
+            case BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL:
+                return "这台手机没设锁屏密码，生物识别用不了，先输主密码解锁";
+            case BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT:
+                return "这台手机没有指纹/人脸硬件，输主密码解锁";
+            case BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE:
+                return "指纹/人脸暂时不可用，过会儿再试，或者输主密码解锁";
+            case BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT:
+                return "验证超时了，再试一次，或者输主密码解锁";
+            case ERR_ALREADY_SHOWING:
+                return "";
+            default:
+                return systemMsg != null && !systemMsg.isEmpty()
+                        ? systemMsg : "验证未通过，再试一次，或者输主密码解锁";
+        }
     }
 
     private BiometricPromptHelper() {}
@@ -39,9 +95,14 @@ public final class BiometricPromptHelper {
                             javax.crypto.Cipher cipher, final Callback cb) {
         if (activity == null || cb == null) return;
         if (!isAvailable()) {
-            cb.onFailed("系统版本不支持指纹");
+            cb.onFailed(ERR_LOCAL, "系统版本不支持指纹");
             return;
         }
+        if (promptInFlight) {
+            cb.onFailed(ERR_ALREADY_SHOWING, "");
+            return;
+        }
+        promptInFlight = true;
 
         try {
             BiometricPrompt.Builder b = new BiometricPrompt.Builder(activity)
@@ -90,8 +151,9 @@ public final class BiometricPromptHelper {
                                         : result.getCryptoObject().getCipher();
                             } catch (Exception ignored) {
                             }
+                            promptInFlight = false;
                             if (unlocked == null) {
-                                cb.onFailed("认证过了但拿不到密钥");
+                                cb.onFailed(ERR_LOCAL, "认证过了但拿不到密钥");
                             } else {
                                 cb.onSuccess(unlocked);
                             }
@@ -99,7 +161,9 @@ public final class BiometricPromptHelper {
 
                         @Override
                         public void onAuthenticationError(int code, CharSequence msg) {
-                            cb.onFailed(msg == null ? "验证未通过" : msg.toString());
+                            promptInFlight = false;
+                            cb.onFailed(code,
+                                    msg == null ? "验证未通过" : msg.toString());
                         }
 
                         @Override
@@ -108,7 +172,8 @@ public final class BiometricPromptHelper {
                         }
                     });
         } catch (Exception e) {
-            cb.onFailed(BiometricVault.describe(e));
+            promptInFlight = false;
+            cb.onFailed(ERR_LOCAL, BiometricVault.describe(e));
         }
     }
 }

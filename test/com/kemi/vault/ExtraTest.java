@@ -87,6 +87,48 @@ public class ExtraTest {
         try { VaultFile.unpack(tail); } catch (Exception ex) { threw = true; }
         check("尾部多余字节抛错", threw);
 
+
+        // F14 轻量过期识别（1.8.6）
+        long today = com.kemi.vault.util.ExpiryUtil.parseDateDays("2026-12-14");
+        check("过期日期解析 yyyy-MM-dd", today != Long.MIN_VALUE);
+        check("过期日期解析斜杠", com.kemi.vault.util.ExpiryUtil
+                .parseDateDays("2026/12/14") == today);
+        check("过期日期解析中文", com.kemi.vault.util.ExpiryUtil
+                .parseDateDays("2026年12月14日") == today);
+        check("过期日期解析紧凑", com.kemi.vault.util.ExpiryUtil
+                .parseDateDays("20261214") == today);
+        check("过期日期带后缀文字", com.kemi.vault.util.ExpiryUtil
+                .parseDateDays("2026-12-20 到期") > today);
+        check("坏日期认不出", com.kemi.vault.util.ExpiryUtil
+                .parseDateDays("2026-13-40") == Long.MIN_VALUE);
+        check("非闰年2月29认不出", com.kemi.vault.util.ExpiryUtil
+                .parseDateDays("2026-02-29") == Long.MIN_VALUE);
+        check("闰年2月29可认", com.kemi.vault.util.ExpiryUtil
+                .parseDateDays("2028-02-29") != Long.MIN_VALUE);
+        check("长数字串不误认日期", com.kemi.vault.util.ExpiryUtil
+                .parseDateDays("622202612140001") == Long.MIN_VALUE);
+        check("五位年不截取误认", com.kemi.vault.util.ExpiryUtil
+                .parseDateDays("12027-01-31") == Long.MIN_VALUE);
+        check("三位日不截取误认", com.kemi.vault.util.ExpiryUtil
+                .parseDateDays("2027-01-311") == Long.MIN_VALUE);
+        check("日期前带文字仍可认", com.kemi.vault.util.ExpiryUtil
+                .parseDateDays("到期 2027-01-31")
+                == com.kemi.vault.util.ExpiryUtil
+                        .parseDateDays("2027-01-31"));
+        long[] left = new long[1];
+        check("已过期判定", com.kemi.vault.util.ExpiryUtil.status(
+                "密码过期日", "2026-12-01", today, left)
+                == com.kemi.vault.util.ExpiryUtil.EXPIRED && left[0] == -13);
+        check("临期判定", com.kemi.vault.util.ExpiryUtil.status(
+                "过期", "2027-01-10", today, left)
+                == com.kemi.vault.util.ExpiryUtil.EXPIRING);
+        check("远期不报警", com.kemi.vault.util.ExpiryUtil.status(
+                "过期", "2028-01-10", today, left)
+                == com.kemi.vault.util.ExpiryUtil.OK);
+        check("非过期键不判定", com.kemi.vault.util.ExpiryUtil.status(
+                "备注", "2020-01-01", today, left)
+                == com.kemi.vault.util.ExpiryUtil.UNKNOWN);
+
         System.out.println();
         System.out.println("===== 通过 " + passed + " / 失败 " + failed + " =====");
         if (failed > 0) System.exit(1);

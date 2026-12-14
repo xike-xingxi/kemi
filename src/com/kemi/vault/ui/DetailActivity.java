@@ -141,7 +141,7 @@ public class DetailActivity extends BaseActivity {
         // 顶栏：固定在滚动区外面，标题居中
         TextView back = Ui.text(this, "‹ 返回", 15f, Ui.TEXT_ON_BG_DIM);
         back.setTypeface(back.getTypeface(), android.graphics.Typeface.BOLD);
-        back.setPadding(0, Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14)); Ui.asButton(back, "返回");
+        back.setPadding(0, Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14)); back.setMinHeight(Ui.dp(this, 48)); back.setMinWidth(Ui.dp(this, 48)); Ui.asButton(back, "返回");
         Ui.pressable(back);
         back.setOnClickListener(v -> finish());
 
@@ -184,7 +184,10 @@ public class DetailActivity extends BaseActivity {
         pinBtn.setOnClickListener(v -> togglePin());
         pinRow.addView(pinBtn);
         headBox.addView(pinRow);
-        root.addView(Ui.glassPanel(this, headBox, false, false));
+        root.addView(Ui.glassPanel(this, headBox, false, false),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // 在回收站里的条目（一般从回收站页恢复，这里兜底提示）
         if (entry.isDeleted()) {
@@ -453,21 +456,49 @@ public class DetailActivity extends BaseActivity {
                 final String val0 = e.getValue();
                 boolean launchable = isLaunchable(key, val0);
 
-                // 星N11：自定义值默认掩码，点值切换显隐，pill 复制
-                TextView val = Ui.text(this, "••••••", 14f, Ui.TEXT);
+                // 星N11：自定义值默认掩码，点值切换显隐，pill 复制。
+                // F14 例外：过期类字段的日期不是秘密，直接显示，
+                // 临期/过期标红+文字标（不只靠颜色，读屏也读得到）
+                long[] daysLeft = new long[1];
+                int expiry = com.kemi.vault.util.ExpiryUtil.status(
+                        key, val0,
+                        com.kemi.vault.util.ExpiryUtil.todayDays(),
+                        daysLeft);
+                boolean expiryAlert = expiry
+                        == com.kemi.vault.util.ExpiryUtil.EXPIRED
+                        || expiry == com.kemi.vault.util.ExpiryUtil.EXPIRING;
+                TextView val;
+                if (expiry != com.kemi.vault.util.ExpiryUtil.UNKNOWN) {
+                    String suffix = expiry
+                            == com.kemi.vault.util.ExpiryUtil.EXPIRED
+                            ? "（已过期 " + (-daysLeft[0]) + " 天）"
+                            : expiry == com.kemi.vault.util.ExpiryUtil.EXPIRING
+                                    ? "（还有 " + daysLeft[0] + " 天到期）"
+                                    : "";
+                    val = Ui.text(this, val0 + suffix, 14f,
+                            expiryAlert ? Ui.DANGER : Ui.TEXT);
+                    if (expiryAlert) {
+                        val.setTypeface(val.getTypeface(),
+                                android.graphics.Typeface.BOLD);
+                        k.setTextColor(Ui.DANGER);
+                    }
+                    val.setContentDescription(key + " " + val0 + suffix);
+                } else {
+                    val = Ui.text(this, "••••••", 14f, Ui.TEXT);
+                    final boolean[] valShown = {false};
+                    Ui.pressable(val);
+                    Ui.asButton(val, key + "已隐藏，点按显示");
+                    val.setOnClickListener(v -> {
+                        valShown[0] = !valShown[0];
+                        val.setText(valShown[0] ? val0 : "••••••");
+                        Ui.asButton(val, key + (valShown[0]
+                                ? "已显示，点按隐藏" : "已隐藏，点按显示"));
+                    });
+                }
                 val.setMaxLines(2); // 星A7 大字体允许两行
                 val.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 val.setGravity(Gravity.END);
                 val.setMinHeight(Ui.dp(this, 48));
-                final boolean[] valShown = {false};
-                Ui.pressable(val);
-                Ui.asButton(val, key + "已隐藏，点按显示");
-                val.setOnClickListener(v -> {
-                    valShown[0] = !valShown[0];
-                    val.setText(valShown[0] ? val0 : "••••••");
-                    Ui.asButton(val, key + (valShown[0]
-                            ? "已显示，点按隐藏" : "已隐藏，点按显示"));
-                });
                 row.addView(val, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 TextView cp = Ui.pill(this, "复制", Ui.accent(this), 0x1A000000);
                 cp.setContentDescription("复制" + key);

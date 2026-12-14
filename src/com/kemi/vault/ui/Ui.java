@@ -284,22 +284,67 @@ public final class Ui {
         return d;
     }
 
-    /** U12：自定义弹层内容包一层内滚，最高 52% 屏高（弹层≤半屏口径） */
+    /**
+     * U12：自定义弹层内容包一层内滚，弹层总高≤52% 屏高
+     * （老大半屏口径）。cap 在 onMeasure 里算：总高预算
+     * 52% 先扣标题+按钮预留（约 112dp），余下才是内容区
+     * 上限；旧版 post 一次性改高只 cap 内容本身、不含
+     * 标题按钮，总高实际超半屏，且旋转/键盘后不重算。
+     * 内容矮时按内容高，不撑满。
+     */
     public static ScrollView dialogScroll(Context c, View content) {
-        ScrollView sv = new ScrollView(c);
-        sv.addView(content);
-        int maxH = (int) (c.getResources().getDisplayMetrics().heightPixels * 0.52f);
+        ScrollView sv = new CappedScrollView(c);
+        // 子视图满宽：不传参默认 WRAP_CONTENT，密码行这类
+        // 权重布局会塌成按钮宽（三处密码框并入时抓出）
+        sv.addView(content, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
         sv.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         content.setMinimumHeight(0);
-        sv.post(() -> {
-            if (sv.getHeight() > maxH) {
-                ViewGroup.LayoutParams lp = sv.getLayoutParams();
-                lp.height = maxH;
-                sv.setLayoutParams(lp);
-            }
-        });
         return sv;
+    }
+
+    /** 内容区上限 = 52% 屏高 − 标题/按钮预留，onMeasure 每次重算 */
+    static final class CappedScrollView extends ScrollView {
+        CappedScrollView(Context c) { super(c); }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int screenH = getResources().getDisplayMetrics().heightPixels;
+            int reserve = dp(getContext(), 112);
+            int cap = Math.max(dp(getContext(), 96),
+                    (int) (screenH * 0.52f) - reserve);
+            int mode = MeasureSpec.getMode(heightMeasureSpec);
+            int size = MeasureSpec.getSize(heightMeasureSpec);
+            int capped = mode == MeasureSpec.UNSPECIFIED
+                    ? MeasureSpec.makeMeasureSpec(cap, MeasureSpec.AT_MOST)
+                    : MeasureSpec.makeMeasureSpec(
+                            Math.min(size, cap), MeasureSpec.AT_MOST);
+            super.onMeasure(widthMeasureSpec, capped);
+        }
+    }
+
+    /** 高度有上限的 FrameLayout（pinnedTop 顶栏兜底用） */
+    static final class CappedFrameLayout extends FrameLayout {
+        int maxHeightPx = -1;
+        CappedFrameLayout(Context c) { super(c); }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            if (maxHeightPx > 0
+                    && MeasureSpec.getMode(heightMeasureSpec)
+                            != MeasureSpec.EXACTLY) {
+                int size = MeasureSpec.getMode(heightMeasureSpec)
+                        == MeasureSpec.UNSPECIFIED
+                        ? maxHeightPx
+                        : Math.min(MeasureSpec.getSize(heightMeasureSpec),
+                                maxHeightPx);
+                heightMeasureSpec = MeasureSpec.makeMeasureSpec(
+                        size, MeasureSpec.AT_MOST);
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+        }
     }
 
     /** X02：校验不过不关框。validator 返回 true 才 dismiss */
@@ -457,7 +502,7 @@ public final class Ui {
      */
     public static FrameLayout glassPanel(Context c, View content,
                                          boolean bottomBar, boolean backdrop) {
-        FrameLayout panel = new FrameLayout(c);
+        CappedFrameLayout panel = new CappedFrameLayout(c);
         // 星M9 浮层层级：描边+高光之外补一层柔和投影（6dp）。
         // 面板本身无 background，elevation 必须靠 outline
         // 出影（1.8.3 只设 elevation 大概率无影）：补圆角
@@ -500,6 +545,13 @@ public final class Ui {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
         panel.addView(content, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        // 预设默认 LayoutParams（满宽×内容高）防调用方漏传
+        // 时宽度塌缩成内容宽（Detail/Qr 头部中招过）；
+        // 调用方显式传参时 addView 以显式为准，不受影响；
+        // 父容器类型不同时 ViewGroup 会按宽高转换参数类型。
+        panel.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         return panel;
@@ -618,6 +670,37 @@ public final class Ui {
         int p = dp(c, 14);
         ll.setPadding(p, p, p, p);
         return ll;
+    }
+
+    /**
+     * 空状态小卡片（星M6 轻量）：深玻璃卡 + 标题 + 引导 +
+     * 明确按钮。按钮走 primaryButton（48dp、读屏描述齐），
+     * 卡片本体不冒充按钮，读屏停靠顺序标题→引导→按钮。
+     * out[0]=标题、out[1]=引导、out[2]=按钮，供调用方换文案。
+     */
+    public static LinearLayout emptyStateCard(Context c, TextView[] out) {
+        LinearLayout card = column(c);
+        card.setBackground(darkGlass(R_CARD, c));
+        int p = dp(c, 20);
+        card.setPadding(p, p, p, p);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        TextView title = labelOnBg(c, "", 17f);
+        title.setGravity(Gravity.CENTER);
+        card.addView(title);
+        TextView guide = text(c, "", 13f, TEXT_ON_BG_DIM);
+        guide.setGravity(Gravity.CENTER);
+        guide.setLineSpacing(0, 1.35f);
+        guide.setPadding(0, dp(c, 8), 0, dp(c, 16));
+        card.addView(guide);
+        TextView btn = primaryButton(c, "");
+        pressable(btn);
+        card.addView(btn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (out != null && out.length >= 3) {
+            out[0] = title; out[1] = guide; out[2] = btn;
+        }
+        return card;
     }
 
     /** 竖排容器 */
@@ -745,6 +828,12 @@ public final class Ui {
         // 顶栏统一包进深玻璃浮动面板（模糊层+染色层），各页不用各自改；
         // top 原有 padding 成为面板内边距
         FrameLayout panel = glassPanel(c, top, false, true);
+        // 顶栏高度兜底 40% 屏高：正常顶栏约 60–90dp 远低
+        // 于此（大字体也够），只防异常内容把滚动区挤没
+        if (panel instanceof CappedFrameLayout) {
+            ((CappedFrameLayout) panel).maxHeightPx = (int) (
+                    c.getResources().getDisplayMetrics().heightPixels * 0.40f);
+        }
         LinearLayout.LayoutParams panelLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         panelLp.setMargins(dp(c, 12), dp(c, 8), dp(c, 12), dp(c, 4));

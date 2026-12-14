@@ -128,6 +128,26 @@ public class PendingTest {
         check("N13 SHA-256 载荷归一", d256 != null && d256.entry != null
                 && "SHA256".equals(d256.entry.totpAlgo));
 
+
+        // T7：自定义字段往返（1.8.6）
+        Entry ce = new Entry();
+        ce.title = "带自定义";
+        ce.username = "u1";
+        ce.custom.put("过期", "2027-01-31");
+        ce.custom.put("密保问题", "第一只宠物");
+        Entry cBack = QrPayload.decode(QrPayload.encode(ce));
+        check("T7 自定义字段往返", cBack != null
+                && "2027-01-31".equals(cBack.custom.get("过期"))
+                && "第一只宠物".equals(cBack.custom.get("密保问题")));
+        Entry ce2 = new Entry();
+        ce2.title = "空值自定义";
+        ce2.custom.put("空字段", "");
+        ce2.custom.put("有值", "v");
+        Entry cBack2 = QrPayload.decode(QrPayload.encode(ce2));
+        check("T7 自定义空值不带回", cBack2 != null
+                && "v".equals(cBack2.custom.get("有值"))
+                && !cBack2.custom.containsKey("空字段"));
+
         System.out.println("===== 通过 " + pass + " / 失败 " + fail + " =====");
         if (fail > 0) System.exit(1);
     }

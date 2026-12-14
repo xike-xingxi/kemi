@@ -309,6 +309,8 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         fieldRow.addView(fieldValueView, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView arrow = Ui.text(this, "▾", 13f, Ui.TEXT_DIM);
+        arrow.setImportantForAccessibility(
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO); // 装饰字形，行描述已带语义
         fieldRow.addView(arrow);
 
         fieldRow.setOnClickListener(v -> showFieldPicker()); Ui.asButton(fieldRow, "选择分类");
@@ -331,7 +333,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
         TextView addUrl = Ui.text(this, "＋ 再添加一个网址", 13f, Ui.TEXT_ON_BG);
         addUrl.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL, Ui.GLASS_LINE_DARK, 1, this));
-        addUrl.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); addUrl.setMinHeight(Ui.dp(this,48)); Ui.asButton(addUrl, addUrl.getText().toString());
+        addUrl.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); addUrl.setMinHeight(Ui.dp(this,48)); Ui.asButton(addUrl, "再添加一个网址"); // 描述不带＋字形
         Ui.pressable(addUrl);
         addUrl.setOnClickListener(v -> {
             syncUrlInputs(urlBox);
@@ -534,13 +536,22 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
         // ---- 自定义字段 ----
         root.addView(Ui.label(this, "自定义字段"));
+        // F14 轻量过期提醒提示（零格式变更）
+        TextView expiryHint = Ui.text(this,
+                "小提示：字段名带「过期」、值填日期（如 2027-01-31），"
+                        + "详情页临期/过期会标红提醒。",
+                12f, Ui.TEXT_ON_BG_DIM);
+        expiryHint.setLineSpacing(0, 1.3f);
+        expiryHint.setPadding(Ui.dp(this, 2), 0, 0, Ui.dp(this, 6));
+        Ui.onBgBackdrop(expiryHint, Ui.R_BTN);
+        root.addView(expiryHint);
         customContainer = Ui.column(this);
         root.addView(customContainer);
         renderCustoms();
 
         TextView addCustom = Ui.text(this, "＋ 再加一个字段", 13f, Ui.TEXT_ON_BG);
         addCustom.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL, Ui.GLASS_LINE_DARK, 1, this));
-        addCustom.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); addCustom.setMinHeight(Ui.dp(this,48)); Ui.asButton(addCustom, addCustom.getText().toString());
+        addCustom.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); addCustom.setMinHeight(Ui.dp(this,48)); Ui.asButton(addCustom, "再加一个字段"); // 描述不带＋字形
         Ui.pressable(addCustom);
         addCustom.setOnClickListener(v -> {
             syncCustomInputs();
@@ -696,7 +707,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         String[] names = new String[cats.size() + 1];
         for (int i = 0; i < cats.size(); i++) {
             String n = cats.get(i).name;
-            if (cats.get(i).id.equals(fieldId)) n = "✓ " + n;
+            if (cats.get(i).id.equals(fieldId)) n = "✓ " + n + "（当前）";
             names[i] = n;
         }
         names[cats.size()] = "＋ 新建分类";
@@ -1648,7 +1659,9 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
             row.addView(Ui.hspacer(this, 8));
 
-            EditText valIn = Ui.input(this, "值");
+            EditText valIn = Ui.input(this,
+                    com.kemi.vault.util.ExpiryUtil.isExpiryKey(kv[0])
+                            ? "日期，如 2027-01-31" : "值");
             valIn.setContentDescription("自定义字段值");
             valIn.setText(kv[1]);
             row.addView(valIn, new LinearLayout.LayoutParams(

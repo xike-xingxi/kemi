@@ -130,53 +130,6 @@ public final class BiometricVault {
         }
     }
 
-    /**
-     * 把底层判定涉及的所有真实值拼成一行字，给设置页显示用。
-     * 开关到底该不该出现，靠这个看，不靠猜。
-     */
-    public static String diagnose(Context ctx) {
-        StringBuilder sb = new StringBuilder();
-        try {
-            sb.append("SDK=").append(Build.VERSION.SDK_INT);
-            sb.append(" 指纹硬件=").append(ctx.getPackageManager()
-                    .hasSystemFeature(android.content.pm.PackageManager.FEATURE_FINGERPRINT));
-            sb.append(" 人脸硬件=").append(ctx.getPackageManager()
-                    .hasSystemFeature(android.content.pm.PackageManager.FEATURE_FACE));
-
-            if (Build.VERSION.SDK_INT >= 29) {
-                android.hardware.biometrics.BiometricManager bm =
-                        ctx.getSystemService(android.hardware.biometrics.BiometricManager.class);
-                if (bm == null) {
-                    sb.append(" bm=null");
-                } else {
-                    sb.append(" strong=").append(bm.canAuthenticate(
-                            android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG));
-                    sb.append(" weak=").append(bm.canAuthenticate(
-                            android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK));
-                    sb.append(" deviceCred=").append(bm.canAuthenticate(
-                            android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL));
-                }
-            } else {
-                sb.append(" (旧API)");
-            }
-            sb.append(" prompt可用=").append(Build.VERSION.SDK_INT >= 28);
-            sb.append(" 已开启=").append(isEnabled(ctx));
-            int lvl = prefs(ctx).getInt(PREF_KEY_LEVEL, 0);
-            sb.append(" 建钥等级=").append(lvl == 0 ? "未知" : String.valueOf(lvl));
-            KeyLookup look = lookupKey();
-            sb.append(" 钥匙=").append(look.state == BiometricKeyPolicy.KEY_EXISTS
-                    ? "在" : look.state == BiometricKeyPolicy.KEY_ABSENT
-                    ? "不在" : "查询出错");
-            if (look.key != null) {
-                Boolean need = keyRequiresAuth(look.key);
-                sb.append(" 密钥需认证=").append(need == null ? "查不到" : String.valueOf(need));
-            }
-        } catch (Exception e) {
-            sb.append(" 异常:").append(e.getClass().getSimpleName());
-        }
-        return sb.toString();
-    }
-
     /** 用户是不是开着这个功能（并且确实存了密文） */
     public static boolean isEnabled(Context ctx) {
         return prefs(ctx).contains(PREF_BLOB);
@@ -249,7 +202,10 @@ public final class BiometricVault {
      * @param c 必须是 prepareCipher() 返回的那个，且已经过 BiometricPrompt 认证
      */
     public static boolean saveWithCipher(Context ctx, char[] masterPassword, Cipher c) {
-        if (masterPassword == null || masterPassword.length == 0 || c == null) return false;
+        if (masterPassword == null || masterPassword.length == 0 || c == null) {
+            lastError = "指纹记录没存上，再试一次";
+            return false;
+        }
         try {
             byte[] plain = toBytes(masterPassword);
             byte[] ct;
@@ -314,6 +270,7 @@ public final class BiometricVault {
                 return BiometricKeyPolicy.OUTCOME_BLOCKED;
             }
             if (action == BiometricKeyPolicy.KEEP) {
+                lastError = null; // KEEP 清旧错误，免得界面读到陈旧原因
                 return BiometricKeyPolicy.OUTCOME_KEEP;
             }
             android.util.Log.w("KemiBio",
@@ -365,13 +322,24 @@ public final class BiometricVault {
             return null;
         }
         String b64 = prefs(ctx).getString(PREF_BLOB, null);
-        if (b64 == null) return null;
+        if (b64 == null) {
+            lastError = "指纹记录不见了，请在设置里重新开启指纹解锁";
+            return null;
+        }
         byte[] blob = Base64.decode(b64, Base64.NO_WRAP);
-        if (blob.length <= 12) return null;
+        if (blob.length <= 12) {
+            lastError = "指纹记录已损坏，请在设置里关掉指纹重新开启";
+            return null;
+        }
 
         byte[] iv = Arrays.copyOfRange(blob, 0, 12);
         KeyLookup look = lookupKey();
-        if (look.key == null) return null;
+        if (look.key == null) {
+            lastError = look.state == BiometricKeyPolicy.KEY_ERROR
+                    ? "指纹记录暂时查不了，先用主密码解锁"
+                    : "指纹记录已失效，请在设置里重新开启指纹解锁";
+            return null;
+        }
         SecretKey key = look.key;
 
         Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
@@ -383,7 +351,10 @@ public final class BiometricVault {
      * 认证通过后用已解锁的 Cipher 解密，取回主密码。
      */
     public static char[] loadWithCipher(Context ctx, Cipher c) {
-        if (c == null) return null;
+        if (c == null) {
+            lastError = "指纹记录失效了，请在设置里重新开启指纹解锁";
+            return null;
+        }
         // 星B3：doFinal 前再过一遍三态判定，堵 prepare 与
         // load 之间状态变化/清理失败放行
         if (checkDegraded(ctx) != BiometricKeyPolicy.OUTCOME_KEEP) {
@@ -392,19 +363,26 @@ public final class BiometricVault {
         try {
             byte[] blob = Base64.decode(
                     prefs(ctx).getString(PREF_BLOB, ""), Base64.NO_WRAP);
-            if (blob.length <= 12) return null;
+            if (blob.length <= 12) {
+                lastError = "指纹记录已损坏，请在设置里关掉指纹重新开启";
+                return null;
+            }
             byte[] ct = Arrays.copyOfRange(blob, 12, blob.length);
 
             byte[] plain = c.doFinal(ct);
             char[] pw = toChars(plain);
             Arrays.fill(plain, (byte) 0);
+            lastError = null;
             return pw;
         } catch (Exception e) {
             // KeyPermanentlyInvalidatedException 通常被包在
             // GeneralSecurityException 里，不会直接冒出来，
             // 所以要顺着 cause 链找一遍。
             if (isKeyInvalidated(e)) {
+                // disable 成功会清 lastError，这里在它之后
+                // 显式写明失效原因，界面才有准确文案
                 disable(ctx);
+                lastError = "指纹记录已失效（系统指纹有变化），请在设置里重新开启指纹解锁";
                 return null;
             }
             lastError = describe(e);
@@ -466,7 +444,7 @@ public final class BiometricVault {
         }
     }
 
-    /** prefs 里记的建钥等级 key（1~4，diagnose 用） */
+    /** prefs 里记的建钥等级 key（1~4，三态判定来历用） */
     private static final String PREF_KEY_LEVEL = "keyLevel";
 
     /**
@@ -522,6 +500,7 @@ public final class BiometricVault {
                     keyRequiresAuth(look.key),
                     prefs(ctx).contains(PREF_KEY_LEVEL));
             if (action == BiometricKeyPolicy.KEEP) {
+                lastError = null;
                 return look.key;
             }
             if (action == BiometricKeyPolicy.BLOCKED) {
@@ -578,6 +557,7 @@ public final class BiometricVault {
                     deleteKey();
                     throw new Exception("建钥等级没记上，已作废新钥匙");
                 }
+                lastError = null;
                 return k;
             } catch (Exception e) {
                 tried.append("\n").append(level).append(":").append(describe(e));
