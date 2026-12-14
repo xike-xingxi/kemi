@@ -1,5 +1,7 @@
 package com.kemi.vault;
 
+import com.kemi.vault.crypto.Crypto;
+import com.kemi.vault.crypto.VaultFile;
 import com.kemi.vault.data.Entry;
 import com.kemi.vault.data.Vault;
 import java.util.ArrayList;
@@ -102,6 +104,50 @@ public class VaultTest {
         try { Vault.open(b3, "回滚新密码".toCharArray()); }
         catch (Vault.WrongPasswordException ex) { newFail = true; }
         check("回滚后新密码打不开（内存已退回旧密钥）", newFail);
+
+        System.out.println("== 改密迭代次数升级/不降级 ==");
+        // 手工造一个指定迭代次数的库文件，模拟老库（低迭代）与高迭代库
+        for (int[] tc : new int[][]{
+                {Crypto.MIN_ITERATIONS, Crypto.DEFAULT_ITERATIONS},   // 低迭代改密升到默认
+                {400_000, 400_000}}) {                               // 高于默认不降级
+            int oldIter = tc[0], expectIter = tc[1];
+            byte[] salt = Crypto.randomBytes(Crypto.SALT_LEN);
+            javax.crypto.SecretKey k = Crypto.deriveKey("老库密码".toCharArray(), salt, oldIter);
+            Entry e0 = new Entry(); e0.title = "迭代测试"; e0.password = "pw";
+            List<Entry> one = new ArrayList<>(); one.add(e0);
+            byte[] oldFile = VaultFile.pack(oldIter, salt,
+                    Crypto.encrypt(k, Entry.serializeAll(one)));
+
+            Vault ov = Vault.open(oldFile, "老库密码".toCharArray());
+            ov.changeMasterPassword("老库新密码".toCharArray());
+            byte[] newFile = ov.toFileBytes();
+            check("改密后文件头迭代 " + oldIter + " -> " + expectIter,
+                    VaultFile.unpack(newFile).iterations == expectIter);
+            check("改密后新密码能开（迭代 " + expectIter + "）",
+                    Vault.open(newFile, "老库新密码".toCharArray()).entries().size() == 1);
+        }
+
+        // 低迭代库改密后回滚：迭代次数必须随快照一起退回，
+        // 否则文件头会写「旧密钥 + 新迭代数」，旧密码打不开
+        {
+            int lowIter = Crypto.MIN_ITERATIONS;
+            byte[] salt = Crypto.randomBytes(Crypto.SALT_LEN);
+            javax.crypto.SecretKey k = Crypto.deriveKey("回滚老密码".toCharArray(), salt, lowIter);
+            Entry e0 = new Entry(); e0.title = "回滚迭代"; e0.password = "pw";
+            List<Entry> one = new ArrayList<>(); one.add(e0);
+            byte[] oldFile = VaultFile.pack(lowIter, salt,
+                    Crypto.encrypt(k, Entry.serializeAll(one)));
+
+            Vault rv = Vault.open(oldFile, "回滚老密码".toCharArray());
+            Vault.MasterKeySnapshot rsnap = rv.snapshotMasterKey();
+            rv.changeMasterPassword("回滚新密码2".toCharArray());
+            rv.restoreMasterKey(rsnap);
+            byte[] rolled = rv.toFileBytes();
+            check("低迭代回滚后文件头迭代仍为 " + lowIter,
+                    VaultFile.unpack(rolled).iterations == lowIter);
+            check("低迭代回滚后旧密码能开",
+                    Vault.open(rolled, "回滚老密码".toCharArray()).entries().size() == 1);
+        }
 
         System.out.println("== 合并导入 ==");
         // 注意：Vault.save() 会把 updatedAt 设为当前时间，这是正常行为

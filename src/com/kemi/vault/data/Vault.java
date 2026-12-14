@@ -114,14 +114,21 @@ public final class Vault {
         unlocked = false;
     }
 
-    /** 修改主密码：换新盐、重新派生、整库重加密由下次保存完成 */
+    /**
+     * 修改主密码：换新盐、重新派生、整库重加密由下次保存完成。
+     * 迭代次数取 max(现存, 当前默认)：老库若是低迭代建的，改密顺手升到
+     * 当前下限；已经高于默认的不降级。迭代数本就写在库文件头里，
+     * 升级不改变文件格式，旧版本照常能打开（它按文件头的值派生）。
+     */
     public void changeMasterPassword(char[] newPassword) throws Exception {
         requireUnlocked();
         byte[] newSalt = Crypto.randomBytes(Crypto.SALT_LEN);
-        SecretKey newKey = Crypto.deriveKey(newPassword, newSalt, iterations);
+        int newIterations = Math.max(iterations, Crypto.DEFAULT_ITERATIONS);
+        SecretKey newKey = Crypto.deriveKey(newPassword, newSalt, newIterations);
         Crypto.wipe(key.getEncoded());
         this.key = newKey;
         this.salt = newSalt;
+        this.iterations = newIterations;
     }
 
     /**
@@ -139,24 +146,31 @@ public final class Vault {
     public static final class MasterKeySnapshot {
         private final SecretKey key;
         private final byte[] salt;
+        private final int iterations;
 
-        private MasterKeySnapshot(SecretKey key, byte[] salt) {
+        private MasterKeySnapshot(SecretKey key, byte[] salt, int iterations) {
             this.key = key;
             this.salt = salt;
+            this.iterations = iterations;
         }
     }
 
-    /** 拍一张当前密钥/盐的快照（改密前调用） */
+    /** 拍一张当前密钥/盐/迭代次数的快照（改密前调用） */
     public MasterKeySnapshot snapshotMasterKey() {
         requireUnlocked();
-        return new MasterKeySnapshot(key, salt);
+        return new MasterKeySnapshot(key, salt, iterations);
     }
 
-    /** 把密钥/盐退回快照时的状态（改密落盘失败时调用） */
+    /**
+     * 把密钥/盐/迭代次数退回快照时的状态（改密落盘失败时调用）。
+     * 迭代次数必须一起退：改密会把低迭代升到当前默认，若只退密钥和盐，
+     * 下次保存会把「旧密钥 + 新迭代数」写进文件头，旧密码就再也打不开。
+     */
     public void restoreMasterKey(MasterKeySnapshot snapshot) {
         if (snapshot == null) return;
         this.key = snapshot.key;
         this.salt = snapshot.salt;
+        this.iterations = snapshot.iterations;
         this.unlocked = true;
     }
 
