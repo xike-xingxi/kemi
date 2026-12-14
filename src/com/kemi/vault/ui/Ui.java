@@ -87,6 +87,14 @@ public final class Ui {
     public static final int SLOT_TOP = 0xB8FFFFFF;     // 输入框顶部（72% 白）
     public static final int SLOT_BOTTOM = 0x9EFFFFFF;  // 输入框底部（62% 白）
 
+    // 圆角 token（星V7 收敛）：卡 26 / 栏 30 / 按钮 16 / 输入框 12 / 徽章 10，
+    // 新代码一律引用 token，别再散写数字。
+    public static final float R_CARD = 26f;
+    public static final float R_BAR = 30f;
+    public static final float R_BTN = 16f;
+    public static final float R_INPUT = 12f;
+    public static final float R_BADGE = 10f;
+
     private Ui() {
     }
 
@@ -239,6 +247,28 @@ public final class Ui {
         v.setFocusable(true);
         v.setClickable(true);
         if (desc != null) v.setContentDescription(desc);
+        // 星A2：容器型按钮隐藏子元素，读屏只停靠一次
+        if (v instanceof ViewGroup) {
+            v.setImportantForAccessibility(
+                    View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+            for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) {
+                ((ViewGroup) v).getChildAt(i).setImportantForAccessibility(
+                        View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            }
+        }
+        // 星A6：键盘/读屏焦点可见描边（foreground 不盖原背景，API 23+）
+        if (android.os.Build.VERSION.SDK_INT >= 23 && v.getForeground() == null) {
+            android.graphics.drawable.StateListDrawable fg =
+                    new android.graphics.drawable.StateListDrawable();
+            GradientDrawable ring = new GradientDrawable();
+            ring.setShape(GradientDrawable.RECTANGLE);
+            ring.setCornerRadius(dp(v.getContext(), R_BTN));
+            ring.setStroke(dp(v.getContext(), 2), ACCENT);
+            fg.addState(new int[]{android.R.attr.state_focused}, ring);
+            fg.addState(new int[]{}, new android.graphics.drawable.ColorDrawable(
+                    android.graphics.Color.TRANSPARENT));
+            v.setForeground(fg);
+        }
         v.setAccessibilityDelegate(new View.AccessibilityDelegate() {
             @Override public void onInitializeAccessibilityNodeInfo(View host,
                     android.view.accessibility.AccessibilityNodeInfo info) {
@@ -246,6 +276,27 @@ public final class Ui {
                 info.setClassName("android.widget.Button");
             }
         });
+    }
+
+    /** 星A2/A3：可勾选控件（chip/开关）补 checkable+checked 状态语义 */
+    public static void asCheckable(View v, String desc, boolean checked) {
+        asButton(v, desc);
+        v.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View host,
+                    android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setClassName("android.widget.Button");
+                info.setCheckable(true);
+                info.setChecked(checked);
+            }
+        });
+    }
+
+    /** 星A4：标签与输入框绑定，读屏聚焦输入框时能读出字段名 */
+    public static void bindLabel(TextView label, View input) {
+        if (label == null || input == null) return;
+        if (input.getId() == View.NO_ID) input.setId(View.generateViewId());
+        label.setLabelFor(input.getId());
     }
 
     /** U05：小 pill 触控目标 48dp。玻璃描边白 35%，深/浅底都立得住 */
@@ -314,7 +365,7 @@ public final class Ui {
 
     /** 列表行卡：圆角统一 26（星语 V7 收敛 token：卡 26/栏 30） */
     public static Drawable cardStardust(Context c) {
-        return bubble(26, c);
+        return bubble(R_CARD, c);
     }
 
     /** 深玻璃面（顶栏档 66%→60%） */
@@ -340,13 +391,13 @@ public final class Ui {
                                          boolean bottomBar, boolean backdrop) {
         FrameLayout panel = new FrameLayout(c);
         if (backdrop) {
-            panel.addView(new GlassBackdropView(c, 30),
+            panel.addView(new GlassBackdropView(c, R_BAR),
                     new FrameLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT));
         }
         View tint = new View(c);
-        tint.setBackground(bottomBar ? barGlass(30, c) : darkGlass(30, c));
+        tint.setBackground(bottomBar ? barGlass(R_BAR, c) : darkGlass(R_BAR, c));
         tint.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         panel.addView(tint, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -432,7 +483,7 @@ public final class Ui {
     public static LinearLayout card(Context c) {
         LinearLayout ll = new LinearLayout(c);
         ll.setOrientation(LinearLayout.VERTICAL);
-        ll.setBackground(bubble(26, c));
+        ll.setBackground(bubble(R_CARD, c));
         // 内边距 16 -> 14：配合选项行间距收紧，整体更贴合
         int p = dp(c, 14);
         ll.setPadding(p, p, p, p);
@@ -567,6 +618,11 @@ public final class Ui {
         if (right != null) row.addView(right);
         wrap.addView(row, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // 星A6：读屏先读左右按钮、再读标题（标题在底层，默认会被先遍历）
+        if (android.os.Build.VERSION.SDK_INT >= 22) {
+            row.setId(View.generateViewId());
+            t.setAccessibilityTraversalAfter(row.getId());
+        }
 
         return wrap;
     }
@@ -575,10 +631,12 @@ public final class Ui {
     public static EditText input(Context c, String hint) {
         EditText e = new EditText(c);
         e.setHint(hint);
+        // 星A4：填了内容后 hint 不再显示，描述兜底字段名（labelFor 另行绑定）
+        if (hint != null && !hint.isEmpty()) e.setContentDescription(hint);
         e.setHintTextColor(HINT);
         e.setTextColor(TEXT);
         e.setTextSize(15f);
-        e.setBackground(slot(12, c));
+        e.setBackground(slot(R_INPUT, c));
         int ph = dp(c, 12), pv = dp(c, 10);
         e.setPadding(ph, pv, ph, pv);
         e.setMinHeight(dp(c, 48)); // U05
@@ -623,7 +681,7 @@ public final class Ui {
         LinearLayout row = new LinearLayout(c);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(slot(12, c));
+        row.setBackground(slot(R_INPUT, c));
         row.setMinimumHeight(dp(c, 48));
 
         final EditText e = new EditText(c);
@@ -688,52 +746,6 @@ public final class Ui {
                 : base | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
     }
 
-    /** 闭眼图标：一道弧线加睫毛 */
-    private static android.graphics.drawable.Drawable drawEyeClosed(Context c) {
-        return eyeDrawable(c, false);
-    }
-
-    /** 睁眼图标：眼睛轮廓加瞳孔 */
-    private static android.graphics.drawable.Drawable drawEyeOpen(Context c) {
-        return eyeDrawable(c, true);
-    }
-
-    /** 手绘矢量图标，不依赖图片资源 */
-    private static android.graphics.drawable.Drawable eyeDrawable(Context c, boolean open) {
-        int px = dp(c, 20);
-        android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(
-                px, px, android.graphics.Bitmap.Config.ARGB_8888);
-        android.graphics.Canvas cv = new android.graphics.Canvas(bmp);
-        android.graphics.Paint p = new android.graphics.Paint(
-                android.graphics.Paint.ANTI_ALIAS_FLAG);
-        p.setColor(0xFF9A9AA8);
-        p.setStyle(android.graphics.Paint.Style.STROKE);
-        p.setStrokeWidth(px * 0.075f);
-        p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
-
-        float cx = px / 2f, cy = px / 2f;
-        float w = px * 0.38f, h = px * 0.24f;
-
-        // 上下两条弧线组成眼形
-        android.graphics.RectF top = new android.graphics.RectF(
-                cx - w, cy - h * 1.3f, cx + w, cy + h * 1.3f);
-        if (open) {
-            cv.drawArc(top, 200, 140, false, p);   // 上眼睑
-            cv.drawArc(top, 20, 140, false, p);    // 下眼睑
-            p.setStyle(android.graphics.Paint.Style.FILL);
-            cv.drawCircle(cx, cy, px * 0.115f, p); // 瞳孔
-        } else {
-            cv.drawArc(top, 20, 140, false, p);    // 闭合的眼
-            // 睫毛
-            float lashY = cy + h * 0.42f;
-            for (int i = -1; i <= 1; i++) {
-                float lx = cx + i * w * 0.5f;
-                cv.drawLine(lx, lashY, lx, lashY + px * 0.13f, p);
-            }
-        }
-        return new android.graphics.drawable.BitmapDrawable(c.getResources(), bmp);
-    }
-
     /** 多行输入框 */
     public static EditText multiline(Context c, String hint) {
         EditText e = input(c, hint);
@@ -753,7 +765,7 @@ public final class Ui {
         // 主按钮渐变实底 + 白描边 + 高光（玻璃语言的实心版）：
         // 顶端 #6553D6 白字 5.58:1、底端 #4A3BA8 白字 8.46:1
         b.setBackground(new GlassDrawable(c, 0xFF6553D6, 0xFF4A3BA8,
-                GLASS_LINE_DARK, 16));
+                GLASS_LINE_DARK, R_BTN));
         int pv = dp(c, 13);
         b.setPadding(dp(c, 16), pv, dp(c, 16), pv);
         b.setMinHeight(dp(c, 48)); // U05
@@ -771,7 +783,7 @@ public final class Ui {
         b.setTypeface(b.getTypeface(), android.graphics.Typeface.BOLD);
         b.setGravity(Gravity.CENTER);
         b.setBackground(new GlassDrawable(c, BTN_GLASS_TOP, BTN_GLASS_BOTTOM,
-                GLASS_LINE_DARK, 16));
+                GLASS_LINE_DARK, R_BTN));
         int pv = dp(c, 13);
         b.setPadding(dp(c, 16), pv, dp(c, 16), pv);
         b.setMinHeight(dp(c, 48)); // U05
@@ -796,7 +808,7 @@ public final class Ui {
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0x1A000000, 0x0D000000});
         bg.setShape(GradientDrawable.RECTANGLE);
-        bg.setCornerRadius(dp(c, 16));
+        bg.setCornerRadius(dp(c, R_BTN));
         bg.setStroke(dp(c, 1.5f), 0x664A4A58);
         b.setBackground(bg);
         int pv = dp(c, 13);
@@ -819,7 +831,7 @@ public final class Ui {
         b.setTypeface(b.getTypeface(), android.graphics.Typeface.BOLD);
         b.setGravity(Gravity.CENTER);
         b.setBackground(new GlassDrawable(c, 0xFFF9E9E9, 0xFFF3DCDC,
-                0xFFC98A8A, 16));
+                0xFFC98A8A, R_BTN));
         int pv = dp(c, 13);
         b.setPadding(dp(c, 16), pv, dp(c, 16), pv);
         b.setMinHeight(dp(c, 48)); // U05

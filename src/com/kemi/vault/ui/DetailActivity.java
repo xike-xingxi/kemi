@@ -147,7 +147,7 @@ public class DetailActivity extends BaseActivity {
 
         TextView edit = Ui.text(this, "编辑", 15f, Ui.TEXT_ON_BG);
         edit.setTypeface(edit.getTypeface(), android.graphics.Typeface.BOLD);
-        edit.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), 0, Ui.dp(this, 14)); Ui.asButton(edit, "编辑这条");
+        edit.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), 0, Ui.dp(this, 14)); Ui.asButton(edit, "编辑「" + (entry.title.isEmpty() ? "未命名" : entry.title) + "」"); // 星A1
         Ui.pressable(edit);
         edit.setOnClickListener(v -> {
             Intent i = new Intent(this, EditActivity.class);
@@ -169,11 +169,7 @@ public class DetailActivity extends BaseActivity {
         TextView title = Ui.labelOnBg(this, entry.title.isEmpty() ? "(未命名)" : entry.title, 26f);
         headBox.addView(title);
 
-        // 直接显示字段名（用户自己起的名字，包括新建的 API 之类）
-        String typeName = categoryName();
-        TextView typeTv = Ui.text(this, typeName, 12f, Ui.TEXT_ON_BG_DIM);
-        typeTv.setPadding(0, Ui.dp(this, 4), 0, 0);
-        headBox.addView(typeTv);
+        // 星V7：分类名顶栏已显示，标题下不再重复一遍
 
         // v3 置顶切换：标题下 pill，置顶的在列表里始终排前面
         LinearLayout pinRow = Ui.row(this);
@@ -230,6 +226,9 @@ public class DetailActivity extends BaseActivity {
             for (String u : entry.urls) {
                 LinearLayout urlRow = Ui.row(this);
                 TextView l = Ui.text(this, u, 14f, Ui.LINK);
+                l.setPaintFlags(l.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG); // 星A8 链接下划线
+                l.setGravity(Gravity.CENTER_VERTICAL);
+                l.setMinHeight(Ui.dp(this, 48)); // 星A8
                 l.setPadding(0, Ui.dp(this, 3), 0, Ui.dp(this, 3));
                 l.setMaxLines(2);
                 l.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -337,6 +336,7 @@ public class DetailActivity extends BaseActivity {
             renderPasswordContent();
 
             TextView copyBtn = Ui.primaryButton(this, "复制密码");
+            copyBtn.setContentDescription("复制「" + (entry.title.isEmpty() ? "未命名" : entry.title) + "」的密码"); // 星A1
             Ui.pressable(copyBtn);
             copyBtn.setOnClickListener(v -> { copy(entry.password, "密码"); Motion.copied(copyBtn); });
             card.addView(copyBtn, new LinearLayout.LayoutParams(
@@ -663,10 +663,11 @@ public class DetailActivity extends BaseActivity {
         v.setOnClickListener(x -> copy(value, label));
         v.setSingleLine(true);
         v.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        Ui.asButton(v, "复制" + label);
+        Ui.asButton(v, "复制" + label + " " + value); // 星A1
         box.addView(v);
         row.addView(box, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView cp = Ui.pill(this, "复制", Ui.ACCENT, 0x1A000000);
+        cp.setContentDescription("复制" + label + " " + value); // 星A1
         cp.setOnClickListener(x -> { copy(value, label); Motion.copied(cp); });
         row.addView(cp);
 

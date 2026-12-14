@@ -918,10 +918,10 @@ public class SettingsActivity extends BaseActivity {
             sw.setBackground(state[0]
                 ? Ui.roundRect(0x2230A46C, 9, this)
                 : Ui.roundRect(0x225C5C68, 9, this));
-            sw.setContentDescription(label + (state[0] ? "，已开启" : "，已关闭"));
+            Ui.asCheckable(sw, label + (state[0] ? "，已开启" : "，已关闭"), state[0]); // 星A2
             cb.onChanged(sw, state[0]);
         });
-        Ui.asButton(sw, label + (checked ? "，已开启" : "，已关闭"));
+        Ui.asCheckable(sw, label + (checked ? "，已开启" : "，已关闭"), checked); // 星A2
         row.setOnClickListener(v -> sw.performClick());
         row.addView(sw);
         parent.addView(row);

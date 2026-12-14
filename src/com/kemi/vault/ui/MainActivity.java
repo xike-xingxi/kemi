@@ -498,7 +498,7 @@ public class MainActivity extends BaseActivity {
                 || (filterCategoryId != null && filterCategoryId.equals(categoryId));
         TextView chip = Ui.pill(this, (sel ? "✓ " : "") + name,
                 sel ? Ui.TEXT : Ui.TEXT_ON_BG, sel ? 0xD9FFFFFF : Ui.CHIP_GLASS);
-        chip.setContentDescription(name + (sel ? "，已选中" : ""));
+        Ui.asCheckable(chip, name + (sel ? "，已选中" : ""), sel); // 星A2
         chip.setOnClickListener(v -> { filterCategoryId = categoryId; lastFingerprint = ""; rebuildChips(); refreshList(); Motion.fadeIn(listContainer, Motion.CHIP_MS); });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -593,6 +593,12 @@ public class MainActivity extends BaseActivity {
             if (q.isEmpty()) listContainer.post(() -> Motion.stagger(listContainer));
         }
 
+        // 星A5：搜索/筛选结果播报（只在指纹变化真刷新时到这里，不刷屏）
+        if (!q.isEmpty() || filterCategoryId != null) {
+            listContainer.announceForAccessibility(filtered.isEmpty()
+                    ? "没有匹配的条目"
+                    : "找到 " + filtered.size() + " 条");
+        }
         if (items.isEmpty()) {
             emptyView.setVisibility(View.VISIBLE);
             if (all.isEmpty()) {
@@ -715,9 +721,9 @@ public class MainActivity extends BaseActivity {
         String gFieldName = vault.categoryDisplayName(first);
         String gMark = fieldMark(gFieldName);
         TextView badge = Ui.text(this, gMark, fieldMarkSize(gMark), badgeTextColor(fieldColor(gFieldId, gFieldName)));
-        badge.setContentDescription(gFieldName);
+        badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); // 星A2 装饰徽章
         badge.setGravity(Gravity.CENTER);
-        badge.setBackground(Ui.roundRect(fieldColor(gFieldId, gFieldName), 10, this));
+        badge.setBackground(Ui.roundRect(fieldColor(gFieldId, gFieldName), Ui.R_BADGE, this));
         int bs = Ui.dp(this, 42);
         head.addView(badge, new LinearLayout.LayoutParams(bs, bs));
         head.addView(Ui.hspacer(this, 12));
@@ -798,14 +804,14 @@ public class MainActivity extends BaseActivity {
             TextView cp = Ui.text(this, "复制", 13f, Ui.ACCENT);
             cp.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
             cp.setBackground(Ui.roundRectStroke(0x1FFFFFFF, 10, 0x40FFFFFF, 1, this));
-            Ui.pressable(cp); cp.setMinHeight(Ui.dp(this,48)); cp.setMinWidth(Ui.dp(this,48)); cp.setGravity(Gravity.CENTER); Ui.asButton(cp, "复制密码");
+            Ui.pressable(cp); cp.setMinHeight(Ui.dp(this,48)); cp.setMinWidth(Ui.dp(this,48)); cp.setGravity(Gravity.CENTER); Ui.asButton(cp, "复制「" + e.title + "」" + who + " 的密码"); // 星A1
             cp.setOnClickListener(v -> copyPassword(e, cp));
             rowBtns.addView(cp);
 
             TextView d = Ui.text(this, "删除", 13f, Ui.DANGER);
             d.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
             d.setBackground(Ui.roundRectStroke(0x14F3DCDC, 10, 0xFFC98A8A, 1, this));
-            Ui.pressable(d); d.setMinHeight(Ui.dp(this,48)); d.setMinWidth(Ui.dp(this,48)); d.setGravity(Gravity.CENTER); Ui.asButton(d, "移入回收站");
+            Ui.pressable(d); d.setMinHeight(Ui.dp(this,48)); d.setMinWidth(Ui.dp(this,48)); d.setGravity(Gravity.CENTER); Ui.asButton(d, "把「" + e.title + "」" + who + " 移入回收站"); // 星A1
             d.setOnClickListener(v -> confirmDelete(e, group));
             LinearLayout.LayoutParams dlp2 = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -865,9 +871,9 @@ public class MainActivity extends BaseActivity {
         String mark = fieldMark(fieldName);
 
         TextView badge = Ui.text(this, mark, fieldMarkSize(mark), badgeTextColor(color));
-        badge.setContentDescription(fieldName);
+        badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); // 星A2 装饰徽章
         badge.setGravity(Gravity.CENTER);
-        badge.setBackground(Ui.roundRect(color, 10, this));
+        badge.setBackground(Ui.roundRect(color, Ui.R_BADGE, this));
         int bs = Ui.dp(this, 42);
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(bs, bs);
         row.addView(badge, blp);
@@ -900,7 +906,7 @@ public class MainActivity extends BaseActivity {
         TextView copyBtn = Ui.text(this, "复制", 13f, Ui.ACCENT);
         copyBtn.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
         copyBtn.setBackground(Ui.roundRectStroke(0x1FFFFFFF, 10, 0x40FFFFFF, 1, this));
-        Ui.pressable(copyBtn); copyBtn.setMinHeight(Ui.dp(this,48)); copyBtn.setMinWidth(Ui.dp(this,48)); copyBtn.setGravity(Gravity.CENTER); Ui.asButton(copyBtn, "复制密码");
+        Ui.pressable(copyBtn); copyBtn.setMinHeight(Ui.dp(this,48)); copyBtn.setMinWidth(Ui.dp(this,48)); copyBtn.setGravity(Gravity.CENTER); Ui.asButton(copyBtn, "复制「" + (e.title.isEmpty() ? "未命名" : e.title) + "」的密码"); // 星A1
         copyBtn.setOnClickListener(v -> copyPassword(e, copyBtn));
 
         LinearLayout btns = Ui.row(this);
@@ -910,7 +916,7 @@ public class MainActivity extends BaseActivity {
         TextView delBtn = Ui.text(this, "删除", 13f, Ui.DANGER);
         delBtn.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
         delBtn.setBackground(Ui.roundRectStroke(0x14F3DCDC, 10, 0xFFC98A8A, 1, this));
-        Ui.pressable(delBtn); delBtn.setMinHeight(Ui.dp(this,48)); delBtn.setMinWidth(Ui.dp(this,48)); delBtn.setGravity(Gravity.CENTER); Ui.asButton(delBtn, "移入回收站");
+        Ui.pressable(delBtn); delBtn.setMinHeight(Ui.dp(this,48)); delBtn.setMinWidth(Ui.dp(this,48)); delBtn.setGravity(Gravity.CENTER); Ui.asButton(delBtn, "把「" + (e.title.isEmpty() ? "未命名" : e.title) + "」移入回收站"); // 星A1
         delBtn.setOnClickListener(v -> confirmDelete(e, null));
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1136,6 +1142,17 @@ public class MainActivity extends BaseActivity {
 
     @Override
     public void onBackPressed() {
+        // 星I4：有搜索/筛选时返回先清掉，再按一次才退后台
+        boolean searching = searchInput != null
+                && searchInput.getText().toString().trim().length() > 0;
+        if (searching || filterCategoryId != null) {
+            if (searchInput != null) searchInput.setText("");
+            filterCategoryId = null;
+            lastFingerprint = "";
+            rebuildChips();
+            refreshList();
+            return;
+        }
         moveTaskToBack(true);
     }
 }

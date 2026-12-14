@@ -76,6 +76,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
     private static final String KEY_WECHAT = "微信";
     private TextView[] typeButtons;
     private TextView strengthView;
+    private String lastStrengthLabel; // 星A5 强度播报去重
     private boolean passwordVisible = false;
     private TextView saveBtn;
 
@@ -355,8 +356,10 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         root.addView(Ui.spacer(this, 6));
 
         // ---- 标题 ----
-        root.addView(Ui.label(this, "名称"));
+        TextView nameLabel = Ui.label(this, "名称");
+        root.addView(nameLabel);
         titleInput = Ui.input(this, "APP 名或网站名，比如 阿里云 / 招商银行");
+        Ui.bindLabel(nameLabel, titleInput); // 星A4
         root.addView(titleInput);
 
         // ---- 网址（可多条） ----
@@ -420,8 +423,10 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         refreshOtherAccounts();
 
         // ---- 账号 ----
-        root.addView(Ui.label(this, "账号"));
+        TextView userLabel = Ui.label(this, "账号");
+        root.addView(userLabel);
         usernameInput = Ui.input(this, "用户名 / 账号");
+        Ui.bindLabel(userLabel, usernameInput); // 星A4
         root.addView(usernameInput);
 
         // ---- 关联账号 ----
@@ -446,9 +451,11 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         wechatInput = buildOptionalField(root, wechatCheck, "微信", "微信号");
 
         // ---- 密码 ----
-        root.addView(Ui.label(this, "密码"));
+        TextView pwLabel = Ui.label(this, "密码");
+        root.addView(pwLabel);
         LinearLayout pwRow = Ui.row(this);
         passwordInput = Ui.input(this, "密码");
+        Ui.bindLabel(pwLabel, passwordInput); // 星A4
         passwordInput.setInputType(InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         pwRow.addView(passwordInput, new LinearLayout.LayoutParams(
@@ -506,8 +513,10 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         root.addView(pwTools);
 
         // ---- TOTP ----
-        root.addView(Ui.label(this, "动态验证码密钥（选填）"));
+        TextView totpLabel = Ui.label(this, "动态验证码密钥（选填）");
+        root.addView(totpLabel);
         totpInput = Ui.input(this, "Base32 密钥，比如 JBSWY3DPEHPK3PXP");
+        Ui.bindLabel(totpLabel, totpInput); // 星A4
         root.addView(totpInput);
 
         TextView totpHint = Ui.text(this,
@@ -523,8 +532,10 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         root.addView(totpParamsView);
 
         // ---- 备注 ----
-        root.addView(Ui.label(this, "备注"));
+        TextView notesLabel = Ui.label(this, "备注");
+        root.addView(notesLabel);
         notesInput = Ui.multiline(this, "密保问题答案、其他要记的");
+        Ui.bindLabel(notesLabel, notesInput); // 星A4
         root.addView(notesInput);
 
         // ---- 自定义字段 ----
@@ -614,6 +625,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         passwordInput.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                passwordInput.setTag(null); // 星I2 内容变了，「再点确认」失效
                 updateStrength(s.toString());
             }
             @Override public void afterTextChanged(android.text.Editable s) {}
@@ -976,7 +988,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                     if (t != null && t.length() > 0) {
                         pasteInput.setText(t);
                         // 取完直接认，不用再点一次
-                        confirmParsed(t.toString());
+                        confirmParsed(t.toString(), pasteDlg);
                         return;
                     }
                 }
@@ -988,7 +1000,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                 pasteInput.setError("还没粘东西进来"); pasteInput.requestFocus();
                 return false;
             }
-            confirmParsed(raw);
+            confirmParsed(raw, pasteDlg);
             return true;
         });
     }
@@ -1047,7 +1059,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         return e != null && e.getText() != null && e.getText().toString().trim().length() > 0;
     }
 
-    private void confirmParsed(String raw) {
+    private void confirmParsed(String raw, android.app.AlertDialog pasteDlg) {
         if (raw == null || raw.trim().isEmpty()) {
             toast("还没粘东西进来");
             return;
@@ -1060,6 +1072,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         if (raw.contains(",") && raw.contains("\n")) {
             java.util.List<String[]> rows = com.kemi.vault.util.PasteParser.parseCsv(raw);
             if (rows.size() >= 2) {
+                if (pasteDlg != null) pasteDlg.dismiss(); // 星I1 不叠层
                 askCsvImport(rows);
                 return;
             }
@@ -1085,6 +1098,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         if (!r.username.isEmpty() && nonEmpty(usernameInput)) ow.append("账号 ");
         if (!r.password.isEmpty() && nonEmpty(passwordInput)) ow.append("密码 ");
         if (ow.length() > 0) sb.append("\n注意：将覆盖已填的 ").append(ow.toString().trim()).append("\n");
+        if (pasteDlg != null) pasteDlg.dismiss(); // 星I1 预览前关识别层，填完不残留
         Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("认出来这些，对吗")
             .setMessage(sb.toString().trim())
@@ -1350,6 +1364,8 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             LinearLayout item = Ui.row(this);
             item.setPadding(Ui.dp(this, 10), Ui.dp(this, 10),
                     Ui.dp(this, 10), Ui.dp(this, 10));
+            item.setMinimumHeight(Ui.dp(this, 48)); // 星A8
+            Ui.asButton(item, "填入网址 " + site[0]); // 星A8 建议行按钮角色
             // 按下有反馈
             Ui.pressable(item);
 
@@ -1491,6 +1507,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         box.setContentDescription(title + "，勾选后填写");
+        Ui.bindLabel(label, input); // 星A4
         left.setMinimumHeight(Ui.dp(this, 48));
         Ui.asButton(left, title + "，勾选后填写");
         // 点标题也能切换勾选，手指不用非要点那个小方框
@@ -1522,7 +1539,11 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         boolean on = box.isChecked();
         input.setEnabled(on);
         input.setAlpha(on ? 1f : 0.4f); Motion.noteAlpha(input, on ? 1f : 0.4f);
-        label.setText(on ? title : title + "（未启用）");
+        // 星I9：取消勾选且已有内容，明确提示保存将清空（值先保留，手滑可勾回）
+        boolean willClear = !on && input.getText().toString().trim().length() > 0;
+        label.setText(on ? title : title + (willClear ? "（未启用，保存将清空）" : "（未启用）"));
+        box.setContentDescription(title + (on ? "，已启用" : willClear
+                ? "，未启用，保存将清空已填内容" : "，勾选后填写"));
         label.setTextColor(on ? Ui.TEXT_ON_BG : Ui.TEXT_ON_BG_DIM);
         // X03：取消勾选保留值，保存时才按未勾选存空，手滑不丢
     }
@@ -1699,6 +1720,11 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         else { label = "强"; color = Ui.OK_ON_BG; }
         strengthView.setText("强度：" + label + "  " + score + "/100");
         strengthView.setTextColor(color);
+        // 星A5：强度档位变化才播报，不逐字刷屏
+        if (!label.equals(lastStrengthLabel)) {
+            lastStrengthLabel = label;
+            strengthView.announceForAccessibility("密码强度" + label);
+        }
     }
 
     private void showGeneratorDialog() {
@@ -1723,6 +1749,13 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         } catch (Exception ignored) {}
 
         final EditText result = Ui.input(this, "");
+        result.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                result.setTag(null); // 星I2 换了生成结果，覆盖确认失效
+            }
+            @Override public void afterTextChanged(android.text.Editable s) {}
+        });
         result.setTextSize(17f);
         result.setSingleLine(false);
         result.setMaxLines(2);
@@ -1737,7 +1770,9 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         box.addView(lenLabel);
         LinearLayout lenRow = Ui.row(this);
         TextView minus = Ui.pill(this, "−", Ui.TEXT, 0x1A000000);
+        minus.setContentDescription("减少长度"); // 星A3
         TextView plus = Ui.pill(this, "＋", Ui.TEXT, 0x1A000000);
+        plus.setContentDescription("增加长度"); // 星A3
         android.widget.SeekBar lenBar = new android.widget.SeekBar(this);
         lenBar.setMax(44);
         lenBar.setProgress(Math.max(0, Math.min(44, initLen - 8)));
@@ -1752,6 +1787,11 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         regenRef[0] = () -> {
             int len = 8 + lenBar.getProgress();
             lenLabel.setText(phrase[0] ? "词数：" + words[0] + "（滑条调词数 4-8）" : "长度：" + len);
+            // 星A3：滑条读出当前值
+            lenBar.setContentDescription(phrase[0] ? "词数，当前 " + words[0] : "密码长度，当前 " + len);
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                lenBar.setStateDescription(phrase[0] ? words[0] + " 个词" : len + " 位");
+            }
             String val;
             if (phrase[0]) {
                 val = PasswordGenerator.generatePassphrase(words[0], "-");
@@ -1801,6 +1841,9 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                     : Ui.roundRectStroke(0x14000000, 9, 0x664A4A58, 1, this));
             modeChar.setTextColor(!phrase[0] ? Color.WHITE : Ui.TEXT_DIM);
             modePhrase.setTextColor(phrase[0] ? Color.WHITE : Ui.TEXT_DIM);
+            // 星A3：paint 同步状态描述（asButton 后不再被覆盖）
+            Ui.asCheckable(modeChar, "随机字符模式" + (!phrase[0] ? "，已选中" : "，未选中"), !phrase[0]);
+            Ui.asCheckable(modePhrase, "短语模式" + (phrase[0] ? "，已选中" : "，未选中"), phrase[0]);
         };
         for (TextView m : new TextView[]{modeChar, modePhrase}) {
             m.setGravity(Gravity.CENTER);
@@ -1810,8 +1853,8 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         }
         modeChar.setOnClickListener(v -> { phrase[0] = false; paintMode.run(); regenRef[0].run(); });
         modePhrase.setOnClickListener(v -> { phrase[0] = true; paintMode.run(); regenRef[0].run(); });
-        Ui.asButton(modeChar, "随机字符模式");
-        Ui.asButton(modePhrase, "短语模式");
+        Ui.asButton(modeChar, null);
+        Ui.asButton(modePhrase, null);
         modeRow.addView(modeChar, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         LinearLayout.LayoutParams mpLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         mpLp.leftMargin = Ui.dp(this, 8);
@@ -1835,11 +1878,11 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                 chip.setBackground(st[0] ? Ui.roundRect(Ui.ACCENT, 9, this)
                         : Ui.roundRectStroke(0x14000000, 9, 0x664A4A58, 1, this));
                 chip.setTextColor(st[0] ? Color.WHITE : Ui.TEXT_DIM);
-                chip.setContentDescription(nm + (st[0] ? "，已选中" : "，未选中"));
+                Ui.asCheckable(chip, nm + (st[0] ? "，已选中" : "，未选中"), st[0]); // 星A3
             };
+            Ui.asButton(chip, null);
             paint.run();
             Ui.pressable(chip);
-            Ui.asButton(chip, nm);
             chip.setOnClickListener(v -> { st[0] = !st[0]; paint.run(); regenRef[0].run(); });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -1857,6 +1900,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             ambChip.setBackground(noAmb[0] ? Ui.roundRect(Ui.ACCENT, 9, this)
                     : Ui.roundRectStroke(0x14000000, 9, 0x664A4A58, 1, this));
             ambChip.setTextColor(noAmb[0] ? Color.WHITE : Ui.TEXT_DIM);
+            Ui.asCheckable(ambChip, "排除易混字符" + (noAmb[0] ? "，已选中" : "，未选中"), noAmb[0]); // 星A3
         };
         paintAmb.run();
         LinearLayout.LayoutParams ambLp = new LinearLayout.LayoutParams(
@@ -1864,7 +1908,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         ambLp.topMargin = Ui.dp(this, 8);
         box.addView(ambChip, ambLp);
         Ui.pressable(ambChip);
-        Ui.asButton(ambChip, "排除易混字符");
+        Ui.asButton(ambChip, null);
         ambChip.setOnClickListener(v -> { noAmb[0] = !noAmb[0]; paintAmb.run(); regenRef[0].run(); });
 
         LinearLayout btnRow = Ui.row(this);
