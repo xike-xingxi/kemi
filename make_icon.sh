@@ -1,6 +1,7 @@
 #!/bin/bash
 # 把一张图做成可密的完整图标集。
 # 用法: bash make_icon.sh /path/to/图片.png
+# 依赖: ImageMagick（magick 命令）
 set -e
 SRC="$1"
 [ -f "$SRC" ] || { echo "找不到图片: $SRC"; exit 1; }
@@ -15,8 +16,11 @@ for dpi in "${!SIZES[@]}"; do
     # 普通图标：直接缩放
     magick "$SRC" -resize ${px}x${px}^ -gravity center -extent ${px}x${px} \
         "res/mipmap-$dpi/ic_launcher.png"
-    # 圆形图标
-    cp "res/mipmap-$dpi/ic_launcher.png" "res/mipmap-$dpi/ic_launcher_round.png"
+    # 圆形图标：真圆形遮罩裁切，不再复制方形图
+    magick "res/mipmap-$dpi/ic_launcher.png" \
+        \( +clone -alpha extract -draw "fill black polygon 0,0 0,$px $px,0 fill white circle $((px/2)),$((px/2)) $((px/2)),0" \) \
+        -alpha off -compose CopyOpacity -composite \
+        "res/mipmap-$dpi/ic_launcher_round.png"
 done
 
 # 自适应图标前景：108dp 的画布，内容只占中间 72dp（安全区）

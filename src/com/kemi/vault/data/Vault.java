@@ -22,6 +22,9 @@ import java.util.List;
  */
 public final class Vault {
 
+    // B-3：全部条目增删改/merge/replaceAll/lock/拍快照共用 Vault 自身
+    // 一把锁（synchronized 方法），保存序列化走深拷贝快照，见 SaveSnapshot。
+
     /** 库里的全部条目，保持插入顺序 + 按更新时间排序由 UI 处理 */
     private final List<Entry> entries = new ArrayList<>();
 
@@ -85,15 +88,48 @@ public final class Vault {
     }
 
     /** 导出成可写盘的库文件字节 */
-    public byte[] toFileBytes() throws Exception {
-        requireUnlocked();
-        byte[] plain = Entry.serializeAll(entries);
-        try {
-            byte[] body = Crypto.encrypt(key, plain);
-            return VaultFile.pack(iterations, salt, body);
-        } finally {
-            Crypto.wipe(plain);
+    /**
+     * B-3：保存快照。条目深拷贝 + 密钥/盐/迭代在 Vault 锁内一次拍齐，
+     * 之后 UI 删改、导入 merge、甚至锁库都动不了这份快照，
+     * 序列化迭代的永远是快照自己的列表，不会 CME、不会写出半新半旧。
+     */
+    public static final class SaveSnapshot {
+        private final List<Entry> entriesCopy;
+        private final SecretKey key;
+        private final byte[] salt;
+        private final int iterations;
+
+        private SaveSnapshot(List<Entry> entriesCopy, SecretKey key,
+                             byte[] salt, int iterations) {
+            this.entriesCopy = entriesCopy;
+            this.key = key;
+            this.salt = salt;
+            this.iterations = iterations;
         }
+
+        /** 快照加密成库文件字节（可在后台线程跑，不再碰 Vault 本体） */
+        public byte[] toFileBytes() throws Exception {
+            byte[] plain = Entry.serializeAll(entriesCopy);
+            try {
+                byte[] body = Crypto.encrypt(key, plain);
+                return VaultFile.pack(iterations, salt, body);
+            } finally {
+                Crypto.wipe(plain);
+            }
+        }
+    }
+
+    /** 在锁内拍保存快照；已锁定时抛 IllegalStateException */
+    public synchronized SaveSnapshot snapshotForSave() {
+        requireUnlocked();
+        List<Entry> copy = new ArrayList<>(entries.size());
+        for (Entry e : entries) copy.add(e.copy());
+        return new SaveSnapshot(copy, key, salt == null ? null : salt.clone(), iterations);
+    }
+
+    /** 导出成可写盘的库文件字节（经快照，序列化不迭代活列表） */
+    public byte[] toFileBytes() throws Exception {
+        return snapshotForSave().toFileBytes();
     }
 
     /**
@@ -101,7 +137,7 @@ public final class Vault {
      * 注意 wipe(key.getEncoded()) 擦的是 getEncoded 返回的副本，
      * SecretKeySpec 内部那份擦不到——这是 Java 平台的通病，如实标注。
      */
-    public void lock() {
+    public synchronized void lock() {
         if (key != null) {
             try {
                 Crypto.wipe(key.getEncoded());
@@ -120,7 +156,7 @@ public final class Vault {
      * 当前下限；已经高于默认的不降级。迭代数本就写在库文件头里，
      * 升级不改变文件格式，旧版本照常能打开（它按文件头的值派生）。
      */
-    public void changeMasterPassword(char[] newPassword) throws Exception {
+    public synchronized void changeMasterPassword(char[] newPassword) throws Exception {
         requireUnlocked();
         byte[] newSalt = Crypto.randomBytes(Crypto.SALT_LEN);
         int newIterations = Math.max(iterations, Crypto.DEFAULT_ITERATIONS);
@@ -156,7 +192,7 @@ public final class Vault {
     }
 
     /** 拍一张当前密钥/盐/迭代次数的快照（改密前调用） */
-    public MasterKeySnapshot snapshotMasterKey() {
+    public synchronized MasterKeySnapshot snapshotMasterKey() {
         requireUnlocked();
         return new MasterKeySnapshot(key, salt, iterations);
     }
@@ -166,12 +202,13 @@ public final class Vault {
      * 迭代次数必须一起退：改密会把低迭代升到当前默认，若只退密钥和盐，
      * 下次保存会把「旧密钥 + 新迭代数」写进文件头，旧密码就再也打不开。
      */
-    public void restoreMasterKey(MasterKeySnapshot snapshot) {
+    public synchronized void restoreMasterKey(MasterKeySnapshot snapshot) {
         if (snapshot == null) return;
+        // S3：改密后台跑时用户已手动锁定，就不要把已锁的库在内存里复活
+        if (!unlocked) return;
         this.key = snapshot.key;
         this.salt = snapshot.salt;
         this.iterations = snapshot.iterations;
-        this.unlocked = true;
     }
 
     private void requireUnlocked() {
@@ -180,18 +217,42 @@ public final class Vault {
         }
     }
 
-    public boolean isUnlocked() {
+    public synchronized boolean isUnlocked() {
         return unlocked;
     }
 
-    /** 所有条目（只读视图） */
-    public List<Entry> entries() {
+    /**
+     * 所有条目（只读快照副本）。
+     * B-3：不再返回活列表视图——调用方在锁外迭代时另一线程删改会 CME；
+     * 副本迭代永远安全，代价是一次浅拷贝。
+     */
+    public synchronized List<Entry> entries() {
         requireUnlocked();
-        return Collections.unmodifiableList(entries);
+        return Collections.unmodifiableList(new ArrayList<>(entries));
+    }
+
+    public static final int SORT_TITLE = 0;
+    public static final int SORT_UPDATED = 1;
+    public static final int SORT_CREATED = 2;
+
+    /** 按指定方式排序的副本（F1：标题/最近修改/最近创建） */
+    public synchronized List<Entry> entriesSorted(int sortMode) {
+        requireUnlocked();
+        List<Entry> copy = new ArrayList<>(entries);
+        Collections.sort(copy, new Comparator<Entry>() {
+            @Override public int compare(Entry a, Entry b) {
+                if (sortMode == SORT_UPDATED) return Long.compare(b.updatedAt, a.updatedAt);
+                if (sortMode == SORT_CREATED) return Long.compare(b.createdAt, a.createdAt);
+                String x = a.title == null ? "" : a.title;
+                String y = b.title == null ? "" : b.title;
+                return x.compareToIgnoreCase(y);
+            }
+        });
+        return copy;
     }
 
     /** 按标题排序的副本，给列表页用 */
-    public List<Entry> entriesSorted() {
+    public synchronized List<Entry> entriesSorted() {
         requireUnlocked();
         List<Entry> copy = new ArrayList<>(entries);
         Collections.sort(copy, new Comparator<Entry>() {
@@ -206,7 +267,7 @@ public final class Vault {
     }
 
     /** 按 id 找一条，找不到返回 null */
-    public Entry findById(String id) {
+    public synchronized Entry findById(String id) {
         if (id == null) return null;
         for (Entry e : entries) {
             if (id.equals(e.id)) return e;
@@ -215,7 +276,7 @@ public final class Vault {
     }
 
     /** 新增或更新一条。已存在同 id 就替换，否则追加。 */
-    public void save(Entry entry) {
+    public synchronized void save(Entry entry) {
         requireUnlocked();
         if (entry == null) return;
         entry.updatedAt = System.currentTimeMillis();
@@ -229,7 +290,7 @@ public final class Vault {
     }
 
     /** 删除一条 */
-    public boolean delete(String id) {
+    public synchronized boolean delete(String id) {
         requireUnlocked();
         for (int i = 0; i < entries.size(); i++) {
             if (entries.get(i).id.equals(id)) {
@@ -241,33 +302,66 @@ public final class Vault {
     }
 
     /** 合并导入：按 id 去重，同一 id 取更新时间较新的那条 */
-    public MergeResult merge(List<Entry> incoming) {
+    public synchronized MergeResult merge(List<Entry> incoming) {
         requireUnlocked();
         int added = 0, updated = 0, skipped = 0;
+        java.util.List<String> skippedTitles = new ArrayList<>();
+        // P14：先建索引，合并从 O(n²) 降到 O(n)
+        java.util.Map<String, Integer> index = new java.util.HashMap<>();
+        for (int i = 0; i < entries.size(); i++) index.put(entries.get(i).id, i);
         for (Entry in : incoming) {
-            Entry existing = findById(in.id);
-            if (existing == null) {
+            Integer idxBox = index.get(in.id);
+            if (idxBox == null) {
+                index.put(in.id, entries.size());
                 entries.add(in);
                 added++;
-            } else if (in.updatedAt > existing.updatedAt) {
-                // 更新时间较新的覆盖旧的
-                int idx = entries.indexOf(existing);
-                entries.set(idx, in);
+            } else if (in.updatedAt > entries.get(idxBox).updatedAt) {
+                Entry existing = entries.get(idxBox);
+                // F4：覆盖前旧密码进历史，不让它直接消失
+                if (existing.password != null && !existing.password.isEmpty()
+                        && !existing.password.equals(in.password)) {
+                    in.history.add(0, new Entry.PasswordHistory(
+                            existing.password, existing.updatedAt));
+                    while (in.history.size() > 20) in.history.remove(in.history.size() - 1);
+                }
+                entries.set(idxBox, in);
                 updated++;
             } else {
                 skipped++;
+                skippedTitles.add(in.title == null || in.title.isEmpty() ? "（无标题）" : in.title);
             }
         }
-        return new MergeResult(added, updated, skipped);
+        return new MergeResult(added, updated, skipped, skippedTitles);
+    }
+
+    /** 覆盖导入：整表替换且保留各条原 updatedAt（F8，不刷时间戳） */
+    public synchronized void replaceAll(List<Entry> incoming) {
+        requireUnlocked();
+        entries.clear();
+        if (incoming != null) entries.addAll(incoming);
+    }
+
+    /** 撤销删除用：把条目原样放回（不刷 updatedAt） */
+    public synchronized void restoreEntry(Entry e) {
+        requireUnlocked();
+        if (e == null || findById(e.id) != null) return;
+        entries.add(e);
     }
 
     public static final class MergeResult {
         public final int added, updated, skipped;
+        /** 被跳过（本机更新）的条目标题，导入结果里给用户看（F8） */
+        public final java.util.List<String> skippedTitles;
 
         public MergeResult(int added, int updated, int skipped) {
+            this(added, updated, skipped, new ArrayList<String>());
+        }
+
+        public MergeResult(int added, int updated, int skipped, java.util.List<String> skippedTitles) {
             this.added = added;
             this.updated = updated;
             this.skipped = skipped;
+            this.skippedTitles = skippedTitles == null ? new ArrayList<String>() : skippedTitles;
         }
 
         public String describe() {
@@ -275,7 +369,4 @@ public final class Vault {
         }
     }
 
-    public List<Entry> entriesRaw() {
-        return entries;
-    }
 }

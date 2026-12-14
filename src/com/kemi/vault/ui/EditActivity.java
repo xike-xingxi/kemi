@@ -37,7 +37,7 @@ import java.util.Map;
  * 宝宝列的那几样（名称、网址、账号、密码、邮箱）都在，
  * 再补了手机号、TOTP、备注、自定义字段。
  */
-public class EditActivity extends Activity {
+public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
     private String entryId;
     private Entry editing;
@@ -77,6 +77,7 @@ public class EditActivity extends Activity {
     private TextView[] typeButtons;
     private TextView strengthView;
     private boolean passwordVisible = false;
+    private TextView saveBtn;
 
     /** 自定义字段的内存列表，界面重建时按它渲染 */
     private final List<String[]> customs = new ArrayList<>();
@@ -143,7 +144,26 @@ public class EditActivity extends Activity {
         // 旋转/被系统回收重建时，把上次没保存的输入恢复回来
         if (savedInstanceState != null) restoreInputs(savedInstanceState);
         refreshFieldRow();
+        snapshot = formSnapshot();
     }
+
+    private String snapshot = "";
+    private String formSnapshot() {
+        if (titleInput == null) return "";
+        StringBuilder sb = new StringBuilder();
+        EditText[] ins = {titleInput, usernameInput, emailInput, phoneInput, qqInput, wechatInput,
+                passwordInput, totpInput, notesInput};
+        for (EditText e : ins) sb.append(e == null ? "" : e.getText().toString()).append('\n');
+        sb.append(fieldId).append('\n').append(urls).append('\n');
+        for (String[] kv : customs) sb.append(kv[0]).append('=').append(kv[1]).append('\n');
+        sb.append(emailCheck.isChecked()).append(phoneCheck.isChecked())
+          .append(qqCheck.isChecked()).append(wechatCheck.isChecked());
+        return sb.toString();
+    }
+    private boolean isDirty() { return !formSnapshot().equals(snapshot); }
+
+    /** B-1：有未保存改动时闲置锁暂缓，不强锁丢输入（理由见 App 闲置 watcher） */
+    @Override public boolean hasUnsavedInput() { return isDirty(); }
 
     /**
      * 保存界面输入，治「横竖屏一切/切后台被回收，整页白填」。
@@ -160,8 +180,7 @@ public class EditActivity extends Activity {
         out.putString("phone", phoneInput.getText().toString());
         out.putString("qq", qqInput.getText().toString());
         out.putString("wechat", wechatInput.getText().toString());
-        out.putString("password", passwordInput.getText().toString());
-        out.putString("totp", totpInput.getText().toString());
+        // S6：密码/TOTP 不进 Bundle（系统保管可能落盘），回收后需重输
         out.putString("notes", notesInput.getText().toString());
         out.putBoolean("emailCheck", emailCheck.isChecked());
         out.putBoolean("phoneCheck", phoneCheck.isChecked());
@@ -171,7 +190,7 @@ public class EditActivity extends Activity {
         ArrayList<String> flat = new ArrayList<>();
         for (String[] kv : customs) {
             flat.add(kv[0]);
-            flat.add(kv[1]);
+            flat.add(""); // S6 自定义值不进 Bundle
         }
         out.putStringArrayList("customs", flat);
         out.putString("fieldId", fieldId);
@@ -188,8 +207,7 @@ public class EditActivity extends Activity {
         phoneInput.setText(b.getString("phone", ""));
         qqInput.setText(b.getString("qq", ""));
         wechatInput.setText(b.getString("wechat", ""));
-        passwordInput.setText(b.getString("password", ""));
-        totpInput.setText(b.getString("totp", ""));
+        // 密码/TOTP 未存 Bundle，保留 fillFromEntry 的原值；新建条目则需重输
         notesInput.setText(b.getString("notes", ""));
         emailCheck.setChecked(b.getBoolean("emailCheck", false));
         phoneCheck.setChecked(b.getBoolean("phoneCheck", false));
@@ -252,14 +270,14 @@ public class EditActivity extends Activity {
 
         LinearLayout root = Ui.column(this);
         int pad = Ui.dp(this, 18);
-        root.setPadding(pad, Ui.dp(this, 4), pad, Ui.dp(this, 32));
+        root.setPadding(pad, Ui.dp(this, 4), pad, Ui.dp(this, 112)); // X01 删除钮不被保存栏压
         scroll.addView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // ---- 顶栏 ----
         LinearLayout top = Ui.row(this);
         TextView cancel = Ui.text(this, "取消", 15f, Ui.TEXT_ON_BG_DIM);
-        cancel.setPadding(0, Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
+        cancel.setPadding(0, Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14)); Ui.asButton(cancel, "取消编辑");
         Ui.pressable(cancel);
         cancel.setOnClickListener(v -> onCancel());
         top.addView(cancel);
@@ -269,8 +287,8 @@ public class EditActivity extends Activity {
         // 所以这里占掉的宽度不会把标题拉偏。
         top.addView(Ui.flexible(this));
 
-        TextView paste = Ui.text(this, "识别", 15f, Ui.TEXT_ON_BG_DIM);
-        paste.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), 0, Ui.dp(this, 8));
+        TextView paste = Ui.text(this, "粘贴识别", 15f, Ui.TEXT_ON_BG_DIM);
+        paste.setPadding(Ui.dp(this, 12), Ui.dp(this, 14), 0, Ui.dp(this, 14)); Ui.asButton(paste, "粘贴识别");
         Ui.pressable(paste);
         paste.setOnClickListener(v -> showPasteDialog());
         top.addView(paste);
@@ -303,7 +321,7 @@ public class EditActivity extends Activity {
         fieldRow.setBackground(Ui.roundRectStroke(0x1FFFFFFF, 10, 0x40FFFFFF, 1, this));
         fieldRow.setGravity(Gravity.CENTER_VERTICAL);
         int fp = Ui.dp(this, 12);
-        fieldRow.setPadding(fp, Ui.dp(this, 11), fp, Ui.dp(this, 11));
+        fieldRow.setPadding(fp, Ui.dp(this, 11), fp, Ui.dp(this, 11)); fieldRow.setMinimumHeight(Ui.dp(this,48));
         Ui.pressable(fieldRow);
 
         fieldValueView = Ui.text(this, FieldStore.displayName(this, fieldId), 14f, Ui.TEXT);
@@ -312,7 +330,7 @@ public class EditActivity extends Activity {
         TextView arrow = Ui.text(this, "▾", 13f, Ui.TEXT_DIM);
         fieldRow.addView(arrow);
 
-        fieldRow.setOnClickListener(v -> showFieldPicker());
+        fieldRow.setOnClickListener(v -> showFieldPicker()); Ui.asButton(fieldRow, "选择分类");
         root.addView(fieldRow);
 
         root.addView(Ui.spacer(this, 6));
@@ -329,7 +347,7 @@ public class EditActivity extends Activity {
         renderUrls(urlBox);
 
         TextView addUrl = Ui.text(this, "＋ 再添加一个网址", 13f, Ui.TEXT_ON_BG);
-        addUrl.setPadding(Ui.dp(this, 2), Ui.dp(this, 10), 0, Ui.dp(this, 4));
+        addUrl.setPadding(Ui.dp(this, 2), Ui.dp(this, 10), 0, Ui.dp(this, 4)); addUrl.setMinHeight(Ui.dp(this,48)); Ui.asButton(addUrl, addUrl.getText().toString());
         Ui.pressable(addUrl);
         addUrl.setOnClickListener(v -> {
             syncUrlInputs(urlBox);
@@ -380,8 +398,8 @@ public class EditActivity extends Activity {
         pwRow.addView(passwordInput, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView eye = Ui.text(this, "阴", 15f, Ui.TEXT_DIM);
-        eye.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 4), Ui.dp(this, 10));
+        TextView eye = Ui.text(this, "显示", 14f, Ui.TEXT_ON_BG);
+        eye.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 4), Ui.dp(this, 10)); eye.setMinHeight(Ui.dp(this,48)); eye.setMinWidth(Ui.dp(this,56)); eye.setGravity(Gravity.CENTER); Ui.asButton(eye, "显示密码");
         Ui.pressable(eye);
         eye.setOnClickListener(v -> {
             passwordVisible = !passwordVisible;
@@ -391,8 +409,8 @@ public class EditActivity extends Activity {
                 | (passwordVisible
                     ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
                     : InputType.TYPE_TEXT_VARIATION_PASSWORD));
-            // 一个字就够：阴 = 藏着，阳 = 露出来
-            eye.setText(passwordVisible ? "阳" : "阴");
+            eye.setText(passwordVisible ? "隐藏" : "显示");
+            eye.setContentDescription(passwordVisible ? "隐藏密码" : "显示密码");
             passwordInput.setSelection(passwordInput.getText().length());
         });
         pwRow.addView(eye);
@@ -436,12 +454,12 @@ public class EditActivity extends Activity {
 
         TextView totpHint = Ui.text(this,
             "阿里云、GitHub 这类站「两步验证」给的那串密钥填这里，以后直接出码，不用另装验证器。也可以整条粘 otpauth:// 链接，会自动拆出密钥和参数。",
-            12f, Ui.TEXT_DIM);
+            12f, Ui.TEXT_ON_BG_DIM);
         totpHint.setPadding(Ui.dp(this, 2), Ui.dp(this, 5), 0, 0);
         totpHint.setLineSpacing(0, 1.2f);
         root.addView(totpHint);
 
-        totpParamsView = Ui.text(this, "", 12f, Ui.ACCENT);
+        totpParamsView = Ui.text(this, "", 12f, Ui.INFO_ON_BG);
         totpParamsView.setPadding(Ui.dp(this, 2), Ui.dp(this, 3), 0, 0);
         totpParamsView.setVisibility(View.GONE);
         root.addView(totpParamsView);
@@ -457,8 +475,8 @@ public class EditActivity extends Activity {
         root.addView(customContainer);
         renderCustoms();
 
-        TextView addCustom = Ui.text(this, "＋ 再加一个字段", 13f, Ui.ACCENT);
-        addCustom.setPadding(Ui.dp(this, 2), Ui.dp(this, 10), 0, Ui.dp(this, 4));
+        TextView addCustom = Ui.text(this, "＋ 再加一个字段", 13f, Ui.TEXT_ON_BG);
+        addCustom.setPadding(Ui.dp(this, 2), Ui.dp(this, 10), 0, Ui.dp(this, 4)); addCustom.setMinHeight(Ui.dp(this,48)); Ui.asButton(addCustom, addCustom.getText().toString());
         Ui.pressable(addCustom);
         addCustom.setOnClickListener(v -> {
             syncCustomInputs();
@@ -467,7 +485,7 @@ public class EditActivity extends Activity {
         });
         root.addView(addCustom);
 
-        root.addView(Ui.spacer(this, 96));
+        root.addView(Ui.spacer(this, 24));
 
         // 删除按钮（只有编辑已有条目才显示）
         if (!isNew) {
@@ -483,7 +501,7 @@ public class EditActivity extends Activity {
         // 跟首页「新增一条」同一个样式，视觉统一。
         LinearLayout bottomBar = Ui.row(this);
         bottomBar.setPadding(Ui.dp(this, 18), Ui.dp(this, 10), Ui.dp(this, 18), Ui.dp(this, 18));
-        TextView saveBtn = Ui.primaryButton(this, "保存");
+        saveBtn = Ui.primaryButton(this, "保存");
         Ui.pressable(saveBtn);
         saveBtn.setOnClickListener(v -> onSave());
         bottomBar.addView(saveBtn, new LinearLayout.LayoutParams(
@@ -516,6 +534,19 @@ public class EditActivity extends Activity {
         // scroll 不要再加一次 —— root 里已经让开状态栏了，
         // 再给 scroll 加会顶出双倍空白，这就是顶部空一块的原因
         Ui.useLightSystemBarIcons(this);
+
+        // X08 IME 顺序
+        titleInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
+        usernameInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
+        passwordInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
+        totpInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        totpInput.setOnEditorActionListener((v, a, e) -> { onSave(); return true; });
+        // F12 TOTP 实时预览
+        totpInput.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { updateTotpPreview(); }
+            @Override public void afterTextChanged(android.text.Editable s) {}
+        });
 
         // 密码强度实时更新
         passwordInput.addTextChangedListener(new android.text.TextWatcher() {
@@ -551,7 +582,7 @@ public class EditActivity extends Activity {
         }
         names[fields.size()] = "＋ 新建字段";
 
-        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+        Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("选字段")
             .setItems(names, (d, which) -> {
                 if (which == fields.size()) {
@@ -562,7 +593,7 @@ public class EditActivity extends Activity {
                 }
             })
             .setNegativeButton("取消", null)
-            .show();
+            .create());
     }
 
     /** 当场新建一个字段 */
@@ -570,10 +601,10 @@ public class EditActivity extends Activity {
         final EditText in = new EditText(this);
         Ui.disableAutofill(in);
         in.setHint("比如 API / 工作 / 私人 / 游戏");
-        in.setHintTextColor(0xFF6B6B7A);
+        in.setHintTextColor(Ui.HINT);
         in.setTextColor(Ui.TEXT);
         in.setTextSize(15f);
-        in.setBackground(Ui.roundRect(Ui.SURFACE_2, 10, this));
+        in.setBackground(Ui.slot(10, this));
         int p = Ui.dp(this, 12);
         in.setPadding(p, Ui.dp(this, 10), p, Ui.dp(this, 10));
 
@@ -586,34 +617,37 @@ public class EditActivity extends Activity {
         box.addView(tip);
         box.addView(in);
 
-        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+        in.requestFocus();
+        android.app.AlertDialog nfDlg = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("新建字段")
-            .setView(box)
+            .setView(Ui.dialogScroll(this, box))
             .setNegativeButton("取消", null)
-            .setPositiveButton("建好", (d, w) -> {
+            .setPositiveButton("建好", null)
+            .create());
+        Ui.keepOpen(nfDlg, () -> {
                 String name = in.getText().toString().trim();
                 if (name.isEmpty()) {
-                    toast("字段名不能空");
-                    return;
+                    in.setError("字段名不能空"); in.requestFocus();
+                    return false;
                 }
                 // 同设置页：FieldStore.add 重名返回已有 id 而非 null，
                 // 不能拿 == null 判重名（永远不成立）。
                 // 先查一遍，重名就提示并停下，不要静默切到已有字段
                 for (FieldStore.Field f : FieldStore.all(this)) {
                     if (f.name.equalsIgnoreCase(name)) {
-                        toast("这个名字已经有了");
-                        return;
+                        in.setError("这个名字已经有了"); in.requestFocus();
+                        return false;
                     }
                 }
                 String id = FieldStore.add(this, name);
                 if (id == null) {
-                    toast("字段名不能空");
-                    return;
+                    in.setError("字段名不能空"); in.requestFocus();
+                    return false;
                 }
                 fieldId = id;
                 refreshFieldRow();
-            })
-            .show();
+                return true;
+        });
     }
 
     private void renderUrls(LinearLayout box) {
@@ -634,12 +668,23 @@ public class EditActivity extends Activity {
 
             if (urls.size() > 1) {
                 TextView rm = Ui.text(this, "×", 18f, Ui.TEXT_DIM);
-                rm.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
+                rm.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6)); rm.setMinHeight(Ui.dp(this,48)); rm.setMinWidth(Ui.dp(this,48)); rm.setGravity(Gravity.CENTER); Ui.asButton(rm, "删除这条网址");
                 Ui.pressable(rm);
                 rm.setOnClickListener(v -> {
                     syncUrlInputs(box);
-                    if (idx < urls.size()) urls.remove(idx);
-                    renderUrls(box);
+                    String val = idx < urls.size() ? urls.get(idx) : "";
+                    if (val == null || val.trim().isEmpty()) {
+                        if (idx < urls.size()) urls.remove(idx);
+                        renderUrls(box);
+                    } else {
+                        Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
+                            .setTitle("删掉这个网址？").setMessage(val)
+                            .setNegativeButton("取消", null)
+                            .setPositiveButton("删除", (d, w) -> {
+                                if (idx < urls.size()) urls.remove(idx);
+                                renderUrls(box);
+                            }).create());
+                    }
                 });
                 row.addView(rm);
             }
@@ -661,7 +706,9 @@ public class EditActivity extends Activity {
                     if (idx < urls.size()) urls.set(idx, s.toString());
                 }
                 @Override public void afterTextChanged(android.text.Editable s) {
-                    refreshSuggestions(suggestBar, in, s == null ? "" : s.toString(), idx);
+                    suggestBar.removeCallbacksAndMessages(null);
+                    String typed = s == null ? "" : s.toString();
+                    suggestBar.postDelayed(() -> refreshSuggestions(suggestBar, in, typed, idx), 150);
                     // 同站账号也顺手刷一下，但延后执行：
                     // 每敲一个字就重建一片卡片会很卡，等停手 400ms 再算
                     if (otherAccountsBox != null) {
@@ -705,7 +752,7 @@ public class EditActivity extends Activity {
         box.setPadding(pad, Ui.dp(this, 8), pad, Ui.dp(this, 8));
 
         TextView tip = Ui.text(this,
-                "把网址、账号、密码那段话整段粘进来，本鱼自动认。\n"
+                "把网址、账号、密码那段话整段粘进来，可密自动认。\n"
                 + "比如：淘宝账号 xingxi 密码 abc123", 12f, Ui.TEXT_DIM);
         tip.setPadding(0, 0, 0, Ui.dp(this, 10));
         box.addView(tip);
@@ -713,10 +760,10 @@ public class EditActivity extends Activity {
         final EditText pasteInput = new EditText(this);
         Ui.disableAutofill(pasteInput);
         pasteInput.setHint("在这里粘贴");
-        pasteInput.setHintTextColor(0xFF6B6B7A);
+        pasteInput.setHintTextColor(Ui.HINT);
         pasteInput.setTextColor(Ui.TEXT);
         pasteInput.setTextSize(14f);
-        pasteInput.setBackground(Ui.roundRect(Ui.SURFACE_2, 10, this));
+        pasteInput.setBackground(Ui.slot(10, this));
         pasteInput.setPadding(Ui.dp(this, 12), Ui.dp(this, 10),
                 Ui.dp(this, 12), Ui.dp(this, 10));
         pasteInput.setMinLines(4);
@@ -725,11 +772,14 @@ public class EditActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 140));
         box.addView(pasteInput, ilp);
 
-        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+        android.app.AlertDialog pasteDlg = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("从文字识别")
-            .setView(box)
+            .setView(Ui.dialogScroll(this, box))
             .setNegativeButton("取消", null)
-            .setNeutralButton("从剪贴板取", (d, w) -> {
+            .setNeutralButton("从剪贴板取", null)
+            .setPositiveButton("识别", null)
+            .create());
+        pasteDlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
                 android.content.ClipboardManager cm =
                         (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
                 if (cm != null && cm.hasPrimaryClip()
@@ -742,12 +792,17 @@ public class EditActivity extends Activity {
                         return;
                     }
                 }
-                toast("剪贴板是空的");
-            })
-            .setPositiveButton("识别", (d, w) -> {
-                confirmParsed(pasteInput.getText().toString());
-            })
-            .show();
+                pasteInput.setError("剪贴板是空的，先复制再来");
+        });
+        Ui.keepOpen(pasteDlg, () -> {
+            String raw = pasteInput.getText().toString();
+            if (raw.trim().isEmpty()) {
+                pasteInput.setError("还没粘东西进来"); pasteInput.requestFocus();
+                return false;
+            }
+            confirmParsed(raw);
+            return true;
+        });
     }
 
     /** 认出结果，先给用户看一眼再决定填不填 */
@@ -758,16 +813,16 @@ public class EditActivity extends Activity {
      * 只有真填过东西才问 —— 什么都没写的话直接退，不啰嗦。
      */
     private void onCancel() {
-        if (!hasAnyInput()) {
+        if (!isDirty()) {
             finish();
             return;
         }
-        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+        Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("不保存了？")
-            .setMessage("这条还没存，退出去就没了。")
+            .setMessage(isNew ? "这条还没保存，退出就没了。" : "改动还没保存，退出就丢了。")
             .setNegativeButton("继续填", null)
             .setPositiveButton("退出", (d, w) -> finish())
-            .show();
+            .create());
     }
 
     @Override
@@ -834,15 +889,20 @@ public class EditActivity extends Activity {
         if (!r.username.isEmpty()) sb.append("账号：").append(r.username).append("\n");
         if (!r.email.isEmpty()) sb.append("邮箱：").append(r.email).append("\n");
         if (!r.phone.isEmpty()) sb.append("手机：").append(r.phone).append("\n");
-        if (!r.password.isEmpty()) sb.append("密码：").append(r.password).append("\n");
+        if (!r.password.isEmpty()) sb.append("密码：••••••（已认出，填入后可点显示核对）\n");
         if (!r.notes.isEmpty()) sb.append("备注：").append(r.notes).append("\n");
 
-        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+        StringBuilder ow = new StringBuilder();
+        if (!r.title.isEmpty() && nonEmpty(titleInput)) ow.append("名称 ");
+        if (!r.username.isEmpty() && nonEmpty(usernameInput)) ow.append("账号 ");
+        if (!r.password.isEmpty() && nonEmpty(passwordInput)) ow.append("密码 ");
+        if (ow.length() > 0) sb.append("\n注意：将覆盖已填的 ").append(ow.toString().trim()).append("\n");
+        Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("认出来这些，对吗")
             .setMessage(sb.toString().trim())
             .setNegativeButton("重来", null)
             .setPositiveButton("填进去", (d, w) -> applyParsed(r))
-            .show();
+            .create());
     }
 
     /** 把识别结果填进界面（空的不覆盖已填的） */
@@ -873,29 +933,44 @@ public class EditActivity extends Activity {
 
     /** CSV 有多条，问要不要一次全导进来 */
     private void askCsvImport(final java.util.List<String[]> rows) {
-        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+        int dup = 0;
+        com.kemi.vault.data.Vault v = App.get().getVault();
+        if (v != null) {
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            for (Entry e : v.entries()) seen.add(e.title + "\n" + e.username);
+            for (String[] row : rows) {
+                if (seen.contains((row[0] == null ? "" : row[0].trim()) + "\n"
+                        + (row[2] == null ? "" : row[2].trim()))) dup++;
+            }
+        }
+        Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("这是一个批量清单")
             .setMessage("认出来 " + rows.size() + " 条账号。\n\n"
-                    + "导进去只会新增 " + rows.size() + " 条，不会覆盖、也不会动你正在编辑的这条。")
-            .setNegativeButton("不了", null)
+                    + "新增 " + (rows.size() - dup) + " 条，跳过重复 " + dup + " 条。不会动你正在编辑的这条。")
+            .setNegativeButton("取消", null)
             .setPositiveButton("全部导入", (d, w) -> doCsvImport(rows))
-            .show();
+            .create());
     }
 
     private void doCsvImport(java.util.List<String[]> rows) {
         com.kemi.vault.data.Vault vault = com.kemi.vault.App.get().getVault();
         if (vault == null) {
-            toast("库已锁定");
+            toast("库已锁定，先解锁");
             return;
         }
-        int ok = 0;
+        int ok = 0, skippedDup = 0;
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (Entry e : vault.entries()) seen.add(e.title + "\n" + e.username);
         for (String[] row : rows) {
             String title = row[0] == null ? "" : row[0].trim();
             String url = row[1] == null ? "" : row[1].trim();
             String user = row[2] == null ? "" : row[2].trim();
-            String pass = row[3] == null ? "" : row[3].trim();
+            String pass = row[3] == null ? "" : row[3]; // F15 密码不 trim
             String note = row.length > 4 && row[4] != null ? row[4].trim() : "";
+            String totp = row.length > 5 && row[5] != null ? row[5].trim() : "";
             if (title.isEmpty() && user.isEmpty()) continue;
+            String key = (title.isEmpty() ? url : title) + "\n" + user;
+            if (!seen.add(key)) { skippedDup++; continue; }
 
             com.kemi.vault.data.Entry e = new com.kemi.vault.data.Entry();
             e.type = com.kemi.vault.data.Entry.TYPE_LOGIN;
@@ -904,6 +979,15 @@ public class EditActivity extends Activity {
             e.username = user;
             e.password = pass;
             e.notes = note;
+            if (!totp.isEmpty()) {
+                Totp.OtpAuth p = Totp.parseOtpAuth(totp);
+                if (p != null) {
+                    e.totpSecret = p.secret; e.totpAlgo = p.algo;
+                    e.totpDigits = p.digits; e.totpPeriod = p.period;
+                } else if (Totp.isValidSecret(totp)) {
+                    e.totpSecret = totp.replace(" ", "");
+                }
+            }
             vault.save(e);
             ok++;
         }
@@ -963,7 +1047,7 @@ public class EditActivity extends Activity {
 
         // 标题
         TextView head = Ui.text(this,
-                "这个网站你还有 " + same.size() + " 个账号", 12f, Ui.TEXT_DIM);
+                "这个网站你还有 " + same.size() + " 个账号", 12f, Ui.TEXT_ON_BG_DIM);
         head.setPadding(Ui.dp(this, 2), Ui.dp(this, 12), 0, Ui.dp(this, 2));
         otherAccountsBox.addView(head);
 
@@ -979,19 +1063,25 @@ public class EditActivity extends Activity {
             String who = !e.username.isEmpty() ? e.username
                     : (!e.email.isEmpty() ? e.email
                     : (!e.phone.isEmpty() ? e.phone : "（没填账号）"));
-            texts.addView(Ui.text(this, who, 14f, Ui.TEXT));
+            TextView whoTv = Ui.text(this, who, 14f, Ui.TEXT);
+            whoTv.setSingleLine(true);
+            whoTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            texts.addView(whoTv);
             String sub = e.title == null || e.title.isEmpty() ? "未命名" : e.title;
-            texts.addView(Ui.text(this, sub, 11f, Ui.TEXT_DIM));
+            TextView subTv = Ui.text(this, sub, 12f, Ui.TEXT_DIM);
+            subTv.setSingleLine(true);
+            subTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            texts.addView(subTv);
             row.addView(texts, new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
             // 复制密码 —— 最常见的需求就是「我要用另一个号登」
-            TextView cp = Ui.text(this, "复制密码", 12f, Ui.ACCENT);
-            cp.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
+            TextView cp = Ui.text(this, "复制密码", 13f, Ui.ACCENT);
+            cp.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6)); cp.setMinHeight(Ui.dp(this,48)); cp.setGravity(Gravity.CENTER); Ui.asButton(cp, "复制密码");
             Ui.pressable(cp);
             cp.setOnClickListener(x -> {
                 com.kemi.vault.util.ClipboardUtil.copy(this, "密码", e.password);
-                toast("已复制「" + sub + "」的密码");
+                toast("已复制「" + sub + "/" + who + "」的密码");
             });
             row.addView(cp);
 
@@ -1030,7 +1120,7 @@ public class EditActivity extends Activity {
         java.util.List<String[]> common =
                 com.kemi.vault.util.DomainUtil.suggest(typed, 8);
         for (String[] c : common) {
-            if (list.size() >= 6) break;
+            if (list.size() >= 4) break; // X15 限高4条
             boolean dup = false;
             for (String[] x : list) {
                 if (x[1] != null && x[1].equals(c[1])) { dup = true; break; }
@@ -1094,7 +1184,7 @@ public class EditActivity extends Activity {
             // 条目之间的细分隔线
             if (n < list.size() - 1) {
                 View div = new View(this);
-                div.setBackgroundColor(0x26FFFFFF);
+                div.setBackgroundColor(Ui.DIVIDER);
                 LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 1));
                 dlp.leftMargin = Ui.dp(this, 10);
@@ -1184,8 +1274,10 @@ public class EditActivity extends Activity {
         label.setPadding(Ui.dp(this, 4), 0, Ui.dp(this, 8), 0);
         left.addView(label);
 
-        row.addView(left, new LinearLayout.LayoutParams(
-                Ui.dp(this, 92), ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        leftLp.width = Ui.dp(this, 92);
+        row.addView(left, leftLp);
 
         final EditText input = Ui.input(this, hint);
         input.setEnabled(false);
@@ -1193,35 +1285,41 @@ public class EditActivity extends Activity {
         row.addView(input, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        box.setContentDescription(title + "，勾选后填写");
+        left.setMinimumHeight(Ui.dp(this, 48));
+        Ui.asButton(left, title + "，勾选后填写");
         // 点标题也能切换勾选，手指不用非要点那个小方框
         View.OnClickListener toggle = v -> {
             box.setChecked(!box.isChecked());
-            applyOptionalState(box, input, label);
+            applyOptionalState(box, input, label, title);
         };
         left.setOnClickListener(toggle);
 
         box.setOnCheckedChangeListener((b, checked) -> {
-            applyOptionalState(box, input, label);
-            if (checked) input.requestFocus();
+            applyOptionalState(box, input, label, title);
+            if (checked) {
+                input.requestFocus();
+                android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager)
+                        getSystemService(INPUT_METHOD_SERVICE);
+                if (imm != null) imm.showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            }
         });
 
         parent.addView(row);
 
         // 创建时先按当前内容定状态（编辑已有记录时用得上）
-        applyOptionalState(box, input, label);
+        applyOptionalState(box, input, label, title);
         return input;
     }
 
     /** 勾选态 -> 输入框可编辑 / 变暗 */
-    private void applyOptionalState(android.widget.CheckBox box, EditText input, TextView label) {
+    private void applyOptionalState(android.widget.CheckBox box, EditText input, TextView label, String title) {
         boolean on = box.isChecked();
         input.setEnabled(on);
         input.setAlpha(on ? 1f : 0.4f);
-        label.setTextColor(on ? Ui.TEXT : Ui.TEXT_DIM);
-        // 取消勾选时把内容清掉，免得存进去一个"没启用但有值"的怪状态
-        if (!on && input.getText().length() > 0) {
-            input.setText("");
-        }
+        label.setText(on ? title : title + "（未启用）");
+        label.setTextColor(on ? Ui.TEXT_ON_BG : Ui.TEXT_ON_BG_DIM);
+        // X03：取消勾选保留值，保存时才按未勾选存空，手滑不丢
     }
 
     private void renderCustoms() {
@@ -1245,12 +1343,23 @@ public class EditActivity extends Activity {
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.62f));
 
             TextView rm = Ui.text(this, "×", 18f, Ui.TEXT_DIM);
-            rm.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), 0, Ui.dp(this, 6));
+            rm.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), 0, Ui.dp(this, 6)); rm.setMinHeight(Ui.dp(this,48)); rm.setMinWidth(Ui.dp(this,48)); rm.setGravity(Gravity.CENTER); Ui.asButton(rm, "删除这个自定义字段");
             Ui.pressable(rm);
             rm.setOnClickListener(v -> {
                 syncCustomInputs();
-                if (idx < customs.size()) customs.remove(idx);
-                renderCustoms();
+                String[] cur = idx < customs.size() ? customs.get(idx) : null;
+                if (cur == null || (cur[0].trim().isEmpty() && cur[1].trim().isEmpty())) {
+                    if (idx < customs.size()) customs.remove(idx);
+                    renderCustoms();
+                } else {
+                    Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
+                        .setTitle("删掉这个字段？").setMessage(cur[0] + "：" + cur[1])
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("删除", (d, w) -> {
+                            if (idx < customs.size()) customs.remove(idx);
+                            renderCustoms();
+                        }).create());
+                }
             });
             row.addView(rm);
 
@@ -1312,6 +1421,51 @@ public class EditActivity extends Activity {
         updateStrength(editing.password);
     }
 
+    private void updateTotpPreview() {
+        if (totpParamsView == null || totpInput == null) return;
+        String raw = totpInput.getText().toString().trim();
+        if (raw.isEmpty()) { updateTotpParamsHint(); return; }
+        if (raw.toLowerCase(java.util.Locale.ROOT).startsWith("otpauth://hotp")) {
+            totpParamsView.setText("这是计数器型（HOTP）链接，可密只支持按时间出码的 TOTP，存不了。");
+            totpParamsView.setVisibility(View.VISIBLE);
+            return;
+        }
+        String secret = raw;
+        String algo = totpAlgo; int digits = totpDigits; int period = totpPeriod;
+        if (raw.toLowerCase(java.util.Locale.ROOT).startsWith("otpauth://")) {
+            Totp.OtpAuth p = Totp.parseOtpAuth(raw);
+            if (p == null) {
+                totpParamsView.setText("这个链接拆不出有效密钥，检查一下");
+                totpParamsView.setVisibility(View.VISIBLE);
+                return;
+            }
+            secret = p.secret; algo = p.algo; digits = p.digits; period = p.period;
+            // F12 label 预填空标题/账号
+            if (titleInput.getText().toString().trim().isEmpty() && !p.label.isEmpty()) {
+                String[] parts = p.label.split(":", 2);
+                titleInput.setText(parts[0].trim());
+                if (parts.length > 1 && usernameInput.getText().toString().trim().isEmpty()) {
+                    usernameInput.setText(parts[1].trim());
+                }
+            }
+        }
+        if (!Totp.isValidSecret(secret)) {
+            totpParamsView.setText("密钥格式不对，检查一下");
+            totpParamsView.setVisibility(View.VISIBLE);
+            return;
+        }
+        try {
+            String code = Totp.generate(secret, System.currentTimeMillis(), digits, period, algo);
+            totpParamsView.setText("当前码预览：" + Totp.format(code)
+                    + (Totp.isShortSecret(secret) ? "（密钥偏短，能用但不够结实）" : "")
+                    + "，和站点对一下");
+            totpParamsView.setVisibility(View.VISIBLE);
+        } catch (Exception e) {
+            totpParamsView.setText("密钥格式不对，检查一下");
+            totpParamsView.setVisibility(View.VISIBLE);
+        }
+    }
+
     /** TOTP 参数非默认时显示一行小字，让用户知道这条用的是什么参数 */
     private void updateTotpParamsHint() {
         if (totpParamsView == null) return;
@@ -1334,10 +1488,10 @@ public class EditActivity extends Activity {
         int score = PasswordGenerator.strength(pw);
         String label;
         int color;
-        if (score < 30) { label = "弱"; color = Ui.DANGER; }
-        else if (score < 60) { label = "一般"; color = Ui.WARN; }
-        else if (score < 80) { label = "够用"; color = 0xFF3E9EFF; }
-        else { label = "强"; color = Ui.OK; }
+        if (score < 30) { label = "弱"; color = Ui.DANGER_ON_BG; }
+        else if (score < 60) { label = "一般"; color = Ui.WARN_ON_BG; }
+        else if (score < 80) { label = "够用"; color = Ui.INFO_ON_BG; }
+        else { label = "强"; color = Ui.OK_ON_BG; }
         strengthView.setText("强度：" + label + "  " + score + "/100");
         strengthView.setTextColor(color);
     }
@@ -1347,27 +1501,118 @@ public class EditActivity extends Activity {
         int pad = Ui.dp(this, 20);
         box.setPadding(pad, pad, pad, pad);
 
+        // F13 记住上次选项：len,lower,upper,digits,symbols,noAmb,phrase,words
+        String saved = Prefs.getGenOptions(this);
+        int initLen = 20; boolean[] lower = {true}, upper = {true}, digits = {true},
+                symbols = {true}, noAmb = {true}, phrase = {false};
+        int[] words = {5};
+        try {
+            String[] p = saved.split(",");
+            if (p.length >= 8) {
+                initLen = Integer.parseInt(p[0]);
+                lower[0] = "1".equals(p[1]); upper[0] = "1".equals(p[2]);
+                digits[0] = "1".equals(p[3]); symbols[0] = "1".equals(p[4]);
+                noAmb[0] = "1".equals(p[5]); phrase[0] = "1".equals(p[6]);
+                words[0] = Integer.parseInt(p[7]);
+            }
+        } catch (Exception ignored) {}
 
         final EditText result = Ui.input(this, "");
-        result.setText(PasswordGenerator.generate(20, true, true, true, true, true));
         result.setTextSize(17f);
+        result.setSingleLine(false);
+        result.setMaxLines(2);
+        result.setTypeface(android.graphics.Typeface.MONOSPACE);
         box.addView(result);
+        TextView genStrength = Ui.text(this, "", 12f, Ui.TEXT_DIM);
+        genStrength.setPadding(0, Ui.dp(this, 6), 0, 0);
+        box.addView(genStrength);
 
-        // 长度滑条
-        TextView lenLabel = Ui.text(this, "长度：20", 13f, Ui.TEXT_DIM);
+        TextView lenLabel = Ui.text(this, "", 13f, Ui.TEXT_DIM);
         lenLabel.setPadding(0, Ui.dp(this, 14), 0, 0);
         box.addView(lenLabel);
-
+        LinearLayout lenRow = Ui.row(this);
+        TextView minus = Ui.pill(this, "−", Ui.TEXT, 0x1A000000);
+        TextView plus = Ui.pill(this, "＋", Ui.TEXT, 0x1A000000);
         android.widget.SeekBar lenBar = new android.widget.SeekBar(this);
-        lenBar.setMax(44);   // 8~52
-        lenBar.setProgress(12); // 20
-        box.addView(lenBar);
+        lenBar.setMax(44);
+        lenBar.setProgress(Math.max(0, Math.min(44, initLen - 8)));
+        lenBar.setContentDescription("密码长度");
+        lenRow.addView(minus);
+        lenRow.addView(lenBar, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        lenRow.addView(plus);
+        box.addView(lenRow);
 
-        final boolean[] lower = {true};
-        final boolean[] upper = {true};
-        final boolean[] digits = {true};
-        final boolean[] symbols = {true};
-        final boolean[] noAmb = {true};
+        final Runnable[] regenRef = new Runnable[1];
+        java.util.function.Supplier<Boolean> anyOn = () -> lower[0] || upper[0] || digits[0] || symbols[0];
+        regenRef[0] = () -> {
+            int len = 8 + lenBar.getProgress();
+            lenLabel.setText(phrase[0] ? "词数：" + words[0] + "（滑条调词数 4-8）" : "长度：" + len);
+            String val;
+            if (phrase[0]) {
+                val = PasswordGenerator.generatePassphrase(words[0], "-");
+            } else if (anyOn.get()) {
+                val = PasswordGenerator.generate(len, lower[0], upper[0], digits[0], symbols[0], noAmb[0]);
+            } else {
+                val = "";
+            }
+            result.setText(val);
+            int score = PasswordGenerator.strength(val);
+            genStrength.setText(val.isEmpty() ? "至少选一种字符，不然没法生成"
+                    : "强度：" + score + "/100");
+            Prefs.setGenOptions(this, len + "," + (lower[0]?1:0) + "," + (upper[0]?1:0) + ","
+                    + (digits[0]?1:0) + "," + (symbols[0]?1:0) + "," + (noAmb[0]?1:0) + ","
+                    + (phrase[0]?1:0) + "," + words[0]);
+        };
+        minus.setOnClickListener(v -> {
+            if (phrase[0]) words[0] = Math.max(4, words[0] - 1);
+            else lenBar.setProgress(Math.max(0, lenBar.getProgress() - 1));
+            regenRef[0].run();
+        });
+        plus.setOnClickListener(v -> {
+            if (phrase[0]) words[0] = Math.min(8, words[0] + 1);
+            else lenBar.setProgress(Math.min(44, lenBar.getProgress() + 1));
+            regenRef[0].run();
+        });
+        lenBar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(android.widget.SeekBar sb, int p, boolean u) {
+                if (phrase[0]) words[0] = 4 + Math.min(4, p * 5 / 45);
+                regenRef[0].run(); // X14 即时生成
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar sb) {}
+            @Override public void onStopTrackingTouch(android.widget.SeekBar sb) {}
+        });
+
+        // 模式切换
+        LinearLayout modeRow = Ui.row(this);
+        modeRow.setPadding(0, Ui.dp(this, 12), 0, 0);
+        TextView modeChar = Ui.text(this, "", 13f, Color.WHITE);
+        TextView modePhrase = Ui.text(this, "", 13f, Color.WHITE);
+        Runnable paintMode = () -> {
+            modeChar.setText((!phrase[0] ? "✓ " : "") + "随机字符");
+            modePhrase.setText((phrase[0] ? "✓ " : "") + "短语（好记）");
+            modeChar.setBackground(!phrase[0] ? Ui.roundRect(Ui.ACCENT, 9, this)
+                    : Ui.roundRectStroke(0x14000000, 9, 0x664A4A58, 1, this));
+            modePhrase.setBackground(phrase[0] ? Ui.roundRect(Ui.ACCENT, 9, this)
+                    : Ui.roundRectStroke(0x14000000, 9, 0x664A4A58, 1, this));
+            modeChar.setTextColor(!phrase[0] ? Color.WHITE : Ui.TEXT_DIM);
+            modePhrase.setTextColor(phrase[0] ? Color.WHITE : Ui.TEXT_DIM);
+        };
+        for (TextView m : new TextView[]{modeChar, modePhrase}) {
+            m.setGravity(Gravity.CENTER);
+            m.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 10));
+            m.setMinHeight(Ui.dp(this, 48));
+            Ui.pressable(m);
+        }
+        modeChar.setOnClickListener(v -> { phrase[0] = false; paintMode.run(); regenRef[0].run(); });
+        modePhrase.setOnClickListener(v -> { phrase[0] = true; paintMode.run(); regenRef[0].run(); });
+        Ui.asButton(modeChar, "随机字符模式");
+        Ui.asButton(modePhrase, "短语模式");
+        modeRow.addView(modeChar, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams mpLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        mpLp.leftMargin = Ui.dp(this, 8);
+        modeRow.addView(modePhrase, mpLp);
+        box.addView(modeRow);
+        paintMode.run();
 
         LinearLayout opts = Ui.row(this);
         opts.setPadding(0, Ui.dp(this, 12), 0, 0);
@@ -1375,19 +1620,22 @@ public class EditActivity extends Activity {
         boolean[][] state = {lower, upper, digits, symbols};
         for (int i = 0; i < names.length; i++) {
             final boolean[] st = state[i];
-            final TextView chip = Ui.text(this, names[i], 12f, Color.WHITE);
+            final String nm = names[i];
+            final TextView chip = Ui.text(this, "", 13f, Color.WHITE);
             chip.setGravity(Gravity.CENTER);
-            int pv = Ui.dp(this, 8);
-            chip.setPadding(0, pv, 0, pv);
-            chip.setBackground(Ui.roundRect(Ui.ACCENT, 9, this));
-            Ui.pressable(chip);
-            chip.setOnClickListener(v -> {
-                st[0] = !st[0];
-                chip.setBackground(st[0]
-                    ? Ui.roundRect(Ui.ACCENT, 9, this)
-                    : Ui.roundRectStroke(0x26FFFFFF, 9, 0x66FFFFFF, 1, this));
+            chip.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 10));
+            chip.setMinHeight(Ui.dp(this, 48));
+            Runnable paint = () -> {
+                chip.setText((st[0] ? "✓ " : "") + nm);
+                chip.setBackground(st[0] ? Ui.roundRect(Ui.ACCENT, 9, this)
+                        : Ui.roundRectStroke(0x14000000, 9, 0x664A4A58, 1, this));
                 chip.setTextColor(st[0] ? Color.WHITE : Ui.TEXT_DIM);
-            });
+                chip.setContentDescription(nm + (st[0] ? "，已选中" : "，未选中"));
+            };
+            paint.run();
+            Ui.pressable(chip);
+            Ui.asButton(chip, nm);
+            chip.setOnClickListener(v -> { st[0] = !st[0]; paint.run(); regenRef[0].run(); });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             if (i > 0) lp.leftMargin = Ui.dp(this, 8);
@@ -1395,76 +1643,97 @@ public class EditActivity extends Activity {
         }
         box.addView(opts);
 
-        // 易混字符开关
-        final TextView ambChip = Ui.text(this, "排除易混字符（0O1lI）", 12f, Color.WHITE);
+        final TextView ambChip = Ui.text(this, "", 13f, Color.WHITE);
         ambChip.setGravity(Gravity.CENTER);
-        int pv2 = Ui.dp(this, 9);
-        ambChip.setPadding(0, pv2, 0, pv2);
-        ambChip.setBackground(Ui.roundRect(Ui.ACCENT, 9, this));
+        ambChip.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 10));
+        ambChip.setMinHeight(Ui.dp(this, 48));
+        Runnable paintAmb = () -> {
+            ambChip.setText((noAmb[0] ? "✓ " : "") + "排除易混字符（0O1lI）");
+            ambChip.setBackground(noAmb[0] ? Ui.roundRect(Ui.ACCENT, 9, this)
+                    : Ui.roundRectStroke(0x14000000, 9, 0x664A4A58, 1, this));
+            ambChip.setTextColor(noAmb[0] ? Color.WHITE : Ui.TEXT_DIM);
+        };
+        paintAmb.run();
         LinearLayout.LayoutParams ambLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         ambLp.topMargin = Ui.dp(this, 8);
         box.addView(ambChip, ambLp);
         Ui.pressable(ambChip);
-        ambChip.setOnClickListener(v -> {
-            noAmb[0] = !noAmb[0];
-            ambChip.setBackground(noAmb[0]
-                ? Ui.roundRect(Ui.ACCENT, 9, this)
-                : Ui.roundRectStroke(0x26FFFFFF, 9, 0x66FFFFFF, 1, this));
-            ambChip.setTextColor(noAmb[0] ? Color.WHITE : Ui.TEXT_DIM);
-        });
+        Ui.asButton(ambChip, "排除易混字符");
+        ambChip.setOnClickListener(v -> { noAmb[0] = !noAmb[0]; paintAmb.run(); regenRef[0].run(); });
 
-        // 重新生成（在对话框的浅色底上，用浅色面专用按钮，别用压背景的白字款）
+        LinearLayout btnRow = Ui.row(this);
         TextView regen = Ui.surfaceButton(this, "换一个");
+        TextView copyGen = Ui.surfaceButton(this, "复制");
         LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         rLp.topMargin = Ui.dp(this, 14);
-        box.addView(regen, rLp);
-        Ui.pressable(regen);
-        regen.setOnClickListener(v -> {
-            // 四类全关掉时生成器会悄悄退回「小写+数字」兜底，
-            // 跟界面上全关的状态对不上。拦下来明说，别让用户以为
-            // 生成的密码符合他刚关掉的那些选项
-            if (!lower[0] && !upper[0] && !digits[0] && !symbols[0]) {
-                toast("至少选一种字符，不然没法生成");
-                return;
-            }
-            int len = 8 + lenBar.getProgress();
-            result.setText(PasswordGenerator.generate(
-                len, lower[0], upper[0], digits[0], symbols[0], noAmb[0]));
-        });
-
-        lenBar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(android.widget.SeekBar sb, int p, boolean u) {
-                lenLabel.setText("长度：" + (8 + p));
-            }
-            @Override public void onStartTrackingTouch(android.widget.SeekBar sb) {}
-            @Override public void onStopTrackingTouch(android.widget.SeekBar sb) {
-                if (!lower[0] && !upper[0] && !digits[0] && !symbols[0]) {
-                    toast("至少选一种字符，不然没法生成");
-                    return;
-                }
-                int len = 8 + sb.getProgress();
-                result.setText(PasswordGenerator.generate(
-                    len, lower[0], upper[0], digits[0], symbols[0], noAmb[0]));
+        btnRow.addView(regen, rLp);
+        LinearLayout.LayoutParams cLp2 = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        cLp2.topMargin = Ui.dp(this, 14);
+        cLp2.leftMargin = Ui.dp(this, 8);
+        btnRow.addView(copyGen, cLp2);
+        box.addView(btnRow);
+        regen.setOnClickListener(v -> regenRef[0].run());
+        copyGen.setOnClickListener(v -> {
+            String val = result.getText().toString();
+            if (!val.isEmpty()) {
+                com.kemi.vault.util.ClipboardUtil.copy(this, "密码", val);
+                toast("已复制生成的新密码");
             }
         });
 
-        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+        regenRef[0].run();
+        android.app.AlertDialog genDlg = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("生成密码")
-            .setView(box)
-            .setPositiveButton("用这个", (d, w) -> {
-                passwordInput.setText(result.getText().toString());
-            })
+            .setView(Ui.dialogScroll(this, box))
+            .setPositiveButton("用这个", null)
             .setNegativeButton("取消", null)
-            .show();
+            .create());
+        Ui.keepOpen(genDlg, () -> {
+            String val = result.getText().toString();
+            if (val.isEmpty() || (!phrase[0] && !anyOn.get())) {
+                result.setError("至少选一种字符，不然没法生成");
+                return false;
+            }
+            String existing = passwordInput.getText().toString();
+            if (!existing.isEmpty() && !existing.equals(val) && !"overwrite-ok".equals(result.getTag())) {
+                result.setTag("overwrite-ok");
+                result.setError("会覆盖现在填的密码，确定就再点一次「用这个」");
+                return false;
+            }
+            passwordInput.setText(val);
+            updateStrength(val);
+            return true;
+        });
     }
 
     private void onSave() {
         String title = titleInput.getText().toString().trim();
         if (title.isEmpty()) {
-            Toast.makeText(this, "给它起个名字", Toast.LENGTH_SHORT).show();
+            titleInput.setError("给它起个名字");
             titleInput.requestFocus();
+            scrollToView(titleInput);
+            return;
+        }
+        // 软提示不拦截：邮箱/手机格式明显不对时提醒一句
+        if (emailCheck.isChecked()) {
+            String em = emailInput.getText().toString().trim();
+            if (!em.isEmpty() && !em.contains("@")) emailInput.setError("这邮箱看着少了 @，核对一下（不拦保存）");
+        }
+        if (phoneCheck.isChecked()) {
+            String ph = phoneInput.getText().toString().trim();
+            if (!ph.isEmpty() && ph.replaceAll("[^0-9]", "").length() < 7) {
+                phoneInput.setError("这手机号看着太短，核对一下（不拦保存）");
+            }
+        }
+        if (type == Entry.TYPE_LOGIN && passwordInput.getText().toString().isEmpty()
+                && !"empty-pw-ok".equals(passwordInput.getTag())) {
+            passwordInput.setTag("empty-pw-ok");
+            passwordInput.setError("密码是空的，确定这样存就再点一次保存");
+            passwordInput.requestFocus();
+            scrollToView(passwordInput);
             return;
         }
 
@@ -1507,8 +1776,11 @@ public class EditActivity extends Activity {
                 && totpRaw.toLowerCase(java.util.Locale.ROOT).startsWith("otpauth://")) {
             Totp.OtpAuth parsed = Totp.parseOtpAuth(totpRaw);
             if (parsed == null) {
-                Toast.makeText(this, "这个 otpauth 链接拆不出有效密钥，检查一下",
-                        Toast.LENGTH_LONG).show();
+                totpInput.setError(totpRaw.toLowerCase(java.util.Locale.ROOT).startsWith("otpauth://hotp")
+                        ? "这是计数器型（HOTP）链接，可密只支持 TOTP"
+                        : "这个 otpauth 链接拆不出有效密钥，检查一下");
+                totpInput.requestFocus();
+                scrollToView(totpInput);
                 return;
             }
             totp = parsed.secret;
@@ -1522,7 +1794,9 @@ public class EditActivity extends Activity {
             totpPeriod = 30;
         }
         if (!totp.isEmpty() && !Totp.isValidSecret(totp)) {
-            Toast.makeText(this, "动态验证码密钥格式不对，检查一下", Toast.LENGTH_LONG).show();
+            totpInput.setError("动态验证码密钥格式不对，检查一下");
+            totpInput.requestFocus();
+            scrollToView(totpInput);
             return;
         }
         editing.totpSecret = totp;
@@ -1559,7 +1833,7 @@ public class EditActivity extends Activity {
         }
 
         vault.save(editing);
-
+        setSaving(true);
         // 落盘（统一走 VaultSaver，后台线程写）
         com.kemi.vault.data.VaultSaver.saveAsync(this, vault,
             new com.kemi.vault.data.VaultSaver.Done() {
@@ -1568,7 +1842,8 @@ public class EditActivity extends Activity {
                     finish();
                 }
                 @Override public void onError(String msg) {
-                    Toast.makeText(EditActivity.this, "保存到文件失败：" + msg,
+                    setSaving(false);
+                    Toast.makeText(EditActivity.this, msg,
                             Toast.LENGTH_LONG).show();
                 }
             });
@@ -1616,7 +1891,7 @@ public class EditActivity extends Activity {
         String pwSame = dup.password != null && dup.password.equals(
                 passwordInput.getText().toString()) ? "，密码也一模一样" : "";
 
-        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+        Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("这条好像已经存过了")
             .setMessage("库里已经有一条「" + dup.title + " / " + who + "」" + pwSame + "。\n\n"
                     + "要是重复了，可以取消这条，直接去改原来那条。")
@@ -1632,11 +1907,30 @@ public class EditActivity extends Activity {
                 startActivity(it);
                 finish();
             })
-            .show();
+            .create());
+    }
+
+    private void scrollToView(View v) {
+        if (scroll == null || v == null) return;
+        scroll.post(() -> {
+            int[] loc = new int[2];
+            v.getLocationOnScreen(loc);
+            int[] sloc = new int[2];
+            scroll.getLocationOnScreen(sloc);
+            scroll.smoothScrollTo(0, Math.max(0, scroll.getScrollY() + loc[1] - sloc[1] - Ui.dp(this, 80)));
+        });
+    }
+
+    private void setSaving(boolean saving) {
+        if (saveBtn == null) return;
+        saveBtn.setEnabled(!saving);
+        saveBtn.setAlpha(saving ? 0.45f : 1f);
+        saveBtn.setText(saving ? "保存中…" : "保存");
     }
 
     /** 落盘并退出（从查重分支复用的） */
     private void persistAndFinish(Vault vault) {
+        setSaving(true);
         com.kemi.vault.data.VaultSaver.saveAsync(this, vault,
             new com.kemi.vault.data.VaultSaver.Done() {
                 @Override public void onSaved() {
@@ -1644,14 +1938,15 @@ public class EditActivity extends Activity {
                     finish();
                 }
                 @Override public void onError(String msg) {
-                    Toast.makeText(EditActivity.this, "保存到文件失败：" + msg,
+                    setSaving(false);
+                    Toast.makeText(EditActivity.this, msg,
                             Toast.LENGTH_LONG).show();
                 }
             });
     }
 
     private void confirmDelete() {
-        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+        android.app.AlertDialog d = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("删除")
             .setMessage("确定删除「" + editing.title + "」？删了就找不回来了。")
             .setPositiveButton("删除", (d, w) -> {
@@ -1675,6 +1970,8 @@ public class EditActivity extends Activity {
                 }
             })
             .setNegativeButton("取消", null)
-            .show();
+            .create());
+        android.widget.Button pos = d.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (pos != null) pos.setTextColor(Ui.DANGER);
     }
 }

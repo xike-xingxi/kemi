@@ -36,11 +36,7 @@ public final class Prefs {
         // 老版本没这个 key，按原来「自动锁定」的秒数折算过去，
         // 别让宝宝升级后行为突变
         if (!sp(c).contains("reauthMode")) {
-            int old = sp(c).getInt("autoLockSeconds", 120);
-            if (old <= 0) return REAUTH_NEVER;
-            if (old <= 30) return REAUTH_30S;
-            if (old <= 60) return REAUTH_1M;
-            return REAUTH_5M;
+            return reauthModeFromLegacy(sp(c).getInt("autoLockSeconds", 120));
         }
         return sp(c).getInt("reauthMode", REAUTH_1M);
     }
@@ -128,21 +124,34 @@ public final class Prefs {
      * 之后 2、4、8…秒递增，封顶 60 秒。
      */
     public static int unlockWaitSeconds(Context c) {
-        int n = getUnlockFailCount(c);
-        if (n < 5) return 0;
-        int wait = 1 << Math.min(n - 4, 6);   // 5 次起 2 秒，之后翻倍，最大 64
-        if (wait > 60) wait = 60;
         long elapsed = (System.currentTimeMillis() - getUnlockFailAt(c)) / 1000L;
-        long left = wait - elapsed;
+        return unlockWaitSecondsPure(getUnlockFailCount(c), elapsed);
+    }
+
+    // ---------------- 备份提醒 / 排序 / 生成器记忆 ----------------
+    public static long getLastExportAt(Context c) { return sp(c).getLong("lastExportAt", 0L); }
+    public static void setLastExportAt(Context c, long t) { sp(c).edit().putLong("lastExportAt", t).apply(); }
+    public static int getSortMode(Context c) { return sp(c).getInt("sortMode", 0); }
+    public static void setSortMode(Context c, int m) { sp(c).edit().putInt("sortMode", m).apply(); }
+    public static String getGenOptions(Context c) { return sp(c).getString("genOptions", ""); }
+    public static void setGenOptions(Context c, String s) { sp(c).edit().putString("genOptions", s).apply(); }
+    public static boolean isGuideShown(Context c) { return sp(c).getBoolean("guideShown", false); }
+    public static void setGuideShown(Context c) { sp(c).edit().putBoolean("guideShown", true).apply(); }
+
+    /** 纯计算版解锁等待（T6 可测）：连错次数+距上次秒数 -> 还要等几秒 */
+    public static int unlockWaitSecondsPure(int failCount, long elapsedSec) {
+        if (failCount < 5) return 0;
+        int wait = 1 << Math.min(failCount - 4, 6);
+        if (wait > 60) wait = 60;
+        long left = wait - elapsedSec;
         return left > 0 ? (int) left : 0;
     }
 
-    /** 上次导出/导入的目录提示 */
-    public static String getLastDir(Context c) {
-        return sp(c).getString("lastDir", null);
-    }
-
-    public static void setLastDir(Context c, String p) {
-        sp(c).edit().putString("lastDir", p).apply();
+    /** 纯计算版老 autoLockSeconds 折算（T6 可测） */
+    public static int reauthModeFromLegacy(int oldSeconds) {
+        if (oldSeconds <= 0) return REAUTH_NEVER;
+        if (oldSeconds <= 30) return REAUTH_30S;
+        if (oldSeconds <= 60) return REAUTH_1M;
+        return REAUTH_5M;
     }
 }

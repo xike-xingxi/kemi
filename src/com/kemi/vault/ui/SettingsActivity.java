@@ -29,7 +29,7 @@ import java.util.Locale;
 /**
  * 设置页：自动锁定、剪贴板清除、导出导入、改主密码、锁定。
  */
-public class SettingsActivity extends Activity {
+public class SettingsActivity extends BaseActivity {
 
     private static final int REQ_EXPORT = 1001;
     private static final int REQ_IMPORT = 1002;
@@ -52,7 +52,19 @@ public class SettingsActivity extends Activity {
             finish();
             return;
         }
-        buildUi();
+        // X11：数据没变就不重建，滚动位置不回顶
+        String fp = settingsFingerprint();
+        if (!fp.equals(lastSettingsFp)) buildUi();
+    }
+
+    private String lastSettingsFp = "";
+    private ScrollView settingsScroll;
+    private String settingsFingerprint() {
+        return Prefs.getWallpaper(this) + "|" + Prefs.getReauthMode(this) + "|"
+            + Prefs.isClipboardClearEnabled(this) + "|" + Prefs.getClipboardClearSeconds(this) + "|"
+            + com.kemi.vault.crypto.BiometricVault.isEnabled(this) + "|"
+            + new com.kemi.vault.autofill.PendingSave(this).count() + "|"
+            + Prefs.getLastExportAt(this) + "|" + isAutofillEnabled();
     }
 
     @Override
@@ -64,7 +76,10 @@ public class SettingsActivity extends Activity {
     private LinearLayout outer;
 
     private void buildUi() {
+        lastSettingsFp = settingsFingerprint();
+        int savedY = settingsScroll == null ? 0 : settingsScroll.getScrollY();
         ScrollView scroll = new ScrollView(this);
+        settingsScroll = scroll;
         LinearLayout root = Ui.column(this);
         int pad = Ui.dp(this, 18);
         root.setPadding(pad, Ui.dp(this, 4), pad, Ui.dp(this, 32));
@@ -74,7 +89,7 @@ public class SettingsActivity extends Activity {
         // 顶栏：固定在滚动区外面
         TextView back = Ui.text(this, "‹ 返回", 15f, Ui.TEXT_ON_BG_DIM);
         back.setTypeface(back.getTypeface(), android.graphics.Typeface.BOLD);
-        back.setPadding(0, Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
+        back.setPadding(0, Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14)); Ui.asButton(back, "返回");
         Ui.pressable(back);
         back.setOnClickListener(v -> finish());
         View topWrap = Ui.topBar(this, back, "设置", null);
@@ -88,10 +103,9 @@ public class SettingsActivity extends Activity {
         LinearLayout af = Ui.card(this);
 
         boolean enabled = isAutofillEnabled();
-        addSwitchRow(af, "启用自动填充", enabled, (v, checked) -> {
-            // 开关只负责跳转系统设置，真正的开关在系统那边。
-            // 这里不能自己存个标志就完事——系统不开，服务根本不会被调用。
-            openAutofillSettings();
+        addChoiceRow(af, "自动填充", enabled ? "已开启" : "未开启", v -> {
+            if (enabled) toast("已开启。要关闭请到系统设置里关。");
+            else openAutofillSettings();
         });
         addDivider(af);
 
@@ -109,7 +123,9 @@ public class SettingsActivity extends Activity {
         int pendingCount = new com.kemi.vault.autofill.PendingSave(this).count();
         addChoiceRow(af, "待确认的记录",
             pendingCount > 0 ? pendingCount + " 条待看" : "无",
-            v -> startActivity(new android.content.Intent(this, PendingActivity.class)));
+            pendingCount > 0
+                ? v -> startActivity(new android.content.Intent(this, PendingActivity.class))
+                : v -> toast("没有待确认的记录"));
 
         root.addView(af);
 
@@ -129,9 +145,11 @@ public class SettingsActivity extends Activity {
                 Prefs.setClipboardClearEnabled(this, checked);
             });
         addDivider(sec);
+        boolean clipOn = Prefs.isClipboardClearEnabled(this);
         addChoiceRow(sec, "剪贴板清空延时",
-            Prefs.getClipboardClearSeconds(this) + " 秒",
-            v -> showClipboardDelayDialog());
+            clipOn ? Prefs.getClipboardClearSeconds(this) + " 秒" : "已关闭自动清空",
+            clipOn ? v -> showClipboardDelayDialog()
+                   : v -> toast("先打开上面的自动清空，才能改延时"));
 
         // 指纹解锁。**不再用任何判定挡着**：
         // 之前用 canAuthenticate==SUCCESS 当门槛，这台机器上一路返回不成功，
@@ -145,7 +163,7 @@ public class SettingsActivity extends Activity {
             } else {
                 com.kemi.vault.crypto.BiometricVault.disable(this);
                 buildUi();
-                toast("指纹解锁已关闭");
+                toast(bioName() + "已关闭");
             }
             // 界面按真实存储状态回弹一次。
             // 开关控件点一下自己就会变绿，但那只是视觉，
@@ -166,6 +184,13 @@ public class SettingsActivity extends Activity {
             }
         });
 
+        TextView bioNote = Ui.text(this,
+            "开启后也可以用锁屏密码解锁。主密码别忘：换指纹录入后指纹会失效，那时只能输主密码。",
+            12f, Ui.TEXT_DIM);
+        bioNote.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 8));
+        bioNote.setLineSpacing(0, 1.35f);
+        sec.addView(bioNote);
+
         // 修改主密码属于「安全」，不是「数据」——
         // 它是换钥匙，跟导出导入那种搬运数据的动作不是一回事
         addDivider(sec);
@@ -179,7 +204,14 @@ public class SettingsActivity extends Activity {
         root.addView(sectionTitle("数据"));
 
         LinearLayout data = Ui.card(this);
-        addChoiceRow(data, "导出加密库", "发给新手机或电脑", v -> exportVault());
+        long lastExp = Prefs.getLastExportAt(this);
+        String expSub;
+        if (lastExp <= 0) expSub = "还没导出过，建议先备份一次";
+        else {
+            long days = (System.currentTimeMillis() - lastExp) / 86400000L;
+            expSub = days <= 0 ? "上次导出：今天" : "上次导出：" + days + " 天前" + (days > 30 ? "，该备份了" : "");
+        }
+        addChoiceRow(data, "导出加密库", expSub, v -> exportVault());
         addDivider(data);
         addChoiceRow(data, "导入加密库", "从文件合并或覆盖", v -> importVault());
         root.addView(data);
@@ -215,7 +247,7 @@ public class SettingsActivity extends Activity {
         aboutHead.setGravity(Gravity.CENTER_VERTICAL);
         aboutHead.addView(sectionTitle("关于"));
         aboutHead.addView(Ui.flexible(this));
-        TextView verTv = Ui.text(this, "v" + ver, 12f, Ui.TEXT_DIM);
+        TextView verTv = Ui.text(this, "v" + ver, 12f, Ui.TEXT_ON_BG_DIM);
         verTv.setPadding(0, 0, Ui.dp(this, 4), Ui.dp(this, 8));
         aboutHead.addView(verTv);
         root.addView(aboutHead);
@@ -233,9 +265,9 @@ public class SettingsActivity extends Activity {
         addDivider(about);
 
         TextView cryptoInfo = Ui.text(this,
-            "加密方式\n主密码 → PBKDF2-HMAC-SHA256（31 万次）→ AES-256-GCM\n\n"
+            "加密方式\n主密码 → PBKDF2-HMAC-SHA256（新库 60 万次）→ AES-256-GCM\n\n"
             + "库文件里除了盐和迭代次数，其余全是密文。\n"
-            + "主密码不会存在任何地方，只在解锁时用一次。",
+            + "主密码本身不落盘；开启指纹后，它以系统 Keystore 加密的密文托管在本机。",
             12f, Ui.TEXT_DIM);
         cryptoInfo.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 6));
         cryptoInfo.setLineSpacing(0, 1.35f);
@@ -264,6 +296,7 @@ public class SettingsActivity extends Activity {
         setContentView(outer);
         Ui.applySystemBarInsets(outer);
         Ui.useLightSystemBarIcons(this);
+        if (savedY > 0) scroll.post(() -> scroll.scrollTo(0, savedY));
     }
 
     /** 系统当前选中的自动填充服务是不是可密 */
@@ -344,7 +377,7 @@ public class SettingsActivity extends Activity {
 
     private void addDivider(LinearLayout parent) {
         View d = new View(this);
-        d.setBackgroundColor(0x26FFFFFF);
+        d.setBackgroundColor(Ui.DIVIDER);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 1));
         lp.topMargin = Ui.dp(this, 2);
@@ -378,21 +411,23 @@ public class SettingsActivity extends Activity {
         inRow.setPadding(Ui.dp(this, 20), Ui.dp(this, 8),
                 Ui.dp(this, 20), Ui.dp(this, 8));
 
-        new android.app.AlertDialog.Builder(this, Ui.dialogTheme(this))
-                .setTitle("开启指纹解锁")
-                .setMessage("输一次当前主密码，之后就能用指纹进来了。")
+        android.app.AlertDialog bioDlg = Ui.showSecure(new android.app.AlertDialog.Builder(this, Ui.dialogTheme(this))
+                .setTitle("开启" + bioName())
+                .setMessage("输一次当前主密码，之后就能用" + bioName() + "进来了。也可以用锁屏密码解锁。")
                 .setView(inRow)
                 .setNegativeButton("取消", null)
-                .setPositiveButton("开启", (d, w) -> {
+                .setPositiveButton("开启", null)
+                .create());
+        Ui.keepOpen(bioDlg, () -> {
                     String pw = input.getText().toString();
                     if (pw.isEmpty()) {
-                        toast("没输入密码");
-                        return;
+                        input.setError("先输入当前主密码"); input.requestFocus();
+                        return false;
                     }
-                    final char[] cs = pw.toCharArray();
-                    verifyThenEnroll(cs);
-                })
-                .show();
+                    toast("正在验证主密码，约需几秒…");
+                    verifyThenEnroll(pw.toCharArray());
+                    return true;
+        });
     }
 
     /** 先验密码对不对，再走指纹认证流程 */
@@ -412,7 +447,7 @@ public class SettingsActivity extends Activity {
             } catch (com.kemi.vault.data.Vault.WrongPasswordException e) {
                 err = "主密码不对";
             } catch (Exception e) {
-                err = "出错了：" + e.getMessage();
+                err = "验证没完成，再试一次";
             }
 
             final String finalErr = err;
@@ -432,7 +467,7 @@ public class SettingsActivity extends Activity {
     private void startEnrollAuth(final char[] cs) {
         if (!com.kemi.vault.crypto.BiometricPromptHelper.isAvailable()) {
             com.kemi.vault.crypto.Crypto.wipe(cs);
-            toast("系统版本太低，不支持指纹");
+            toast("系统版本太低，不支持" + bioName());
             return;
         }
 
@@ -442,12 +477,12 @@ public class SettingsActivity extends Activity {
         } catch (Exception e) {
             com.kemi.vault.crypto.Crypto.wipe(cs);
             buildUi();
-            showBioError("准备密钥失败：" + com.kemi.vault.crypto.BiometricVault.describe(e));
+            showBioError("这台手机的生物识别暂时用不了，可以先用主密码解锁。");
             return;
         }
 
         com.kemi.vault.crypto.BiometricPromptHelper.show(
-                this, "开启指纹解锁", "验证一下指纹，之后就用它进可密",
+                this, "开启" + bioName(), "验证一下，之后就用它进可密",
                 cipher,
                 new com.kemi.vault.crypto.BiometricPromptHelper.Callback() {
                     @Override
@@ -456,7 +491,7 @@ public class SettingsActivity extends Activity {
                                 .saveWithCipher(SettingsActivity.this, cs, unlocked);
                         com.kemi.vault.crypto.Crypto.wipe(cs);
                         if (ok) {
-                            toast("指纹解锁已开启");
+                            toast(bioName() + "已开启");
                             buildUi();
                         } else {
                             showBioError(com.kemi.vault.crypto.BiometricVault.getLastError());
@@ -476,11 +511,11 @@ public class SettingsActivity extends Activity {
     /** 统一的错误弹窗，圆角走主题 */
     private void showBioError(String why) {
         if (why == null || why.isEmpty()) why = "未知原因";
-        new android.app.AlertDialog.Builder(this, Ui.dialogTheme(this))
-                .setTitle("指纹解锁没开成")
-                .setMessage("底层报错：\n\n" + why)
+        Ui.showSecure(new android.app.AlertDialog.Builder(this, Ui.dialogTheme(this))
+                .setTitle(bioName() + "没开成")
+                .setMessage(why + "\n\n可以先用主密码解锁，过会儿再试。")
                 .setPositiveButton("知道了", null)
-                .show();
+                .create());
     }
 
     /** 一句话提示。项目里没有现成的，自己弄一个 */
@@ -514,9 +549,9 @@ public class SettingsActivity extends Activity {
             row.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 8));
 
             LinearLayout nameBox = Ui.column(this);
-            nameBox.addView(Ui.text(this, f.name, 14.5f, Ui.TEXT));
+            nameBox.addView(Ui.text(this, f.name, 15f, Ui.TEXT));
             if (f.builtin) {
-                TextView tag = Ui.text(this, "内置", 10.5f, Ui.TEXT_DIM);
+                TextView tag = Ui.text(this, "内置", 11f, Ui.TEXT_DIM);
                 tag.setPadding(0, Ui.dp(this, 1), 0, 0);
                 nameBox.addView(tag);
             }
@@ -524,8 +559,8 @@ public class SettingsActivity extends Activity {
             row.addView(Ui.flexible(this));
 
             // 「改」
-            TextView ren = Ui.text(this, "改", 12.5f, Ui.ACCENT);
-            ren.setPadding(Ui.dp(this, 10), Ui.dp(this, 5), Ui.dp(this, 10), Ui.dp(this, 5));
+            TextView ren = Ui.text(this, "改名", 13f, Ui.ACCENT);
+            ren.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); ren.setMinHeight(Ui.dp(this,48)); ren.setGravity(Gravity.CENTER); Ui.asButton(ren, "改名 " + f.name);
             ren.setBackground(Ui.roundRectStroke(0x1FFFFFFF, 8, 0x40FFFFFF, 1, this));
             Ui.pressable(ren);
             ren.setOnClickListener(v -> showRenameFieldDialog(f));
@@ -533,8 +568,8 @@ public class SettingsActivity extends Activity {
 
             // 「删」——内置字段不给删，只留「改」
             if (!f.builtin) {
-                TextView del = Ui.text(this, "删", 12.5f, Ui.DANGER);
-                del.setPadding(Ui.dp(this, 10), Ui.dp(this, 5), Ui.dp(this, 10), Ui.dp(this, 5));
+                TextView del = Ui.text(this, "删除", 13f, Ui.DANGER);
+                del.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); del.setMinHeight(Ui.dp(this,48)); del.setGravity(Gravity.CENTER); Ui.asButton(del, "删除字段 " + f.name);
                 del.setBackground(Ui.roundRectStroke(0x1FFFF0F0, 8, 0x59D06060, 1, this));
                 Ui.pressable(del);
                 del.setOnClickListener(v -> confirmDeleteField(f));
@@ -550,18 +585,18 @@ public class SettingsActivity extends Activity {
             // 行分隔线
             if (i < fields.size() - 1) {
                 View div = new View(this);
-                div.setBackgroundColor(0x26FFFFFF);
+                div.setBackgroundColor(Ui.DIVIDER);
                 box.addView(div, new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 1)));
             }
         }
 
-        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+        Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("管理字段")
-            .setView(box)
+            .setView(Ui.dialogScroll(this, box))
             .setPositiveButton("新建", (d, w) -> showAddFieldDialog())
             .setNegativeButton("关闭", null)
-            .show();
+            .create());
     }
 
     /** 某个字段可以做什么 */
@@ -570,14 +605,14 @@ public class SettingsActivity extends Activity {
                 ? new String[]{"改名"}
                 : new String[]{"改名", "删除"};
 
-        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+        Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle(f.name)
             .setItems(actions, (d, which) -> {
                 if (which == 0) showRenameFieldDialog(f);
                 else confirmDeleteField(f);
             })
             .setNegativeButton("取消", null)
-            .show();
+            .create());
     }
 
     private void showRenameFieldDialog(final com.kemi.vault.data.FieldStore.Field f) {
@@ -586,7 +621,7 @@ public class SettingsActivity extends Activity {
         in.setText(f.name);
         in.setTextColor(Ui.TEXT);
         in.setTextSize(15f);
-        in.setBackground(Ui.roundRect(Ui.SURFACE_2, 10, this));
+        in.setBackground(Ui.slot(10, this));
         int p = Ui.dp(this, 12);
         in.setPadding(p, Ui.dp(this, 10), p, Ui.dp(this, 10));
 
@@ -599,45 +634,51 @@ public class SettingsActivity extends Activity {
         box.addView(tip);
         box.addView(in);
 
-        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+        in.setSelection(in.getText().length());
+        in.requestFocus();
+        android.app.AlertDialog renameDlg = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("改名")
-            .setView(box)
+            .setView(Ui.dialogScroll(this, box))
             .setNegativeButton("取消", null)
-            .setPositiveButton("改好", (d, w) -> {
+            .setPositiveButton("改好", null)
+            .create());
+        Ui.keepOpen(renameDlg, () -> {
                 String name = in.getText().toString().trim();
                 if (name.isEmpty()) {
-                    Toast.makeText(this, "名字不能空", Toast.LENGTH_SHORT).show();
-                    return;
+                    in.setError("名字不能空"); in.requestFocus();
+                    return false;
                 }
                 // 改名也要查重：FieldStore.rename 本身不查重，
                 // 不拦的话能改出两个同名字段，列表里根本分不清谁是谁
                 for (com.kemi.vault.data.FieldStore.Field other
                         : com.kemi.vault.data.FieldStore.all(this)) {
                     if (!other.id.equals(f.id) && other.name.equalsIgnoreCase(name)) {
-                        Toast.makeText(this, "这个名字已经有了", Toast.LENGTH_SHORT).show();
-                        return;
+                        in.setError("这个名字已经有了"); in.requestFocus();
+                        return false;
                     }
                 }
                 com.kemi.vault.data.FieldStore.rename(this, f.id, name);
                 refreshUi();
-            })
-            .show();
+                return true;
+        });
     }
 
     private void confirmDeleteField(final com.kemi.vault.data.FieldStore.Field f) {
         int count = countEntriesInField(f.id);
-        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+        android.app.AlertDialog d = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("删除字段「" + f.name + "」")
             .setMessage(count > 0
                     ? "这个字段下有 " + count + " 条记录。删掉字段后，"
                       + "这些记录不会被删，会变成「登录」。"
                     : "这个字段下没有记录。")
             .setNegativeButton("取消", null)
-            .setPositiveButton("删除", (d, w) -> {
+            .setPositiveButton("删除", (dd, w) -> {
                 com.kemi.vault.data.FieldStore.remove(this, f.id);
                 refreshUi();
             })
-            .show();
+            .create());
+        android.widget.Button pos = d.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (pos != null) pos.setTextColor(Ui.DANGER);
     }
 
     /** 数一下某个字段下有多少记录 */
@@ -656,10 +697,10 @@ public class SettingsActivity extends Activity {
         final EditText in = new EditText(this);
         Ui.disableAutofill(in);
         in.setHint("比如 API / 工作 / 私人");
-        in.setHintTextColor(0xFF6B6B7A);
+        in.setHintTextColor(Ui.HINT);
         in.setTextColor(Ui.TEXT);
         in.setTextSize(15f);
-        in.setBackground(Ui.roundRect(Ui.SURFACE_2, 10, this));
+        in.setBackground(Ui.slot(10, this));
         int p = Ui.dp(this, 12);
         in.setPadding(p, Ui.dp(this, 10), p, Ui.dp(this, 10));
 
@@ -668,15 +709,18 @@ public class SettingsActivity extends Activity {
         box.setPadding(bp, Ui.dp(this, 8), bp, Ui.dp(this, 8));
         box.addView(in);
 
-        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+        in.requestFocus();
+        android.app.AlertDialog addDlg = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("新建字段")
-            .setView(box)
+            .setView(Ui.dialogScroll(this, box))
             .setNegativeButton("取消", null)
-            .setPositiveButton("建好", (d, w) -> {
+            .setPositiveButton("建好", null)
+            .create());
+        Ui.keepOpen(addDlg, () -> {
                 String name = in.getText().toString().trim();
                 if (name.isEmpty()) {
-                    Toast.makeText(this, "名字不能空", Toast.LENGTH_SHORT).show();
-                    return;
+                    in.setError("名字不能空"); in.requestFocus();
+                    return false;
                 }
                 // 重名要先查再建：FieldStore.add 重名时返回的是已有字段的 id（非 null），
                 // 以前拿 == null 判重名永远不成立，提示从来弹不出来，
@@ -684,17 +728,17 @@ public class SettingsActivity extends Activity {
                 for (com.kemi.vault.data.FieldStore.Field f
                         : com.kemi.vault.data.FieldStore.all(this)) {
                     if (f.name.equalsIgnoreCase(name)) {
-                        Toast.makeText(this, "这个名字已经有了", Toast.LENGTH_SHORT).show();
-                        return;
+                        in.setError("这个名字已经有了"); in.requestFocus();
+                        return false;
                     }
                 }
                 if (com.kemi.vault.data.FieldStore.add(this, name) == null) {
-                    Toast.makeText(this, "名字不能空", Toast.LENGTH_SHORT).show();
-                    return;
+                    in.setError("名字不能空"); in.requestFocus();
+                    return false;
                 }
                 refreshUi();
-            })
-            .show();
+                return true;
+        });
     }
 
     /**
@@ -705,20 +749,40 @@ public class SettingsActivity extends Activity {
      */
     private void showWallpaperPicker() {
         final int cur = Prefs.getWallpaper(this);
-        String[] names = new String[Wallpaper.COUNT];
+        LinearLayout box = Ui.column(this);
+        int pad = Ui.dp(this, 18);
+        box.setPadding(pad, Ui.dp(this, 8), pad, Ui.dp(this, 8));
+        final android.app.AlertDialog[] holder = new android.app.AlertDialog[1];
         for (int i = 0; i < Wallpaper.COUNT; i++) {
-            names[i] = Wallpaper.name(i) + (i == cur ? "   ✓" : "");
-        }
-
-        new AlertDialog.Builder(this, Ui.dialogTheme(this))
-            .setTitle("选背景")
-            .setItems(names, (d, which) -> {
-                Prefs.setWallpaper(this, which);
-                // 改完立刻重建，整个界面换上新背景
+            final int kind = i;
+            LinearLayout row = Ui.row(this);
+            row.setMinimumHeight(Ui.dp(this, 52));
+            row.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
+            View swatch = new View(this);
+            android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{Wallpaper.previewTop(kind), Wallpaper.previewBottom(kind)});
+            gd.setCornerRadius(Ui.dp(this, 8));
+            swatch.setBackground(gd);
+            swatch.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            row.addView(swatch, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 28)));
+            TextView name = Ui.text(this, Wallpaper.name(kind) + (kind == cur ? "  ✓ 当前" : ""), 15f, Ui.TEXT);
+            name.setPadding(Ui.dp(this, 14), 0, 0, 0);
+            row.addView(name);
+            Ui.pressable(row);
+            Ui.asButton(row, Wallpaper.name(kind) + (kind == cur ? "，当前背景" : ""));
+            row.setOnClickListener(v -> {
+                Prefs.setWallpaper(this, kind);
+                if (holder[0] != null) holder[0].dismiss();
                 refreshUi();
-            })
+            });
+            box.addView(row);
+        }
+        holder[0] = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
+            .setTitle("选背景")
+            .setView(Ui.dialogScroll(this, box))
             .setNegativeButton("取消", null)
-            .show();
+            .create());
     }
 
     /** 重建界面（字段改动后用） */
@@ -729,23 +793,27 @@ public class SettingsActivity extends Activity {
     private void addChoiceRow(LinearLayout parent, String label, String value,
                               View.OnClickListener onClick) {
         LinearLayout row = Ui.row(this);
-        // 上下 10dp 太松，整列看着散；收到 7dp 更紧凑
-        row.setPadding(0, Ui.dp(this, 7), 0, Ui.dp(this, 7));
+        row.setPadding(0, Ui.dp(this, 13), 0, Ui.dp(this, 13));
+        row.setMinimumHeight(Ui.dp(this, 48));
 
         TextView l = Ui.text(this, label, 14f, Ui.TEXT);
         row.addView(l);
-        row.addView(Ui.flexible(this));
-
         if (value != null && !value.isEmpty()) {
             TextView v = Ui.text(this, value, 13f, Ui.TEXT_DIM);
-            v.setPadding(0, 0, Ui.dp(this, 8), 0);
-            row.addView(v);
+            v.setSingleLine(true);
+            v.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            v.setGravity(Gravity.END);
+            v.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 8), 0);
+            row.addView(v, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        } else {
+            row.addView(Ui.flexible(this));
         }
         TextView arrow = Ui.text(this, "›", 17f, 0xFF3A3A4E);
         row.addView(arrow);
 
         Ui.pressable(row);
         row.setOnClickListener(onClick);
+        Ui.asButton(row, label + (value == null || value.isEmpty() ? "" : "，" + value));
         parent.addView(row);
     }
 
@@ -756,12 +824,16 @@ public class SettingsActivity extends Activity {
     private void addSwitchRow(LinearLayout parent, String label, boolean checked, OnSwitch cb) {
         LinearLayout row = Ui.row(this);
         row.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 10));
+        row.setMinimumHeight(Ui.dp(this, 48));
         row.addView(Ui.text(this, label, 14f, Ui.TEXT));
         row.addView(Ui.flexible(this));
 
         final boolean[] state = {checked};
         TextView sw = Ui.text(this, checked ? "开" : "关", 13f, checked ? Ui.OK : Ui.TEXT_DIM);
-        sw.setPadding(Ui.dp(this, 12), Ui.dp(this, 4), Ui.dp(this, 12), Ui.dp(this, 4));
+        sw.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 10));
+        sw.setMinHeight(Ui.dp(this, 48));
+        sw.setMinWidth(Ui.dp(this, 64));
+        sw.setGravity(Gravity.CENTER);
         sw.setBackground(checked
             ? Ui.roundRect(0x2230A46C, 9, this)
             : Ui.roundRect(0x225C5C68, 9, this));
@@ -773,8 +845,11 @@ public class SettingsActivity extends Activity {
             sw.setBackground(state[0]
                 ? Ui.roundRect(0x2230A46C, 9, this)
                 : Ui.roundRect(0x225C5C68, 9, this));
+            sw.setContentDescription(label + (state[0] ? "，已开启" : "，已关闭"));
             cb.onChanged(sw, state[0]);
         });
+        Ui.asButton(sw, label + (checked ? "，已开启" : "，已关闭"));
+        row.setOnClickListener(v -> sw.performClick());
         row.addView(sw);
         parent.addView(row);
     }
@@ -783,7 +858,7 @@ public class SettingsActivity extends Activity {
     /**
      * 验证时机选择。
      *
-     * 除了宝宝提的「每次」和「重启后」，本鱼多加了几档带时间的：
+     * 除了宝宝提的「每次」和「重启后」，可密多加了几档带时间的：
      * 现实里最常用的其实是「离开一小会儿不用重输，久了就要」，
      * 只有「每次」和「重启」两档的话，用起来要么太烦要么太松。
      */
@@ -810,15 +885,15 @@ public class SettingsActivity extends Activity {
             if (modes[i] == current) { idx = i; break; }
         }
 
-        new AlertDialog.Builder(this, Ui.dialogTheme(this))
-            .setTitle("什么时候重新验证")
+        Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
+            .setTitle("验证时机")
             .setSingleChoiceItems(names, idx, (d, which) -> {
                 Prefs.setReauthMode(this, modes[which]);
                 d.dismiss();
                 buildUi();
             })
             .setNegativeButton("取消", null)
-            .show();
+            .create());
     }
 
     private void showClipboardDelayDialog() {
@@ -829,7 +904,7 @@ public class SettingsActivity extends Activity {
         for (int i = 0; i < opts.length; i++) {
             if (opts[i] == current) { idx = i; break; }
         }
-        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+        Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("剪贴板清空延时")
             .setSingleChoiceItems(names, idx, (d, which) -> {
                 Prefs.setClipboardClearSeconds(this, opts[which]);
@@ -837,7 +912,7 @@ public class SettingsActivity extends Activity {
                 buildUi();
             })
             .setNegativeButton("取消", null)
-            .show();
+            .create());
     }
 
     // ---- 改主密码 ----
@@ -847,49 +922,73 @@ public class SettingsActivity extends Activity {
         box.setPadding(pad, pad, pad, pad);
 
 
-        box.addView(Ui.label(this, "当前主密码"));
+        box.addView(Ui.labelInCard(this, "当前主密码"));
         EditText[] o1 = new EditText[1];
         box.addView(Ui.passwordRow(this, "输入现在的密码", o1));
         EditText oldPw = o1[0];
         
 
-        box.addView(Ui.label(this, "新主密码"));
+        box.addView(Ui.labelInCard(this, "新主密码"));
         EditText[] o2 = new EditText[1];
         box.addView(Ui.passwordRow(this, "至少 8 位", o2));
         EditText newPw = o2[0];
         
 
-        box.addView(Ui.label(this, "再输一次"));
+        box.addView(Ui.labelInCard(this, "再输一次"));
         EditText[] o3 = new EditText[1];
         box.addView(Ui.passwordRow(this, "重复新密码", o3));
         EditText confirmPw = o3[0];
         
 
+        TextView strength = Ui.text(this, "", 12f, Ui.TEXT_DIM);
+        strength.setPadding(0, Ui.dp(this, 8), 0, 0);
+        box.addView(strength);
+        newPw.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                String pw = s == null ? "" : s.toString();
+                if (pw.isEmpty()) { strength.setText(""); return; }
+                int score = com.kemi.vault.crypto.PasswordGenerator.strength(pw);
+                String label = score < 30 ? "弱" : score < 60 ? "一般" : score < 80 ? "够用" : "强";
+                strength.setText("新密码强度：" + label + "  " + score + "/100");
+                strength.setTextColor(score < 30 ? Ui.DANGER : score < 60 ? Ui.WARN : score < 80 ? Ui.LINK : Ui.OK);
+            }
+            @Override public void afterTextChanged(android.text.Editable s) {}
+        });
+
         TextView warn = Ui.text(this,
-            "改完之后，其他地方用旧密码就打不开了。", 12f, Ui.WARN);
+            "改完之后，其他地方用旧密码就打不开了。旧备份文件仍是旧密码，记得重新导出一份。", 12f, Ui.WARN);
         warn.setPadding(0, Ui.dp(this, 10), 0, 0);
         box.addView(warn);
 
-        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+        android.app.AlertDialog chDlg = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("修改主密码")
-            .setView(box)
-            .setPositiveButton("确定", (d, w) -> {
+            .setView(Ui.dialogScroll(this, box))
+            .setNegativeButton("取消", null)
+            .setPositiveButton("确定", null)
+            .create());
+        Ui.keepOpen(chDlg, () -> {
                 final String o = oldPw.getText().toString();
                 final String n = newPw.getText().toString();
                 String c = confirmPw.getText().toString();
 
-                if (n.length() < 8) {
-                    Toast.makeText(this, "新密码至少 8 位", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                if (!n.equals(c)) {
-                    Toast.makeText(this, "两次新密码不一致", Toast.LENGTH_SHORT).show();
-                    return;
+                if (o.isEmpty()) { oldPw.setError("先输入当前主密码"); oldPw.requestFocus(); return false; }
+                if (n.length() < 8) { newPw.setError("新密码至少 8 位"); newPw.requestFocus(); return false; }
+                if (n.equals(o)) { newPw.setError("新密码和旧的一样，换一个"); newPw.requestFocus(); return false; }
+                if (!n.equals(c)) { confirmPw.setError("两次新密码不一致"); confirmPw.requestFocus(); return false; }
+                if (com.kemi.vault.crypto.PasswordGenerator.strength(n) < 30
+                        && !"weak-ok".equals(newPw.getTag())) {
+                    newPw.setTag("weak-ok");
+                    newPw.setError("这个新密码很容易被猜到，确定要用就再点一次确定");
+                    return false;
                 }
 
                 // PBKDF2 要跑两轮（验旧密码 + 派生新密钥），主线程会冻 1~3 秒，
                 // 照 UnlockActivity 的范式走后台线程
-                Toast.makeText(this, "正在修改…", Toast.LENGTH_SHORT).show();
+                android.app.AlertDialog progress = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
+                        .setTitle("正在修改主密码")
+                        .setMessage("要验旧密码再派生新密钥，约需几秒，别关掉可密。")
+                        .setCancelable(false).create());
                 new Thread(() -> {
                     Exception err = null;
                     boolean wrongPw = false;
@@ -915,6 +1014,8 @@ public class SettingsActivity extends Activity {
                         cur.changeMasterPassword(n.toCharArray());
                         com.kemi.vault.data.VaultSaver.save(this, cur);
                         keyBackup = null;   // 落盘成功，快照作废
+                        // S3：.bak 换成新库副本，旧密码完整库不留在设备上
+                        try { VaultStore.refreshBackupFromCurrent(this); } catch (Exception ignored) {}
 
                         // 托管里存的还是旧主密码：改密必须作废一切旧凭据副本，
                         // 否则指纹解锁解出旧密码必然失败、还误报「主密码不对」
@@ -938,33 +1039,41 @@ public class SettingsActivity extends Activity {
                     final Exception fErr = err;
                     final boolean fWrong = wrongPw;
                     runOnUiThread(() -> {
+                        progress.dismiss();
                         if (fWrong) {
-                            Toast.makeText(this, "当前主密码不对", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, "当前主密码不对，没改成", Toast.LENGTH_LONG).show();
                         } else if (fErr != null) {
-                            Toast.makeText(this, "改失败：" + fErr.getMessage(),
-                                    Toast.LENGTH_LONG).show();
+                            Toast.makeText(this, "没改成，密码还是旧的。再试一次", Toast.LENGTH_LONG).show();
                         } else if (bioWasOn) {
                             Toast.makeText(this,
-                                    "主密码已改。指纹解锁已关闭，需要在设置里重新开启",
+                                    "主密码已改。" + bioName() + "已关闭，需要在设置里重新开启。旧备份记得重新导出",
                                     Toast.LENGTH_LONG).show();
                             buildUi();
                         } else {
-                            Toast.makeText(this, "主密码已改", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, "主密码已改。旧备份文件仍是旧密码，记得重新导出", Toast.LENGTH_LONG).show();
                         }
                     });
                 }).start();
-            })
-            .setNegativeButton("取消", null)
-            .show();
+                return true;
+        });
     }
 
     // ---- 导出 ----
     private void exportVault() {
         Vault v = App.get().getVault();
         if (v == null) {
-            Toast.makeText(this, "库已锁定", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "库已锁定，先解锁再导出", Toast.LENGTH_SHORT).show();
             return;
         }
+        Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
+            .setTitle("导出加密库？")
+            .setMessage("文件里有全部条目，靠主密码保护。主密码弱的话，先改强再导出。文件别发给不信任的人。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("继续导出", (d, w) -> launchExport())
+            .create());
+    }
+
+    private void launchExport() {
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("application/octet-stream");
@@ -984,18 +1093,29 @@ public class SettingsActivity extends Activity {
         if (req == REQ_EXPORT) {
             Vault v = App.get().getVault();
             if (v == null) return;
-            try {
-                byte[] bytes = v.toFileBytes();
-                OutputStream os = getContentResolver().openOutputStream(uri);
-                if (os == null) throw new Exception("打不开目标文件");
-                os.write(bytes);
-                os.flush();
-                os.close();
-                Toast.makeText(this,
-                    "已导出。这文件是加密的，没主密码打不开。", Toast.LENGTH_LONG).show();
-            } catch (Exception e) {
-                Toast.makeText(this, "导出失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
-            }
+            // P8：整库加密+写文件走后台，流 try-with-resources
+            new Thread(() -> {
+                Exception err = null;
+                try {
+                    byte[] bytes = v.toFileBytes();
+                    try (OutputStream os = getContentResolver().openOutputStream(uri)) {
+                        if (os == null) throw new Exception("打不开目标文件");
+                        os.write(bytes);
+                        os.flush();
+                    }
+                } catch (Exception e) { err = e; }
+                final Exception fe = err;
+                runOnUiThread(() -> {
+                    if (fe == null) {
+                        Prefs.setLastExportAt(this, System.currentTimeMillis());
+                        lastSettingsFp = "";
+                        buildUi();
+                        Toast.makeText(this, "已导出。这文件是加密的，没主密码打不开。", Toast.LENGTH_LONG).show();
+                    } else {
+                        Toast.makeText(this, "导出失败，换个位置再试", Toast.LENGTH_LONG).show();
+                    }
+                });
+            }).start();
         } else if (req == REQ_IMPORT) {
             handleImport(uri);
         }
@@ -1011,14 +1131,30 @@ public class SettingsActivity extends Activity {
 
     private void handleImport(Uri uri) {
         // 先问是合并还是覆盖
-        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+        Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("怎么导入")
             .setItems(new String[]{
                 "合并：保留现有条目，把新的加进来",
                 "覆盖：用导入的文件整个替换当前库"
-            }, (d, which) -> doImport(uri, which == 1))
+            }, (d, which) -> {
+                if (which == 1) {
+                    Vault cur = App.get().getVault();
+                    int curN = cur == null ? 0 : cur.entries().size();
+                    android.app.AlertDialog cd = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
+                        .setTitle("覆盖当前库？")
+                        .setMessage("当前 " + curN + " 条会被导入文件整个替换，找不回来。建议先导出一份当前库再覆盖。")
+                        .setNegativeButton("取消", null)
+                        .setNeutralButton("先导出当前库", (dd, w) -> exportVault())
+                        .setPositiveButton("确定覆盖", (dd, w) -> doImport(uri, true))
+                        .create());
+                    android.widget.Button pos = cd.getButton(AlertDialog.BUTTON_POSITIVE);
+                    if (pos != null) pos.setTextColor(Ui.DANGER);
+                } else {
+                    doImport(uri, false);
+                }
+            })
             .setNegativeButton("取消", null)
-            .show();
+            .create());
     }
 
     private void doImport(Uri uri, boolean replace) {
@@ -1030,14 +1166,17 @@ public class SettingsActivity extends Activity {
         EditText pw = o4[0];
         
 
-        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+        android.app.AlertDialog impDlg = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("这个库文件的主密码")
             .setView(pwRow)
-            .setPositiveButton("导入", (d, w) -> {
+            .setNegativeButton("取消", null)
+            .setPositiveButton("导入", null)
+            .create());
+        Ui.keepOpen(impDlg, () -> {
                 final String p = pw.getText().toString();
                 if (p.isEmpty()) {
-                    Toast.makeText(this, "密码不能空", Toast.LENGTH_SHORT).show();
-                    return;
+                    pw.setError("密码不能空"); pw.requestFocus();
+                    return false;
                 }
 
                 // 解密导入库 + 合并 + 落盘都在后台线程，别在主线程跑 PBKDF2
@@ -1063,11 +1202,7 @@ public class SettingsActivity extends Activity {
                             for (com.kemi.vault.data.Entry e : incoming.entries()) {
                                 copy.add(e.copy());
                             }
-                            // 清空当前库再加进去
-                            java.util.List<String> ids = new java.util.ArrayList<>();
-                            for (com.kemi.vault.data.Entry e : cur.entries()) ids.add(e.id);
-                            for (String id : ids) cur.delete(id);
-                            for (com.kemi.vault.data.Entry e : copy) cur.save(e);
+                            cur.replaceAll(copy); // F8 保留原 updatedAt
                             okMsg = "已覆盖，共 " + copy.size() + " 条";
                         } else {
                             java.util.List<com.kemi.vault.data.Entry> list =
@@ -1077,6 +1212,15 @@ public class SettingsActivity extends Activity {
                             }
                             Vault.MergeResult mr = cur.merge(list);
                             okMsg = mr.describe();
+                            if (!mr.skippedTitles.isEmpty()) {
+                                // 手写拼接：现成的 join 方法是 API 26，minSdk 24 会崩（B-2）
+                                StringBuilder skipped = new StringBuilder();
+                                for (String t : mr.skippedTitles) {
+                                    if (skipped.length() > 0) skipped.append("、");
+                                    skipped.append(t);
+                                }
+                                okMsg += "\n\n跳过的是本机更新的：" + skipped;
+                            }
                         }
 
                         com.kemi.vault.data.VaultSaver.save(this, cur);
@@ -1094,16 +1238,21 @@ public class SettingsActivity extends Activity {
                             Toast.makeText(this, "那个库文件的密码不对",
                                     Toast.LENGTH_LONG).show();
                         } else if (fErr != null) {
-                            Toast.makeText(this, "导入失败：" + fErr.getMessage(),
+                            String m = fErr.getMessage();
+                            Toast.makeText(this, m != null && m.contains("太大")
+                                    ? m : "导入失败，文件可能损坏或不是可密库文件",
                                     Toast.LENGTH_LONG).show();
                         } else {
-                            Toast.makeText(this, fOk, Toast.LENGTH_LONG).show();
+                            Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
+                                .setTitle("导入完成")
+                                .setMessage(fOk)
+                                .setPositiveButton("知道了", null)
+                                .create());
                         }
                     });
                 }).start();
-            })
-            .setNegativeButton("取消", null)
-            .show();
+                return true;
+        });
     }
 
     @Override

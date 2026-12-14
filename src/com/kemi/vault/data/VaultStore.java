@@ -70,8 +70,17 @@ public final class VaultStore {
      * .bak 也始终在。
      */
     public static void write(Context ctx, byte[] data) throws Exception {
-        File target = defaultFile(ctx);
-        File tmp = new File(target.getParentFile(), DEFAULT_NAME + ".tmp");
+        writeTo(defaultFile(ctx), data, false);
+    }
+
+    /** keepBak=true 时不覆盖 .bak（S4：从备份恢复时保住那份好备份） */
+    public static void write(Context ctx, byte[] data, boolean keepBak) throws Exception {
+        writeTo(defaultFile(ctx), data, keepBak);
+    }
+
+    /** 纯 File 版核心（T5 可在 JVM 临时目录测）；synchronized 兜底防并发写同一 .tmp（S1） */
+    public static synchronized void writeTo(File target, byte[] data, boolean keepBak) throws Exception {
+        File tmp = new File(target.getParentFile(), target.getName() + ".tmp");
         FileOutputStream fos = new FileOutputStream(tmp);
         try {
             fos.write(data);
@@ -80,8 +89,8 @@ public final class VaultStore {
         } finally {
             fos.close();
         }
-        if (target.exists()) {
-            File bak = backupFile(ctx);
+        if (target.exists() && !keepBak) {
+            File bak = new File(target.getParentFile(), target.getName() + ".bak");
             FileInputStream in = new FileInputStream(target);
             try {
                 FileOutputStream bout = new FileOutputStream(bak);
@@ -115,14 +124,36 @@ public final class VaultStore {
         }
     }
 
+    /** 导入文件上限 64MB（S11/P13）：超了多半是选错文件，别 OOM 崩 */
+    public static final int MAX_IMPORT_BYTES = 64 * 1024 * 1024;
+
     public static byte[] readAll(InputStream in) throws Exception {
+        return readAll(in, MAX_IMPORT_BYTES);
+    }
+
+    public static byte[] readAll(InputStream in, int maxBytes) throws Exception {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         byte[] buf = new byte[8192];
         int n;
+        long total = 0;
         while ((n = in.read(buf)) > 0) {
+            total += n;
+            if (total > maxBytes) {
+                throw new IllegalArgumentException("文件太大，不像可密的库文件");
+            }
             bos.write(buf, 0, n);
         }
         return bos.toByteArray();
+    }
+
+    /** S3：改密成功后把 .bak 换成新库副本，旧密码的完整库不再躺在设备上 */
+    public static synchronized void refreshBackupFromCurrent(Context ctx) throws Exception {
+        File target = defaultFile(ctx);
+        if (!target.exists()) return;
+        byte[] cur = readFile(target);
+        File bak = backupFile(ctx);
+        FileOutputStream out = new FileOutputStream(bak);
+        try { out.write(cur); out.flush(); out.getFD().sync(); } finally { out.close(); }
     }
 
     /** 上次写入时留的备份，用户误删或者库坏了可以回退 */

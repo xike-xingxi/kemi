@@ -109,7 +109,7 @@ public class VaultTest {
         // 手工造一个指定迭代次数的库文件，模拟老库（低迭代）与高迭代库
         for (int[] tc : new int[][]{
                 {Crypto.MIN_ITERATIONS, Crypto.DEFAULT_ITERATIONS},   // 低迭代改密升到默认
-                {400_000, 400_000}}) {                               // 高于默认不降级
+                {700_000, 700_000}}) {                               // 高于默认不降级
             int oldIter = tc[0], expectIter = tc[1];
             byte[] salt = Crypto.randomBytes(Crypto.SALT_LEN);
             javax.crypto.SecretKey k = Crypto.deriveKey("老库密码".toCharArray(), salt, oldIter);
@@ -189,6 +189,61 @@ public class VaultTest {
         Vault.MergeResult mr2 = dst2.merge(incoming2);
         check("目标更新时跳过", mr2.skipped >= 1);
         check("目标版本保留", "A2-更新".equals(dst2.findById(a2.id).title));
+
+        System.out.println("== 并发保存与删改（B-3）==");
+        {
+            Vault cv = Vault.create("并发密码".toCharArray());
+            for (int i = 0; i < 50; i++) {
+                Entry ce = new Entry(); ce.title = "条目" + i; ce.password = "pw" + i;
+                cv.save(ce);
+            }
+            final java.util.concurrent.atomic.AtomicReference<Throwable> err =
+                    new java.util.concurrent.atomic.AtomicReference<>();
+            Thread mutator = new Thread(() -> {
+                try {
+                    for (int i = 0; i < 300; i++) {
+                        Entry ce = new Entry(); ce.title = "临时" + i;
+                        cv.save(ce);
+                        cv.delete(ce.id);
+                        if (i % 50 == 0) {
+                            java.util.List<Entry> inc = new ArrayList<>();
+                            Entry m = new Entry(); m.title = "合并" + i;
+                            inc.add(m);
+                            cv.merge(inc);
+                        }
+                    }
+                } catch (Throwable t) { err.compareAndSet(null, t); }
+            });
+            Thread saver = new Thread(() -> {
+                try {
+                    for (int i = 0; i < 300; i++) {
+                        // 序列化迭代快照，与删改并发不得 CME
+                        byte[] b = cv.toFileBytes();
+                        if (b.length == 0) throw new IllegalStateException("空库文件");
+                        for (Entry ce : cv.entries()) { if (ce.title == null) throw new IllegalStateException(); }
+                    }
+                } catch (Throwable t) { err.compareAndSet(null, t); }
+            });
+            mutator.start(); saver.start();
+            mutator.join(); saver.join();
+            check("并发保存与删改/merge 不崩", err.get() == null);
+            if (err.get() != null) err.get().printStackTrace();
+
+            // entries() 快照迭代不受之后删改影响
+            java.util.List<Entry> snapList = cv.entries();
+            int snapSize = snapList.size();
+            Entry extra = new Entry(); extra.title = "快照外新增";
+            cv.save(extra);
+            int iterated = 0;
+            for (Entry ce : snapList) iterated++;
+            check("entries 快照迭代不受删改影响", iterated == snapSize);
+
+            // 并发结束后落盘内容与内存一致
+            Vault reopened2 = Vault.open(cv.toFileBytes(), "并发密码".toCharArray());
+            check("并发后落盘内容一致",
+                    reopened2.entries().size() == cv.entries().size()
+                            && reopened2.findById(extra.id) != null);
+        }
 
         System.out.println();
         System.out.println("===== 通过 " + passed + " / 失败 " + failed + " =====");

@@ -28,7 +28,14 @@ public final class ClipboardUtil {
         if (ctx == null || text == null) return;
         ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm == null) return;
-        cm.setPrimaryClip(ClipData.newPlainText(label, text));
+        // S7：label 统一「可密」不泄露字段类型；API 33+ 标敏感，系统预览不弹明文
+        ClipData clip = ClipData.newPlainText("可密", text);
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            android.os.PersistableBundle extras = new android.os.PersistableBundle();
+            extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
+            clip.getDescription().setExtras(extras);
+        }
+        cm.setPrimaryClip(clip);
         scheduleClear(ctx, text);
     }
 

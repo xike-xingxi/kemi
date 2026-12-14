@@ -167,7 +167,10 @@ public final class Totp {
     public static OtpAuth parseOtpAuth(String text) {
         if (text == null) return null;
         String s = text.trim();
-        if (!s.toLowerCase(java.util.Locale.ROOT).startsWith("otpauth://")) return null;
+        String low = s.toLowerCase(java.util.Locale.ROOT);
+        if (!low.startsWith("otpauth://")) return null;
+        // HOTP 是计数器型，不是按时间出码；收下来码永远不对，明确拒绝（F12）
+        if (low.startsWith("otpauth://hotp/") || low.startsWith("otpauth://hotp?")) return null;
 
         try {
             OtpAuth out = new OtpAuth();
@@ -239,11 +242,17 @@ public final class Totp {
         return sb.toString();
     }
 
+    /** 密钥是否偏短（能用但熵低，UI 提示用） */
+    public static boolean isShortSecret(String secretBase32) {
+        try { int n = base32Decode(secretBase32).length; return n >= 5 && n < 10; }
+        catch (Exception e) { return false; }
+    }
+
     /** 校验用户输入的 Base32 密钥是否可用 */
     public static boolean isValidSecret(String secretBase32) {
         try {
             byte[] k = base32Decode(secretBase32);
-            return k.length >= 10;
+            return k.length >= 5; // F12：部分站点发短密钥，5 字节（40 bit）为下限，UI 对短密钥另行提示
         } catch (Exception e) {
             return false;
         }

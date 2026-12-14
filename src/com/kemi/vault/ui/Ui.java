@@ -48,7 +48,14 @@ public final class Ui {
     public static final int LINK = 0xFF1A3D7A;          // 网址 / 链接（深蓝，气泡内用）
     public static final int DANGER = 0xFF6B0C0C;       // 危险红
     public static final int OK = 0xFF06301E;           // 通过绿
-    public static final int WARN = 0xFF472300;         // 警告黄
+    public static final int WARN = 0xFF472300;         // 警告黄（气泡内）
+    // 背景上的亮色版强度/错误色（U02：深色版压渐变下半截看不见）
+    public static final int DANGER_ON_BG = 0xFFFFB3B3;
+    public static final int WARN_ON_BG = 0xFFFFD28A;
+    public static final int OK_ON_BG = 0xFF9FE8C0;
+    public static final int INFO_ON_BG = 0xFFA8D8FF;
+    public static final int HINT = 0xFF4A4A5E;         // hint（U07：气泡上 5.6:1）
+    public static final int DIVIDER = 0x1F000000;      // 卡内分隔线 12% 黑（U07）
 
     // ---- 磨砂气泡 ----
     //
@@ -79,13 +86,120 @@ public final class Ui {
      * 编译时 R 还不存在，写了就报「package R does not exist」。
      * 用 getIdentifier 在运行时按名字查，避开这个时序问题。
      */
+    private static int cachedDialogTheme = -1;
     public static int dialogTheme(Context c) {
+        if (cachedDialogTheme >= 0) return cachedDialogTheme;
         try {
-            return c.getResources().getIdentifier(
+            cachedDialogTheme = c.getResources().getIdentifier(
                     "KemiDialog", "style", c.getPackageName());
         } catch (Exception e) {
-            return 0;
+            cachedDialogTheme = 0;
         }
+        return cachedDialogTheme;
+    }
+
+    /** 已包装过回调的对话框窗口，避免重复包装 */
+    private static final java.util.Map<android.view.Window, Boolean> TOUCH_WRAPPED =
+            java.util.Collections.synchronizedMap(
+                    new java.util.WeakHashMap<android.view.Window, Boolean>());
+
+    /** S5：对话框窗口也要 FLAG_SECURE（Activity 的 flag 管不到弹窗窗口） */
+    public static android.app.AlertDialog showSecure(android.app.AlertDialog d) {
+        // B-1：对话框里的触摸/按键不进 Activity 分发，单独包装窗口回调
+        // 刷新闲置计时；输入框文本变化同样算活动。
+        com.kemi.vault.App.get().touchActivity();
+        d.show();
+        try {
+            android.view.Window w = d.getWindow();
+            if (w != null) {
+                BaseActivity.attachTextWatchers(w.getDecorView());
+                final android.view.Window.Callback cb = w.getCallback();
+                if (cb != null && TOUCH_WRAPPED.put(w, Boolean.TRUE) == null) {
+                    w.setCallback((android.view.Window.Callback)
+                            java.lang.reflect.Proxy.newProxyInstance(
+                            Ui.class.getClassLoader(),
+                            new Class<?>[]{android.view.Window.Callback.class},
+                            (proxy, method, args) -> {
+                                String n = method.getName();
+                                if (n.startsWith("dispatch")) {
+                                    com.kemi.vault.App.get().touchActivity();
+                                }
+                                try {
+                                    return method.invoke(cb, args);
+                                } catch (java.lang.reflect.InvocationTargetException e) {
+                                    throw e.getCause();
+                                }
+                            }));
+                }
+            }
+        } catch (Exception ignored) { }
+        try {
+            if (d.getWindow() != null) {
+                d.getWindow().setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE,
+                        android.view.WindowManager.LayoutParams.FLAG_SECURE);
+            }
+        } catch (Exception ignored) { }
+        return d;
+    }
+
+    /** U12：自定义弹层内容包一层内滚，最高 52% 屏高（弹层≤半屏口径） */
+    public static ScrollView dialogScroll(Context c, View content) {
+        ScrollView sv = new ScrollView(c);
+        sv.addView(content);
+        int maxH = (int) (c.getResources().getDisplayMetrics().heightPixels * 0.52f);
+        sv.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        content.setMinimumHeight(0);
+        sv.post(() -> {
+            if (sv.getHeight() > maxH) {
+                ViewGroup.LayoutParams lp = sv.getLayoutParams();
+                lp.height = maxH;
+                sv.setLayoutParams(lp);
+            }
+        });
+        return sv;
+    }
+
+    /** X02：校验不过不关框。validator 返回 true 才 dismiss */
+    public static void keepOpen(android.app.AlertDialog d, java.util.function.BooleanSupplier validator) {
+        android.widget.Button pos = d.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
+        if (pos == null) return;
+        pos.setOnClickListener(v -> { if (validator.getAsBoolean()) d.dismiss(); });
+    }
+
+    /** A01/A02：给文字按钮补角色+描述+焦点 */
+    public static void asButton(View v, String desc) {
+        v.setFocusable(true);
+        v.setClickable(true);
+        if (desc != null) v.setContentDescription(desc);
+        v.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View host,
+                    android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setClassName("android.widget.Button");
+            }
+        });
+    }
+
+    /** U05：小 pill 触控目标 48dp */
+    public static TextView pill(Context c, String label, int textColor, int bgColor) {
+        TextView t = text(c, label, 13f, textColor);
+        t.setGravity(Gravity.CENTER);
+        t.setBackground(roundRect(bgColor, 999, c));
+        t.setPadding(dp(c, 14), dp(c, 10), dp(c, 14), dp(c, 10));
+        t.setMinHeight(dp(c, 48));
+        t.setMinWidth(dp(c, 48));
+        asButton(t, label);
+        return t;
+    }
+
+    public static View divider(Context c) {
+        View v = new View(c);
+        v.setBackgroundColor(DIVIDER);
+        v.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(c, 1))));
+        v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return v;
     }
 
     public static GradientDrawable roundRect(int color, float radiusDp, Context c) {
@@ -229,6 +343,14 @@ public final class Ui {
         return t;
     }
 
+    /** U01：气泡卡/对话框内的字段标签——深字，别用白字 label() */
+    public static TextView labelInCard(Context c, String s) {
+        TextView t = text(c, s, 12f, TEXT_DIM);
+        t.setTypeface(t.getTypeface(), android.graphics.Typeface.BOLD);
+        t.setPadding(dp(c, 2), dp(c, 10), 0, dp(c, 5));
+        return t;
+    }
+
     /**
      * 把「固定顶栏 + 可滚动内容」组装起来。
      *
@@ -267,6 +389,7 @@ public final class Ui {
         // 太长时不截断会换行、把左右按钮那一层顶乱。单行 + 末尾省略
         t.setSingleLine(true);
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        t.setPadding(dp(c, 72), dp(c, 14), dp(c, 72), dp(c, 14)); // A04/U05
         FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         clp.gravity = Gravity.CENTER;
@@ -289,12 +412,13 @@ public final class Ui {
     public static EditText input(Context c, String hint) {
         EditText e = new EditText(c);
         e.setHint(hint);
-        e.setHintTextColor(0xFF6E6E85);
+        e.setHintTextColor(HINT);
         e.setTextColor(TEXT);
         e.setTextSize(15f);
         e.setBackground(slot(10, c));
         int ph = dp(c, 12), pv = dp(c, 10);
         e.setPadding(ph, pv, ph, pv);
+        e.setMinHeight(dp(c, 48)); // U05
         e.setSingleLine(true);
         // 本 APP 是密码管理器，自己的输入框不该被任何自动填充服务接管。
         // 不标记的话系统会在新建页弹「可密」自己的填充选项，
@@ -325,7 +449,7 @@ public final class Ui {
      * 而 0x81 & 0x90 == 0x80 != 0 —— 于是永远判定成「已可见」，
      * 点一下切到的还是密文，表现就是**点了完全没反应**。
      *
-     * 前几版本鱼一直在怀疑坐标算错、点击区太小、事件被拦截，
+     * 前几版可密一直在怀疑坐标算错、点击区太小、事件被拦截，
      * 全找错方向了。根子是这个位判断。
      *
      * 现在改成一个自己维护的 boolean，状态完全可控，不碰位运算。
@@ -337,10 +461,11 @@ public final class Ui {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setBackground(slot(10, c));
+        row.setMinimumHeight(dp(c, 48));
 
         final EditText e = new EditText(c);
         e.setHint(hint);
-        e.setHintTextColor(0xFF6E6E85);
+        e.setHintTextColor(HINT);
         e.setTextColor(TEXT);
         e.setTextSize(15f);
         e.setSingleLine(true);
@@ -351,7 +476,7 @@ public final class Ui {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         final TextView eye = new TextView(c);
-        eye.setText("阴");
+        eye.setText("显示");
         eye.setTextSize(13f);
         eye.setTextColor(ACCENT);
         eye.setGravity(Gravity.CENTER);
@@ -360,6 +485,8 @@ public final class Ui {
         eye.setBackground(roundRectStroke(0x33FFFFFF, 8, 0x40FFFFFF, 1, c));
         int ph = dp(c, 10), pv = dp(c, 6);
         eye.setPadding(ph, pv, ph, pv);
+        eye.setMinHeight(dp(c, 48)); eye.setMinWidth(dp(c, 56)); // U05/A05
+        asButton(eye, "显示密码");
         LinearLayout.LayoutParams eyeLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         eyeLp.rightMargin = dp(c, 8);
@@ -375,8 +502,9 @@ public final class Ui {
             public void onClick(View v) {
                 hidden[0] = !hidden[0];
                 applyPasswordType(e, hidden[0]);
-                // 阴 = 藏起来，阳 = 露出来
-                eye.setText(hidden[0] ? "阴" : "阳");
+                eye.setText(hidden[0] ? "显示" : "隐藏");
+                eye.setContentDescription(hidden[0] ? "显示密码" : "隐藏密码");
+                eye.announceForAccessibility(hidden[0] ? "密码已隐藏" : "密码已显示");
                 // 换 inputType 会把光标挪到开头，挪回末尾
                 android.text.Editable t = e.getText();
                 if (t instanceof android.text.Spannable) {
@@ -464,8 +592,9 @@ public final class Ui {
         b.setBackground(roundRect(0xFF5847C4, 12, c));
         int pv = dp(c, 13);
         b.setPadding(dp(c, 16), pv, dp(c, 16), pv);
-        b.setClickable(true);
-        b.setFocusable(true);
+        b.setMinHeight(dp(c, 48)); // U05
+        asButton(b, label);
+        pressable(b);
         return b;
     }
 
@@ -486,8 +615,9 @@ public final class Ui {
         b.setBackground(bg);
         int pv = dp(c, 13);
         b.setPadding(dp(c, 16), pv, dp(c, 16), pv);
-        b.setClickable(true);
-        b.setFocusable(true);
+        b.setMinHeight(dp(c, 48)); // U05
+        asButton(b, label);
+        pressable(b);
         return b;
     }
 
@@ -512,8 +642,9 @@ public final class Ui {
         b.setBackground(bg);
         int pv = dp(c, 13);
         b.setPadding(dp(c, 16), pv, dp(c, 16), pv);
-        b.setClickable(true);
-        b.setFocusable(true);
+        b.setMinHeight(dp(c, 48)); // U05
+        asButton(b, label);
+        pressable(b);
         return b;
     }
 
@@ -525,8 +656,9 @@ public final class Ui {
         b.setBackground(roundRectStroke(0x1FFFF0F0, 12, 0x59D06060, 1, c));
         int pv = dp(c, 13);
         b.setPadding(dp(c, 16), pv, dp(c, 16), pv);
-        b.setClickable(true);
-        b.setFocusable(true);
+        b.setMinHeight(dp(c, 48)); // U05
+        asButton(b, label);
+        pressable(b);
         return b;
     }
 
@@ -559,7 +691,7 @@ public final class Ui {
             public boolean onTouch(View view, android.view.MotionEvent e) {
                 switch (e.getAction()) {
                     case android.view.MotionEvent.ACTION_DOWN:
-                        view.setAlpha(0.6f);
+                        view.setAlpha(0.75f);
                         break;
                     case android.view.MotionEvent.ACTION_UP:
                     case android.view.MotionEvent.ACTION_CANCEL:
@@ -623,13 +755,19 @@ public final class Ui {
                 int statusBar = 0;
                 int navBar = 0;
 
+                int cutL = 0, cutR = 0, imeB = 0;
                 if (android.os.Build.VERSION.SDK_INT >= 30) {
                     android.graphics.Insets bars = insets.getInsets(
-                            android.view.WindowInsets.Type.systemBars());
+                            android.view.WindowInsets.Type.systemBars()
+                            | android.view.WindowInsets.Type.displayCutout());
                     if (bars != null) {
                         statusBar = bars.top;
                         navBar = bars.bottom;
+                        cutL = bars.left; cutR = bars.right;
                     }
+                    android.graphics.Insets ime = insets.getInsets(
+                            android.view.WindowInsets.Type.ime());
+                    if (ime != null) imeB = ime.bottom;
                 } else {
                     try {
                         statusBar = insets.getSystemWindowInsetTop();
@@ -638,12 +776,14 @@ public final class Ui {
                     }
                 }
 
-                int l = base[0];
+                int l = base[0] + cutL;
                 int t = base[1] + statusBar;
-                int r = base[2];
-                int b = base[3] + navBar;
+                int r = base[2] + cutR;
+                // U13：键盘弹起时底部避让取 nav/IME 较大者，底栏不被键盘盖
+                int b = base[3] + Math.max(navBar, imeB);
 
-                if (v.getPaddingTop() != t || v.getPaddingBottom() != b) {
+                if (v.getPaddingTop() != t || v.getPaddingBottom() != b
+                        || v.getPaddingLeft() != l || v.getPaddingRight() != r) {
                     v.setPadding(l, t, r, b);
                 }
                 return insets;

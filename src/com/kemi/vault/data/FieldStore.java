@@ -99,8 +99,26 @@ public final class FieldStore {
         p.edit().putString(KEY_ORDER, sb.toString()).apply();
     }
 
-    /** 所有字段，按用户排的顺序 */
+    private static List<Field> cache;
+    private static void invalidate() { cache = null; }
+
+    /** type -> 显示名 一次取齐（P5：列表每行不再查 SP） */
+    public static java.util.Map<Integer, String> typeNameMap(Context c) {
+        java.util.Map<Integer, String> m = new java.util.HashMap<>();
+        for (Field f : all(c)) m.put(typeOfId(c, f.id), f.name);
+        m.put(Entry.TYPE_NOTE, "笔记");
+        return m;
+    }
+
+    /** 所有字段，按用户排的顺序（进程内缓存，增删改时失效） */
     public static List<Field> all(Context c) {
+        if (cache != null) return new ArrayList<>(cache);
+        List<Field> out = allUncached(c);
+        cache = new ArrayList<>(out);
+        return out;
+    }
+
+    private static List<Field> allUncached(Context c) {
         ensureDefaults(c);
         dropNoteField(c);
         SharedPreferences p = sp(c);
@@ -149,6 +167,7 @@ public final class FieldStore {
                 .apply();
         // 编号一旦分配就固定，删别的字段不会影响它
         allocNumber(c, id);
+        invalidate();
         return id;
     }
 
@@ -162,6 +181,7 @@ public final class FieldStore {
         String clean = newName == null ? "" : newName.trim();
         if (clean.isEmpty() || id == null || id.isEmpty()) return;
         sp(c).edit().putString(KEY_NAME_PREFIX + id, clean).apply();
+        invalidate();
     }
 
     /** 删除一个字段（内置的不许删） */
@@ -183,6 +203,7 @@ public final class FieldStore {
                 .remove(KEY_NAME_PREFIX + id)
                 .remove(KEY_BUILTIN_PREFIX + id)
                 .apply();
+        invalidate();
         return true;
     }
 

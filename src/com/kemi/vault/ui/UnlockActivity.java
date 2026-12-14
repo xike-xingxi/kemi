@@ -24,7 +24,7 @@ import com.kemi.vault.data.VaultStore;
  *
  * 这一页就是宝宝要的那个"每次打开 APP 验证密码"。
  */
-public class UnlockActivity extends Activity {
+public class UnlockActivity extends BaseActivity {
 
     private EditText pwInput;
     private EditText pwConfirm;
@@ -36,6 +36,8 @@ public class UnlockActivity extends Activity {
     /** 自动弹过了就不再弹，免得 onResume 反复触发 */
     private boolean autoPrompted;
     private boolean isCreating;
+    private static int cachedAvatarRes = -1;
+    private TextView backupButton;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -44,7 +46,13 @@ public class UnlockActivity extends Activity {
         getWindow().setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE,
                 android.view.WindowManager.LayoutParams.FLAG_SECURE);
         isCreating = !VaultStore.exists(this);
+        if (savedInstanceState != null) autoPrompted = savedInstanceState.getBoolean("autoPrompted", false);
         buildUi();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putBoolean("autoPrompted", autoPrompted);
     }
 
     @Override
@@ -90,7 +98,7 @@ public class UnlockActivity extends Activity {
         scroll.setFillViewport(true);
 
         LinearLayout root = Ui.column(this);
-        root.setPadding(Ui.dp(this, 24), Ui.dp(this, 48),
+        root.setPadding(Ui.dp(this, 24), Ui.dp(this, 24),
                         Ui.dp(this, 24), Ui.dp(this, 24));
         root.setGravity(Gravity.CENTER_HORIZONTAL);
         scroll.addView(root, new ViewGroup.LayoutParams(
@@ -101,8 +109,11 @@ public class UnlockActivity extends Activity {
         android.widget.ImageView avatar = new android.widget.ImageView(this);
         // 用 getIdentifier 而不是 R.drawable.avatar：
         // 构建脚本是先编译 Java 再处理资源，R 类那会儿还没生成。
-        int avatarRes = getResources().getIdentifier(
-                "avatar", "drawable", getPackageName());
+        if (cachedAvatarRes < 0) {
+            cachedAvatarRes = getResources().getIdentifier("avatar", "drawable", getPackageName());
+        }
+        int avatarRes = cachedAvatarRes;
+        avatar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         if (avatarRes != 0) {
             avatar.setImageResource(avatarRes);
         }
@@ -115,7 +126,7 @@ public class UnlockActivity extends Activity {
         iconLp.gravity = Gravity.CENTER_HORIZONTAL;
         root.addView(avatar, iconLp);
 
-        TextView title = Ui.text(this, "可密", 30f, Ui.TEXT);
+        TextView title = Ui.labelOnBg(this, "可密", 30f);
         title.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -137,13 +148,13 @@ public class UnlockActivity extends Activity {
         card.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        card.addView(Ui.label(this, "主密码"));
+        card.addView(Ui.labelInCard(this, "主密码"));
         EditText[] pwOut = new EditText[1];
         card.addView(Ui.passwordRow(this, "输入主密码", pwOut));
         pwInput = pwOut[0];
 
         if (isCreating) {
-            card.addView(Ui.label(this, "再输一次"));
+            card.addView(Ui.labelInCard(this, "再输一次"));
             EditText[] cfOut = new EditText[1];
             card.addView(Ui.passwordRow(this, "重复输入，确认没打错", cfOut));
             pwConfirm = cfOut[0];
@@ -158,6 +169,20 @@ public class UnlockActivity extends Activity {
             strengthView = Ui.text(this, "", 12f, Ui.TEXT_DIM);
             strengthView.setPadding(0, Ui.dp(this, 8), 0, 0);
             card.addView(strengthView);
+            android.text.TextWatcher confirmWatcher = new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                    if (strengthView == null) return;
+                    String a1 = pwInput.getText().toString();
+                    String a2 = pwConfirm == null ? "" : pwConfirm.getText().toString();
+                    if (!a2.isEmpty()) {
+                        strengthView.setText(a1.equals(a2) ? "两次输入一致 ✓" : "两次输入不一样，再对一下");
+                        strengthView.setTextColor(a1.equals(a2) ? Ui.OK : Ui.DANGER);
+                    } else updateStrength(a1);
+                }
+                @Override public void afterTextChanged(android.text.Editable s) {}
+            };
+            pwConfirm.addTextChangedListener(confirmWatcher);
             pwInput.addTextChangedListener(new android.text.TextWatcher() {
                 @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
                 @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
@@ -168,9 +193,9 @@ public class UnlockActivity extends Activity {
         }
 
         // 输入法上的「完成」键直接当按钮用，省得输完还得放下键盘去点
-        pwInput.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        pwInput.setImeOptions(isCreating ? EditorInfo.IME_ACTION_NEXT : EditorInfo.IME_ACTION_DONE);
         pwInput.setOnEditorActionListener((v, actionId, event) -> {
-            if (actionId != EditorInfo.IME_ACTION_DONE) return false;
+            if (actionId != EditorInfo.IME_ACTION_DONE && actionId != EditorInfo.IME_ACTION_NEXT) return false;
             if (isCreating && pwConfirm != null) {
                 pwConfirm.requestFocus();
             } else {
@@ -190,10 +215,32 @@ public class UnlockActivity extends Activity {
         root.addView(card);
 
         // 错误提示
-        errorView = Ui.text(this, "", 13f, Ui.DANGER);
-        errorView.setPadding(Ui.dp(this, 4), Ui.dp(this, 12), 0, 0);
+        errorView = Ui.text(this, "", 13f, Color.WHITE);
+        errorView.setTypeface(errorView.getTypeface(), android.graphics.Typeface.BOLD);
+        errorView.setBackground(Ui.roundRect(0xCC6B0C0C, 10, this));
+        errorView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        errorView.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
         errorView.setVisibility(View.GONE);
         root.addView(errorView);
+        backupButton = Ui.secondaryButton(this, "用上次备份恢复");
+        backupButton.setVisibility(View.GONE);
+        backupButton.setOnClickListener(v -> recoverFromBackup());
+        LinearLayout.LayoutParams bakLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bakLp.topMargin = Ui.dp(this, 12);
+        root.addView(backupButton, bakLp);
+        // X22：没有可用指纹时自动聚焦
+        boolean bioReady = !isCreating
+                && com.kemi.vault.crypto.BiometricVault.isSupported(this)
+                && com.kemi.vault.crypto.BiometricVault.isEnabled(this);
+        if (!bioReady) {
+            pwInput.requestFocus();
+            pwInput.postDelayed(() -> {
+                android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager)
+                        getSystemService(INPUT_METHOD_SERVICE);
+                if (imm != null) imm.showSoftInput(pwInput, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            }, 300);
+        }
 
         root.addView(Ui.spacer(this, 20));
 
@@ -218,7 +265,7 @@ public class UnlockActivity extends Activity {
             fingerprintButton = Ui.text(this, bioLabel(), 15f,
                     com.kemi.vault.ui.Ui.TEXT_ON_BG);
             fingerprintButton.setGravity(Gravity.CENTER);
-            fingerprintButton.setPadding(0, Ui.dp(this, 22), 0, Ui.dp(this, 6));
+            fingerprintButton.setPadding(0, Ui.dp(this, 22), 0, Ui.dp(this, 6)); fingerprintButton.setMinHeight(Ui.dp(this,48)); Ui.asButton(fingerprintButton, bioLabel());
             Ui.pressable(fingerprintButton);
             fingerprintButton.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -265,7 +312,7 @@ public class UnlockActivity extends Activity {
         int color;
         if (score < 30) { label = "弱"; color = Ui.DANGER; }
         else if (score < 60) { label = "一般"; color = Ui.WARN; }
-        else if (score < 80) { label = "够用"; color = 0xFF3E9EFF; }
+        else if (score < 80) { label = "够用"; color = Ui.LINK; }
         else { label = "强"; color = Ui.OK; }
         strengthView.setText("强度：" + label + "  " + score + "/100");
         strengthView.setTextColor(color);
@@ -297,14 +344,22 @@ public class UnlockActivity extends Activity {
             String confirm = pwConfirm.getText().toString();
             if (!pw.equals(confirm)) {
                 showError("两次输入不一样，再对一下");
+                pwConfirm.setError("和上面不一样");
+                pwConfirm.requestFocus();
+                return;
+            }
+            int score = com.kemi.vault.crypto.PasswordGenerator.strength(pw);
+            if (score < 30) {
+                Ui.showSecure(new android.app.AlertDialog.Builder(this, Ui.dialogTheme(this))
+                    .setTitle("这个主密码很容易被猜到")
+                    .setMessage("主密码是整个库唯一的钥匙。建议换一个更长的，或者用几个词拼成的短语。确定还用这个？")
+                    .setNegativeButton("换一个", null)
+                    .setPositiveButton("确定用", (d, w) -> createVault(pw.toCharArray()))
+                    .create());
                 return;
             }
             createVault(pw.toCharArray());
         } else {
-            if (pw.length() < 8) {
-                showError("主密码至少 8 位");
-                return;
-            }
             openVault(pw.toCharArray());
         }
     }
@@ -312,7 +367,7 @@ public class UnlockActivity extends Activity {
     private void createVault(char[] pw) {
         // PBKDF2 31 万次在主线程跑会卡 0.5~1 秒，和 openVault 一样走后台线程
         actionButton.setText("正在创建…");
-        actionButton.setEnabled(false);
+        actionButton.setEnabled(false); actionButton.setAlpha(0.45f); if (fingerprintButton != null) fingerprintButton.setEnabled(false);
 
         new Thread(() -> {
             Exception err = null;
@@ -330,7 +385,7 @@ public class UnlockActivity extends Activity {
             final Exception finalErr = err;
             runOnUiThread(() -> {
                 actionButton.setText("创建保险库");
-                actionButton.setEnabled(true);
+                actionButton.setEnabled(true); actionButton.setAlpha(1f); if (fingerprintButton != null) fingerprintButton.setEnabled(true);
                 if (finalErr == null) {
                     // 创建库这里**不再自动托管给指纹**。
                     // 原因：托管必须先过指纹认证（密钥要求），
@@ -338,7 +393,7 @@ public class UnlockActivity extends Activity {
                     // 需要的话去 设置 → 安全 → 指纹解锁 里开，那边有完整说明。
                     goToMain();
                 } else {
-                    showError("创建失败：" + finalErr.getMessage());
+                    showError("创建失败，存储空间可能不够，腾点地方再试。");
                 }
             });
         }).start();
@@ -346,7 +401,7 @@ public class UnlockActivity extends Activity {
 
     private void openVault(char[] pw) {
         actionButton.setText("正在解锁…");
-        actionButton.setEnabled(false);
+        actionButton.setEnabled(false); actionButton.setAlpha(0.45f); if (fingerprintButton != null) fingerprintButton.setEnabled(false);
 
         new Thread(() -> {
             Exception err = null;
@@ -370,6 +425,7 @@ public class UnlockActivity extends Activity {
                     if (bak == null) throw parseErr;
                     v = Vault.open(bak, pw);
                     recovered = true;
+                    try { VaultStore.write(UnlockActivity.this, v.toFileBytes(), true); } catch (Exception ignored) {}
                 }
                 App.get().setVault(v);
             } catch (Vault.WrongPasswordException e) {
@@ -384,7 +440,7 @@ public class UnlockActivity extends Activity {
             final boolean finalRecovered = recovered;
             runOnUiThread(() -> {
                 actionButton.setText("解锁");
-                actionButton.setEnabled(true);
+                actionButton.setEnabled(true); actionButton.setAlpha(1f); if (fingerprintButton != null) fingerprintButton.setEnabled(true);
                 if (finalErr == null) {
                     Prefs.resetUnlockFails(UnlockActivity.this);
                     if (finalRecovered) {
@@ -400,8 +456,11 @@ public class UnlockActivity extends Activity {
                             ? "主密码不对。连错太多次，等 " + left + " 秒再试"
                             : "主密码不对");
                     pwInput.setText("");
+                    if (Prefs.getUnlockFailCount(UnlockActivity.this) >= 3 && backupButton != null) {
+                        backupButton.setVisibility(View.VISIBLE);
+                    }
                 } else {
-                    showError("打不开：" + finalErr.getMessage());
+                    showError("打不开，库文件可能损坏。连错几次后会出现「用上次备份恢复」。"); if (backupButton != null) backupButton.setVisibility(View.VISIBLE);
                 }
             });
         }).start();
@@ -451,10 +510,40 @@ public class UnlockActivity extends Activity {
 
                     @Override
                     public void onFailed(String reason) {
-                        if (reason != null && reason.contains("取消")) return;
-                        showError(reason == null ? "指纹验证没通过" : reason);
+                        if (reason != null && (reason.contains("取消") || reason.toLowerCase().contains("cancel"))) return;
+                        showError("没认出来，再试一次，或者输主密码解锁。");
                     }
                 });
+    }
+
+    /** S4：手动用 .bak 恢复（输备份当时的密码），恢复后写回正式库且保住 .bak */
+    private void recoverFromBackup() {
+        String pw = pwInput.getText().toString();
+        if (pw.isEmpty()) { showError("先输入备份当时的主密码，再点恢复"); return; }
+        actionButton.setEnabled(false);
+        new Thread(() -> {
+            Exception err = null;
+            try {
+                byte[] bak = VaultStore.readBackup(this);
+                if (bak == null) throw new Exception("no-bak");
+                Vault v = Vault.open(bak, pw.toCharArray());
+                VaultStore.write(this, v.toFileBytes(), true);
+                App.get().setVault(v);
+            } catch (Exception e) { err = e; }
+            final Exception fe = err;
+            runOnUiThread(() -> {
+                actionButton.setEnabled(true);
+                if (fe == null) {
+                    Prefs.resetUnlockFails(this);
+                    android.widget.Toast.makeText(this, "已用上次备份恢复，这是上一版的数据", android.widget.Toast.LENGTH_LONG).show();
+                    goToMain();
+                } else if (fe instanceof Vault.WrongPasswordException) {
+                    showError("备份也打不开：密码不对，或者备份是改密之前的旧密码。");
+                } else {
+                    showError("没有可用的备份，或者备份也损坏了。");
+                }
+            });
+        }).start();
     }
 
     private void showError(String msg) {

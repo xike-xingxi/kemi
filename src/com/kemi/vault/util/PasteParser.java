@@ -720,7 +720,7 @@ public final class PasteParser {
      * 中文版可能是：
      *     名称,网址,用户名,密码,备注
      *
-     * 返回每条一行 [title, url, username, password, note]。
+     * 返回每条一行 [title, url, username, password, note, totp]（F15：含 Bitwarden login_totp 列）。
      */
     public static List<String[]> parseCsv(String raw) {
         List<String[]> out = new ArrayList<>();
@@ -740,7 +740,8 @@ public final class PasteParser {
                 else if (h.equals("url") || h.equals("网址") || h.equals("网站") || h.equals("login_uri")) col.put("url", i);
                 else if (h.equals("username") || h.equals("用户名") || h.equals("账号") || h.equals("login_username")) col.put("user", i);
                 else if (h.equals("password") || h.equals("密码") || h.equals("login_password")) col.put("pass", i);
-                else if (h.equals("note") || h.equals("notes") || h.equals("备注")) col.put("note", i);
+                else if (h.equals("note") || h.equals("notes") || h.equals("备注") || h.equals("field_notes")) col.put("note", i);
+                else if (h.equals("login_totp") || h.equals("totp") || h.equals("动态验证码")) col.put("totp", i);
             }
             // 认出表头了才跳过第一行
             if (col.size() >= 2) start = 1;
@@ -761,17 +762,24 @@ public final class PasteParser {
             String title = get(row, col.get("title"));
             String url = get(row, col.get("url"));
             String user = get(row, col.get("user"));
-            String pass = get(row, col.get("pass"));
+            String pass = getRaw(row, col.get("pass")); // F15：密码首尾空格不 trim
             String note = get(row, col.get("note"));
+            String totp = get(row, col.get("totp"));
             // 全空的跳过
             if (title.isEmpty() && url.isEmpty() && user.isEmpty() && pass.isEmpty()) continue;
             // 没名字的话用域名顶
             if (title.isEmpty() && !url.isEmpty()) {
                 title = DomainUtil.rootDomain(url);
             }
-            out.add(new String[]{title, url, user, pass, note});
+            out.add(new String[]{title, url, user, pass, note, totp});
         }
         return out;
+    }
+
+    private static String getRaw(List<String> row, Integer idx) {
+        if (idx == null || idx < 0 || idx >= row.size()) return "";
+        String v = row.get(idx);
+        return v == null ? "" : v;
     }
 
     private static String get(List<String> row, Integer idx) {

@@ -28,10 +28,11 @@ public final class Crypto {
 
     /**
      * PBKDF2 迭代次数。
-     * 310000 是 OWASP 对 PBKDF2-HMAC-SHA256 给出的可接受下限，
-     * 在手机上手感大约 0.5~1 秒，既够结实又不至于让人等得不耐烦。
+     * 600000 是 OWASP 现行对 PBKDF2-HMAC-SHA256 的建议值（S10）。
+     * 新库直接用；存量库改主密码时经 max(现存, DEFAULT) 自动升上来。
+     * 解锁耗时约翻倍（1 秒量级），换导出文件外泄时的爆破成本翻倍。
      */
-    public static final int DEFAULT_ITERATIONS = 310_000;
+    public static final int DEFAULT_ITERATIONS = 600_000;
 
     /** 迭代次数的合法范围，防止读到被篡改成 1 的库文件 */
     public static final int MIN_ITERATIONS = 100_000;

@@ -38,3 +38,9 @@ Thumbs.db
 *.orig
 *.rej
 *.log
+
+# 加密库备份绝不进公开仓
+*.kemivault
+*.tmp
+local.properties
+*.hprof

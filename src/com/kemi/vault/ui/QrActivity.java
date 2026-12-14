@@ -24,7 +24,7 @@ import com.kemi.vault.transfer.QrPayload;
  *
  * 走的是「一条一条传」的路子。整库传还是走导出的加密文件。
  */
-public class QrActivity extends Activity {
+public class QrActivity extends BaseActivity {
 
     public static final String EXTRA_ENTRY_ID = "entryId";
 
@@ -74,7 +74,7 @@ public class QrActivity extends Activity {
         // 顶栏：固定在滚动区外面，标题居中
         TextView back = Ui.text(this, "‹ 返回", 15f, Ui.TEXT_ON_BG_DIM);
         back.setTypeface(back.getTypeface(), android.graphics.Typeface.BOLD);
-        back.setPadding(0, Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
+        back.setPadding(0, Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14)); Ui.asButton(back, "返回");
         Ui.pressable(back);
         back.setOnClickListener(x -> finish());
         View top = Ui.topBar(this, back, "传一条", null);
@@ -84,12 +84,12 @@ public class QrActivity extends Activity {
 
         // 标题
         String title = e.title.isEmpty() ? "这条记录" : e.title;
-        TextView t = Ui.text(this, title, 19f, Ui.TEXT);
+        TextView t = Ui.labelOnBg(this, title, 20f); t.setSingleLine(true); t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         root.addView(t);
 
         String sub = !e.username.isEmpty() ? e.username : e.email;
         if (!sub.isEmpty()) {
-            TextView st = Ui.text(this, sub, 13f, Ui.TEXT_DIM);
+            TextView st = Ui.text(this, sub, 13f, Ui.TEXT_ON_BG_DIM); st.setSingleLine(true); st.setEllipsize(android.text.TextUtils.TruncateAt.END);
             st.setPadding(0, Ui.dp(this, 4), 0, 0);
             root.addView(st);
         }
@@ -108,10 +108,15 @@ public class QrActivity extends Activity {
         ImageView iv = new ImageView(this);
         try {
             boolean[][] modules = QrEncoder.encode(payload);
-            int sizePx = Ui.dp(this, QR_SIZE_DP);
+            // U11：小屏/分屏不溢出
+            int screenWdp = (int) (getResources().getDisplayMetrics().widthPixels
+                    / getResources().getDisplayMetrics().density);
+            int qrDp = Math.min(QR_SIZE_DP, Math.max(160, screenWdp - 64));
+            int sizePx = Ui.dp(this, qrDp);
             Bitmap bmp = renderQr(modules, sizePx);
             iv.setImageBitmap(bmp);
-            int dim = Ui.dp(this, QR_SIZE_DP);
+            int dim = sizePx;
+            iv.setContentDescription("「" + title + "」的二维码");
             qrCard.addView(iv, new LinearLayout.LayoutParams(dim, dim));
         } catch (Exception ex) {
             // 内容太长放不进二维码
@@ -121,7 +126,7 @@ public class QrActivity extends Activity {
             qrCard.addView(err);
         }
 
-        int qrCardWidth = Ui.dp(this, QR_SIZE_DP + 28);
+        int qrCardWidth = ViewGroup.LayoutParams.WRAP_CONTENT;
         LinearLayout.LayoutParams qcLp = new LinearLayout.LayoutParams(
                 qrCardWidth, ViewGroup.LayoutParams.WRAP_CONTENT);
         qcLp.gravity = Gravity.CENTER_HORIZONTAL;
@@ -130,17 +135,18 @@ public class QrActivity extends Activity {
         root.addView(Ui.spacer(this, 16));
 
         TextView hint = Ui.text(this,
-            "在新设备上用任意扫码工具扫这个码，把扫到的文字复制下来，\n"
-            + "再打开可密主页点「导入」，粘贴进去就能收到。\n"
-            + "也可以点下面的按钮把内容复制成文字，直接发给新设备粘贴导入。",
-            12.5f, Ui.TEXT_DIM);
+            "1. 在新设备上用任意扫码工具扫这个码\n"
+            + "2. 把扫到的文字复制下来\n"
+            + "3. 打开可密主页点「导入」，粘贴进去\n"
+            + "不要通过聊天软件发送这段文字——里面是明文密码。",
+            13f, Ui.TEXT_ON_BG_DIM);
         hint.setGravity(Gravity.CENTER);
         hint.setLineSpacing(0, 1.35f);
         root.addView(hint);
 
         root.addView(Ui.spacer(this, 12));
 
-        TextView copyText = Ui.secondaryButton(this, "复制这条的内容（文字）");
+        TextView copyText = Ui.secondaryButton(this, "复制文字（粘到新设备导入）");
         Ui.pressable(copyText);
         copyText.setOnClickListener(x -> {
             // 走 ClipboardUtil：这份内容含明文密码，到期自动清
@@ -156,7 +162,7 @@ public class QrActivity extends Activity {
 
         // 明示内容里有什么
         LinearLayout infoCard = Ui.card(this);
-        infoCard.addView(Ui.label(this, "这个码里装了什么"));
+        infoCard.addView(Ui.labelInCard(this, "这个码里装了什么"));
         StringBuilder sb = new StringBuilder();
         if (!e.username.isEmpty()) sb.append("· 账号\n");
         if (!e.email.isEmpty()) sb.append("· 邮箱\n");
@@ -180,7 +186,9 @@ public class QrActivity extends Activity {
         warn.setLineSpacing(0, 1.35f);
         infoCard.addView(warn);
 
-        root.addView(infoCard);
+        LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        root.addView(infoCard, infoLp);
 
         LinearLayout outer = Ui.pinnedTop(this, top, scroll);
         outer.setBackground(com.kemi.vault.ui.Wallpaper.create(this,
@@ -193,7 +201,7 @@ public class QrActivity extends Activity {
     /** 把模块矩阵画成位图。每个模块用整数像素，画出来边缘才不会糊。 */
     private Bitmap renderQr(boolean[][] modules, int sizePx) {
         int n = modules.length;
-        // 留 2 个模块的静默区（规范要求至少 4，这里凑整后够看）
+        // 静默区 4 个模块（total=n+8，两边各 4）
         int total = n + 8;
         int scale = Math.max(1, sizePx / total);
         int dim = total * scale;

@@ -28,12 +28,14 @@ import java.util.Locale;
 import java.util.Map;
 
 /** 条目详情：看、复制、改。TOTP 会自己跳秒。 */
-public class DetailActivity extends Activity {
+public class DetailActivity extends BaseActivity {
 
     private String entryId;
     private Entry entry;
     private TextView totpCodeView;
     private TextView totpTimerView;
+    private View totpBar;
+    private String lastTotpCode = "";
     private Handler handler;
     private boolean running;
     private boolean pwShown = false;
@@ -131,63 +133,92 @@ public class DetailActivity extends Activity {
         // 顶栏：固定在滚动区外面，标题居中
         TextView back = Ui.text(this, "‹ 返回", 15f, Ui.TEXT_ON_BG_DIM);
         back.setTypeface(back.getTypeface(), android.graphics.Typeface.BOLD);
-        back.setPadding(0, Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
+        back.setPadding(0, Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14)); Ui.asButton(back, "返回");
         Ui.pressable(back);
         back.setOnClickListener(v -> finish());
 
         TextView edit = Ui.text(this, "编辑", 15f, Ui.TEXT_ON_BG);
         edit.setTypeface(edit.getTypeface(), android.graphics.Typeface.BOLD);
-        edit.setPadding(Ui.dp(this, 16), Ui.dp(this, 8), 0, Ui.dp(this, 8));
+        edit.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), 0, Ui.dp(this, 14)); Ui.asButton(edit, "编辑这条");
         Ui.pressable(edit);
         edit.setOnClickListener(v -> {
             Intent i = new Intent(this, EditActivity.class);
             i.putExtra("entryId", entry.id);
             startActivity(i);
         });
-        View titleBar = Ui.topBar(this, back, entry.title, edit);
+        String typeName0 = com.kemi.vault.data.FieldStore.displayName(this,
+                com.kemi.vault.data.FieldStore.idOfType(this, entry.type));
+        // U08：顶栏不再重复条目名，放分类名；大标题保留
+        View titleBar = Ui.topBar(this, back, typeName0, edit);
         titleBar.setPadding(pad, Ui.dp(this, 16), pad, Ui.dp(this, 8));
 
         root.addView(Ui.spacer(this, 6));
 
         // 标题
-        TextView title = Ui.text(this, entry.title.isEmpty() ? "(未命名)" : entry.title, 26f, Ui.TEXT);
+        TextView title = Ui.labelOnBg(this, entry.title.isEmpty() ? "(未命名)" : entry.title, 26f);
         root.addView(title);
 
         // 直接显示字段名（用户自己起的名字，包括新建的 API 之类）
         String typeName = com.kemi.vault.data.FieldStore.displayName(this,
                 com.kemi.vault.data.FieldStore.idOfType(this, entry.type));
-        TextView typeTv = Ui.text(this, typeName, 12f, Ui.TEXT_DIM);
+        TextView typeTv = Ui.text(this, typeName, 12f, Ui.TEXT_ON_BG_DIM);
         typeTv.setPadding(0, Ui.dp(this, 4), 0, 0);
         root.addView(typeTv);
 
         root.addView(Ui.spacer(this, 18));
+        if (entry.username.isEmpty() && entry.email.isEmpty() && entry.password.isEmpty()
+                && entry.urls.isEmpty() && (entry.totpSecret == null || entry.totpSecret.isEmpty())) {
+            LinearLayout hint = Ui.card(this);
+            hint.addView(Ui.text(this, "这条还没填账号密码，点右上「编辑」补上。", 14f, Ui.TEXT_DIM));
+            root.addView(hint);
+            root.addView(Ui.spacer(this, 10));
+        }
 
         // 网址
         if (!entry.urls.isEmpty()) {
             LinearLayout card = Ui.card(this);
-            card.addView(Ui.label(this, entry.urls.size() > 1 ? "网址（" + entry.urls.size() + " 个）" : "网址"));
+            card.addView(Ui.labelInCard(this, entry.urls.size() > 1 ? "网址（" + entry.urls.size() + " 个）" : "网址"));
             for (String u : entry.urls) {
-                // 原来是浅蓝 #8FB4FF，压在浅色气泡上只有 1.27:1，等于看不见。
-                // 换成深蓝，同一位置 7:1 以上
+                LinearLayout urlRow = Ui.row(this);
                 TextView l = Ui.text(this, u, 14f, Ui.LINK);
                 l.setPadding(0, Ui.dp(this, 3), 0, Ui.dp(this, 3));
+                l.setMaxLines(2);
+                l.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 Ui.pressable(l);
                 l.setOnClickListener(v -> copy(u, "网址"));
-                card.addView(l);
+                Ui.asButton(l, "复制网址 " + u);
+                urlRow.addView(l, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                TextView open = Ui.pill(this, "打开", Ui.ACCENT, 0x1A000000);
+                open.setOnClickListener(v -> {
+                    try {
+                        String url = u.contains("://") ? u : "https://" + u;
+                        startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)));
+                    } catch (Exception ex) {
+                        Toast.makeText(this, "打不开这个网址，已帮你复制", Toast.LENGTH_LONG).show();
+                        copy(u, "网址");
+                    }
+                });
+                urlRow.addView(open);
+                card.addView(urlRow);
             }
+            card.addView(Ui.text(this, "点网址复制，点「打开」去浏览器", 12f, Ui.TEXT_DIM));
             root.addView(card);
             root.addView(Ui.spacer(this, 10));
         }
 
-        // 账号
-        if (!entry.username.isEmpty()) {
-            addFieldCard(root, "账号", entry.username, false);
-        }
-        if (!entry.email.isEmpty()) {
-            addFieldCard(root, "邮箱", entry.email, false);
-        }
-        if (!entry.phone.isEmpty()) {
-            addFieldCard(root, "手机号", entry.phone, false);
+        // 账号类合并一张卡（U09）
+        if (!entry.username.isEmpty() || !entry.email.isEmpty() || !entry.phone.isEmpty()) {
+            LinearLayout card = Ui.card(this);
+            boolean firstRow = true;
+            String[][] acct = {{"账号", entry.username}, {"邮箱", entry.email}, {"手机号", entry.phone}};
+            for (String[] a : acct) {
+                if (a[1] == null || a[1].isEmpty()) continue;
+                if (!firstRow) card.addView(Ui.divider(this));
+                firstRow = false;
+                addAccountRow(card, a[0], a[1], false);
+            }
+            root.addView(card);
+            root.addView(Ui.spacer(this, 10));
         }
 
         // 密码
@@ -200,12 +231,14 @@ public class DetailActivity extends Activity {
             head.addView(Ui.flexible(this));
 
             pwToggle = Ui.text(this, "显示", 14f, Ui.ACCENT);
-            pwToggle.setPadding(Ui.dp(this, 10), Ui.dp(this, 4), 0, Ui.dp(this, 4));
+            pwToggle.setPadding(Ui.dp(this, 10), Ui.dp(this, 4), 0, Ui.dp(this, 4)); pwToggle.setMinHeight(Ui.dp(this,48)); pwToggle.setMinWidth(Ui.dp(this,56)); pwToggle.setGravity(Gravity.CENTER); Ui.asButton(pwToggle, "显示密码");
             Ui.pressable(pwToggle);
             pwToggle.setOnClickListener(v -> {
                 pwShown = !pwShown;
                 renderPassword();
                 pwToggle.setText(pwShown ? "隐藏" : "显示");
+                pwToggle.setContentDescription(pwShown ? "隐藏密码" : "显示密码");
+                pwToggle.announceForAccessibility(pwShown ? "密码已显示" : "密码已隐藏");
             });
             head.addView(pwToggle);
             card.addView(head);
@@ -229,7 +262,7 @@ public class DetailActivity extends Activity {
         // TOTP
         if (entry.totpSecret != null && !entry.totpSecret.isEmpty()) {
             LinearLayout card = Ui.card(this);
-            card.addView(Ui.label(this, "动态验证码"));
+            card.addView(Ui.labelInCard(this, "动态验证码"));
 
             LinearLayout codeRow = Ui.row(this);
             totpCodeView = Ui.text(this, "------", 32f, Ui.TEXT);
@@ -240,18 +273,21 @@ public class DetailActivity extends Activity {
             totpTimerView = Ui.text(this, "", 13f, Ui.TEXT_DIM);
             codeRow.addView(totpTimerView);
             card.addView(codeRow);
+            totpBar = new View(this);
+            totpBar.setBackground(Ui.roundRect(Ui.ACCENT, 2, this));
+            LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 4));
+            barLp.topMargin = Ui.dp(this, 6);
+            card.addView(totpBar, barLp);
+            totpCodeView.setOnClickListener(v -> copyTotpNow());
+            Ui.asButton(totpCodeView, "动态验证码，点按复制");
 
             TextView copyTotp = Ui.surfaceButton(this, "复制验证码");
             LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             cLp.topMargin = Ui.dp(this, 10);
             Ui.pressable(copyTotp);
-            copyTotp.setOnClickListener(v -> {
-                if (totpCodeView == null) return;
-                String c = totpCodeView.getText().toString().replace(" ", "");
-                if (c.contains("-")) return;
-                copy(c, "验证码");
-            });
+            copyTotp.setOnClickListener(v -> copyTotpNow());
             card.addView(copyTotp, cLp);
 
             root.addView(card);
@@ -261,7 +297,7 @@ public class DetailActivity extends Activity {
         // 备注
         if (entry.notes != null && !entry.notes.isEmpty()) {
             LinearLayout card = Ui.card(this);
-            card.addView(Ui.label(this, "备注"));
+            card.addView(Ui.labelInCard(this, "备注"));
             TextView n = Ui.text(this, entry.notes, 14f, Ui.TEXT);
             n.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
             n.setLineSpacing(0, 1.3f);
@@ -283,7 +319,7 @@ public class DetailActivity extends Activity {
         // 自定义字段（QQ / 微信已经在上面单独显示，这里跳过）
         if (hasPlainCustom()) {
             LinearLayout card = Ui.card(this);
-            card.addView(Ui.label(this, "自定义字段"));
+            card.addView(Ui.labelInCard(this, "自定义字段"));
             for (Map.Entry<String, String> e : entry.custom.entrySet()) {
                 if (KEY_QQ.equals(e.getKey()) || KEY_WECHAT.equals(e.getKey())) continue;
                 LinearLayout row = Ui.row(this);
@@ -296,14 +332,21 @@ public class DetailActivity extends Activity {
                 boolean launchable = isLaunchable(key, val0);
 
                 TextView val = Ui.text(this, val0, 14f, Ui.TEXT);
+                val.setSingleLine(true);
+                val.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                val.setGravity(Gravity.END);
                 Ui.pressable(val);
                 val.setOnClickListener(v -> copy(val0, key));
-                row.addView(val);
+                Ui.asButton(val, "复制" + key);
+                row.addView(val, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                TextView cp = Ui.pill(this, "复制", Ui.ACCENT, 0x1A000000);
+                cp.setOnClickListener(v -> copy(val0, key));
+                row.addView(cp);
 
                 // QQ / 微信：多给一个「打开」按钮，省得自己去翻手机
                 if (launchable) {
-                    TextView open = Ui.text(this, "打开", 12f, Ui.ACCENT);
-                    open.setPadding(Ui.dp(this, 9), Ui.dp(this, 5), Ui.dp(this, 9), Ui.dp(this, 5));
+                    TextView open = Ui.text(this, "打开", 13f, Ui.ACCENT);
+                    open.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); open.setMinHeight(Ui.dp(this,48)); open.setMinWidth(Ui.dp(this,48)); open.setGravity(Gravity.CENTER); Ui.asButton(open, "打开");
                     open.setBackground(Ui.roundRectStroke(0x1FFFFFFF, 8, 0x40FFFFFF, 1, this));
                     Ui.pressable(open);
                     open.setOnClickListener(v -> launchApp(key, val0));
@@ -323,7 +366,7 @@ public class DetailActivity extends Activity {
         // 密码历史
         if (!entry.history.isEmpty()) {
             LinearLayout card = Ui.card(this);
-            card.addView(Ui.label(this, "密码历史（" + entry.history.size() + " 条）"));
+            card.addView(Ui.labelInCard(this, "密码历史（" + entry.history.size() + " 条）"));
             SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault());
             for (Entry.PasswordHistory h : entry.history) {
                 LinearLayout row = Ui.row(this);
@@ -345,10 +388,32 @@ public class DetailActivity extends Activity {
                     shown[0] = false;
                     show.setText("••••••");
                 });
+                show.setMinHeight(Ui.dp(this,48));
+                Ui.asButton(show, "显示或隐藏旧密码");
                 row.addView(show);
+                TextView hcp = Ui.pill(this, "复制", Ui.ACCENT, 0x1A000000);
+                hcp.setOnClickListener(v -> copy(oldPw, "旧密码"));
+                row.addView(hcp);
+                TextView restore = Ui.pill(this, "恢复", Ui.ACCENT, 0x1A000000);
+                restore.setOnClickListener(v -> confirmRestoreHistory(oldPw));
+                row.addView(restore);
                 row.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
                 card.addView(row);
             }
+            TextView clearHist = Ui.pill(this, "清空历史", Ui.DANGER, 0x1A000000);
+            clearHist.setOnClickListener(v -> {
+                android.app.AlertDialog d = Ui.showSecure(new android.app.AlertDialog.Builder(this, Ui.dialogTheme(this))
+                    .setTitle("清空密码历史？")
+                    .setMessage("旧密码记录会全部删掉，找不回来。当前密码不受影响。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("清空", (dd, w) -> {
+                        entry.history.clear();
+                        saveEntry("历史已清空");
+                    }).create());
+                android.widget.Button pos = d.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
+                if (pos != null) pos.setTextColor(Ui.DANGER);
+            });
+            card.addView(clearHist);
             root.addView(card);
         }
 
@@ -373,8 +438,7 @@ public class DetailActivity extends Activity {
             // 这行在气泡外面，直接压在渐变背景上。
             // 原来用的深灰 (0xFF5C5C68) 压在深紫底色上等于看不见，
             // 换成背景专用的半透明白。
-            11f, Ui.TEXT_ON_BG_DIM);
-        meta.setAlpha(0.62f);
+            12f, Ui.TEXT_ON_BG_DIM);
         meta.setPadding(Ui.dp(this, 4), Ui.dp(this, 16), 0, 0);
         root.addView(meta);
 
@@ -390,7 +454,7 @@ public class DetailActivity extends Activity {
         if (pwValueView != null) {
             pwValueView.setText(pwShown
                 ? entry.password
-                : repeat("•", Math.min(entry.password.length(), 24)));
+                : repeat("•", 12)); // X21 固定圆点不泄露长度
         }
     }
 
@@ -460,13 +524,18 @@ public class DetailActivity extends Activity {
         v.setPadding(0, Ui.dp(this, 2), 0, 0);
         Ui.pressable(v);
         v.setOnClickListener(x -> copy(value, label));
+        v.setSingleLine(true);
+        v.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        Ui.asButton(v, "复制" + label);
         box.addView(v);
-        row.addView(box);
-        row.addView(Ui.flexible(this));
+        row.addView(box, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView cp = Ui.pill(this, "复制", Ui.ACCENT, 0x1A000000);
+        cp.setOnClickListener(x -> copy(value, label));
+        row.addView(cp);
 
         if (launchable && isLaunchable(label, value)) {
-            TextView open = Ui.text(this, "打开", 12f, Ui.ACCENT);
-            open.setPadding(Ui.dp(this, 9), Ui.dp(this, 5), Ui.dp(this, 9), Ui.dp(this, 5));
+            TextView open = Ui.text(this, "打开", 13f, Ui.ACCENT);
+            open.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); open.setMinHeight(Ui.dp(this,48)); open.setMinWidth(Ui.dp(this,48)); open.setGravity(Gravity.CENTER); Ui.asButton(open, "打开");
             open.setBackground(Ui.roundRectStroke(0x1FFFFFFF, 8, 0x40FFFFFF, 1, this));
             Ui.pressable(open);
             open.setOnClickListener(x -> launchApp(label, value));
@@ -516,7 +585,7 @@ public class DetailActivity extends Activity {
             i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(i);
         } catch (Exception e) {
-            Toast.makeText(this, "打不开：" + e.getMessage(), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "打不开这个应用，账号已复制，手动打开粘贴吧", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -525,7 +594,7 @@ public class DetailActivity extends Activity {
         LinearLayout head = Ui.row(this);
         head.addView(Ui.text(this, label, 12f, Ui.TEXT_DIM));
         head.addView(Ui.flexible(this));
-        TextView cp = Ui.text(this, "复制", 12f, Ui.ACCENT);
+        TextView cp = Ui.text(this, "复制", 13f, Ui.ACCENT);
         cp.setPadding(Ui.dp(this, 10), Ui.dp(this, 4), 0, Ui.dp(this, 4));
         Ui.pressable(cp);
         cp.setOnClickListener(v -> copy(value, label));
@@ -549,11 +618,27 @@ public class DetailActivity extends Activity {
             // 用条目自己的算法/位数/周期（otpauth 导入的非默认参数靠这个生效）
             String code = Totp.generate(entry.totpSecret, System.currentTimeMillis(),
                     entry.totpDigits, entry.totpPeriod, entry.totpAlgo);
-            totpCodeView.setText(Totp.format(code));
+            if (!code.equals(lastTotpCode)) {
+                lastTotpCode = code;
+                totpCodeView.setText(Totp.format(code));
+            }
             int rem = Totp.secondsRemaining(entry.totpPeriod);
             if (totpTimerView != null) {
-                totpTimerView.setText(rem + " 秒后刷新");
+                String timerText = rem <= 5 ? rem + " 秒后刷新，快过期了" : rem + " 秒后刷新";
+                if (!timerText.equals(totpTimerView.getText().toString())) totpTimerView.setText(timerText);
                 totpTimerView.setTextColor(rem <= 5 ? Ui.WARN : Ui.TEXT_DIM);
+                totpTimerView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            }
+            totpCodeView.setContentDescription("动态验证码 " + Totp.format(code) + "，" + rem + " 秒后刷新，点按复制");
+            if (totpBar != null && totpBar.getParent() instanceof View) {
+                int parentW = ((View) totpBar.getParent()).getWidth();
+                if (parentW > 0) {
+                    float frac = entry.totpPeriod <= 0 ? 1f : rem / (float) entry.totpPeriod;
+                    LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) totpBar.getLayoutParams();
+                    lp.width = Math.max(Ui.dp(this, 8), (int) (parentW * frac));
+                    totpBar.setLayoutParams(lp);
+                    totpBar.setBackground(Ui.roundRect(rem <= 5 ? Ui.DANGER : Ui.ACCENT, 2, this));
+                }
             }
         } catch (Exception e) {
             totpCodeView.setText("密钥有误");
@@ -564,6 +649,36 @@ public class DetailActivity extends Activity {
         }
     }
 
+    private void copyTotpNow() {
+        if (totpCodeView == null) return;
+        String c = totpCodeView.getText().toString().replace(" ", "");
+        if (c.contains("-")) return;
+        int rem = Totp.secondsRemaining(entry.totpPeriod);
+        copy(c, "验证码");
+        if (rem <= 3) Toast.makeText(this, "这个码快刷新了，粘贴后核对一下", Toast.LENGTH_LONG).show();
+    }
+
+    private void confirmRestoreHistory(String oldPw) {
+        Ui.showSecure(new android.app.AlertDialog.Builder(this, Ui.dialogTheme(this))
+            .setTitle("恢复成这个旧密码？")
+            .setMessage("当前密码会进历史，不会丢。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("恢复", (d, w) -> {
+                entry.changePassword(oldPw);
+                saveEntry("已恢复旧密码");
+            }).create());
+    }
+
+    private void saveEntry(String okMsg) {
+        Vault v = App.get().getVault();
+        if (v == null) { Toast.makeText(this, "库已锁定，先解锁", Toast.LENGTH_SHORT).show(); return; }
+        v.save(entry);
+        com.kemi.vault.data.VaultSaver.saveAsync(this, v, new com.kemi.vault.data.VaultSaver.Done() {
+            @Override public void onSaved() { Toast.makeText(DetailActivity.this, okMsg, Toast.LENGTH_SHORT).show(); rebuild(); }
+            @Override public void onError(String msg) { Toast.makeText(DetailActivity.this, msg, Toast.LENGTH_LONG).show(); }
+        });
+    }
+
     private void copy(String text, String what) {
         if (text == null || text.isEmpty()) {
             Toast.makeText(this, "没有内容可复制", Toast.LENGTH_SHORT).show();
@@ -572,7 +687,7 @@ public class DetailActivity extends Activity {
         // 统一走 ClipboardUtil：到期时比对内容，还是这份才清
         // （以前这里无条件清，会误清用户后来复制的东西）
         com.kemi.vault.util.ClipboardUtil.copy(this, what, text);
-        Toast.makeText(this, what + "已复制", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "已复制「" + entry.title + "」的" + what, Toast.LENGTH_SHORT).show();
     }
 
     @Override

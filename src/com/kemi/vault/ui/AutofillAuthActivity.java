@@ -26,13 +26,14 @@ import com.kemi.vault.data.Vault;
  * 库锁着的时候不硬撑：提示先去解锁，本次填充取消。
  * （解锁页的成功路径是跳主页，没法把结果链回 autofill，所以不代劳。）
  */
-public class AutofillAuthActivity extends Activity {
+public class AutofillAuthActivity extends BaseActivity {
 
     public static final String EXTRA_ENTRY_ID = "entryId";
     public static final String EXTRA_USERNAME_ID = "usernameId";
     public static final String EXTRA_PASSWORD_ID = "passwordId";
     public static final String EXTRA_EMAIL_ID = "emailId";
     public static final String EXTRA_PHONE_ID = "phoneId";
+    public static final String EXTRA_TARGET = "target";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -48,7 +49,8 @@ public class AutofillAuthActivity extends Activity {
         final AutofillId phoneId = in.getParcelableExtra(EXTRA_PHONE_ID);
 
         Vault v = App.get().getVault();
-        if (v == null) {
+        // S2：离开超时到期按锁库处理
+        if (v == null || App.get().isReauthDue()) {
             Toast.makeText(this, "可密还锁着，先打开可密解锁再回来填",
                     Toast.LENGTH_LONG).show();
             finish();
@@ -64,9 +66,11 @@ public class AutofillAuthActivity extends Activity {
                 : (!e.email.isEmpty() ? e.email : e.phone);
         String msg = "把「" + (e.title.isEmpty() ? "未命名" : e.title) + "」"
                 + (who.isEmpty() ? "" : " / " + who)
-                + " 的账号密码填到当前页面？";
+                + " 的账号密码填到当前页面？"
+                + (in.getStringExtra(EXTRA_TARGET) == null ? ""
+                   : "\n\n目标：" + in.getStringExtra(EXTRA_TARGET) + "\n核对一下是不是你要填的地方。");
 
-        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+        Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
                 .setTitle("填入这条？")
                 .setMessage(msg)
                 .setPositiveButton("填入", (d, w) -> {
@@ -84,6 +88,6 @@ public class AutofillAuthActivity extends Activity {
                 })
                 .setNegativeButton("取消", (d, w) -> finish())
                 .setOnCancelListener(d -> finish())
-                .show();
+                .create());
     }
 }

@@ -26,11 +26,11 @@ import java.util.List;
  *
  * 做的事只有三件：
  *   1. 别的 APP / 浏览器弹出登录框，系统来问"你这儿有没有能填的"
- *   2. 本鱼从加密库里找出匹配的条目，做成可点的选项
+ *   2. 可密从加密库里找出匹配的条目，做成可点的选项
  *   3. 用户真正登录成功后，系统回调问"要不要存这个新密码"
  *
  * 注意第 3 条：不是用户敲完密码就存，是系统确认表单提交了才回调。
- * 而且本鱼不只管存，还要先问用户——避免把打错的密码存进库里。
+ * 而且可密不只管存，还要先问用户——避免把打错的密码存进库里。
  */
 public class KemiAutofillService extends android.service.autofill.AutofillService {
 
@@ -49,13 +49,8 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
                     .get(request.getFillContexts().size() - 1).getStructure();
 
             Vault vault = App.get().getVault();
-            if (vault == null) {
-                // 库是锁着的。这里不能自作主张去要密码——自动填充面板
-                // 是系统画在别人的 APP 上面的，没法弹键盘。
-                // 老实返回空，用户下次打开可密解锁后就能用了。
-                callback.onSuccess(null);
-                return;
-            }
+            // S2：离开超时到期按锁库处理，候选不再出现
+            boolean locked = vault == null || App.get().isReauthDue();
 
             // 本 APP 自己的页面一律不管。
             // 可密是密码管理器，新建/编辑页里全是密码框，
@@ -102,39 +97,31 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
 
             String query = guessQuery(structure, fields);
 
-            // 组装选项
-            List<Entry> candidates = findCandidates(vault, query);
-            if (candidates.isEmpty()) {
-                callback.onSuccess(null);
-                return;
-            }
-
             FillResponse.Builder resp = new FillResponse.Builder();
             int shown = 0;
-            for (Entry e : candidates) {
-                if (shown >= 8) break;
-                Dataset ds = buildAuthDataset(this, e, usernameId, passwordId, emailId, phoneId);
-                if (ds != null) {
-                    resp.addDataset(ds);
-                    shown++;
+            if (!locked) {
+                List<Entry> candidates = findCandidates(vault.entries(), query);
+                for (Entry e : candidates) {
+                    if (shown >= 8) break;
+                    Dataset ds = buildAuthDataset(this, e, usernameId, passwordId, emailId, phoneId, query);
+                    if (ds != null) {
+                        resp.addDataset(ds);
+                        shown++;
+                    }
                 }
             }
-
-            if (shown == 0) {
-                callback.onSuccess(null);
-                return;
-            }
-
-            // 告诉系统：这个表单可以保存。等用户提交后本鱼会被回调 onSaveRequest。
+            // F10：无候选/锁库时也挂 SaveInfo（save-only 响应），新站点登录才能被抓到待确认
             if (passwordId != null) {
                 SaveInfo.Builder save = new SaveInfo.Builder(
                         SaveInfo.SAVE_DATA_TYPE_PASSWORD,
                         new AutofillId[]{passwordId});
                 if (usernameId != null) save.setOptionalIds(new AutofillId[]{usernameId});
+                if (emailId != null) save.setOptionalIds(new AutofillId[]{emailId});
                 resp.setSaveInfo(save.build());
+                callback.onSuccess(resp.build());
+                return;
             }
-
-            callback.onSuccess(resp.build());
+            callback.onSuccess(shown > 0 ? resp.build() : null);
 
         } catch (Exception e) {
             // 只记异常类名，不记任何页面内容/凭据
@@ -280,12 +267,13 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
      * 现在未命中一律不进候选；query 是应用包名时条目里没有可比对的数据源，
      * 同样不命中（宁可不填，不能错填）。
      */
-    private List<Entry> findCandidates(Vault vault, String query) {
+    /** 纯函数版候选筛选（T8 可测）：非银行卡/笔记都可填，含自定义分类（F9 小修） */
+    static List<Entry> findCandidates(List<Entry> entries, String query) {
         List<Entry> matched = new ArrayList<>();
-        if (query == null || query.isEmpty()) return matched;
+        if (query == null || query.isEmpty() || entries == null) return matched;
 
-        for (Entry e : vault.entriesSorted()) {
-            if (e.type != Entry.TYPE_LOGIN && e.type != Entry.TYPE_IDENTITY) continue;
+        for (Entry e : entries) {
+            if (e.type == Entry.TYPE_CARD || e.type == Entry.TYPE_NOTE) continue;
             if (com.kemi.vault.util.DomainUtil.siteMatches(query, e.urls)) {
                 matched.add(e);
                 if (matched.size() >= 8) break;
@@ -310,7 +298,7 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
      */
     private Dataset buildAuthDataset(android.content.Context ctx, Entry e,
                                      AutofillId usernameId, AutofillId passwordId,
-                                     AutofillId emailId, AutofillId phoneId) {
+                                     AutofillId emailId, AutofillId phoneId, String target) {
         try {
             android.widget.RemoteViews presentation =
                     buildPresentation(ctx, displayLabel(e));
@@ -326,6 +314,7 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
             android.content.Intent intent = new android.content.Intent(
                     ctx, com.kemi.vault.ui.AutofillAuthActivity.class);
             intent.putExtra(com.kemi.vault.ui.AutofillAuthActivity.EXTRA_ENTRY_ID, e.id);
+            if (target != null) intent.putExtra(com.kemi.vault.ui.AutofillAuthActivity.EXTRA_TARGET, target);
             if (usernameId != null) intent.putExtra(
                     com.kemi.vault.ui.AutofillAuthActivity.EXTRA_USERNAME_ID, usernameId);
             if (passwordId != null) intent.putExtra(
@@ -416,7 +405,7 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
     /**
      * 系统回调：用户提交了表单，问要不要存。
      *
-     * 本鱼的做法是先把值抓出来，存进一个"待确认"的暂存区，
+     * 可密的做法是先把值抓出来，存进一个"待确认"的暂存区，
      * 等用户下次打开可密时弹出来问一句"这条要存吗"。
      *
      * 为什么不当场存：自动填充面板盖在别人的 APP 上，
@@ -428,11 +417,7 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
             AssistStructure structure = request.getFillContexts()
                     .get(request.getFillContexts().size() - 1).getStructure();
 
-            Vault vault = App.get().getVault();
-            if (vault == null) {
-                callback.onSuccess();
-                return;
-            }
+            // F10：锁库也照常写 PendingSave（Keystore 加密暂存本就支持锁库写）
 
             // 本 APP 自己的页面不记录，理由同 onFillRequest
             String actPkg2 = structure.getActivityComponent() == null

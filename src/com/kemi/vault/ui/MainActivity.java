@@ -30,7 +30,7 @@ import java.util.List;
 /**
  * 主页面：条目列表 + 搜索 + 新增。
  */
-public class MainActivity extends Activity {
+public class MainActivity extends BaseActivity {
 
     private Vault vault;
     private LinearLayout listContainer;
@@ -43,6 +43,13 @@ public class MainActivity extends Activity {
     private Runnable searchPending;
     /** 已展开的分组 key，列表刷新后保持展开状态（以前一刷新就塌回去） */
     private final java.util.Set<String> expandedGroups = new java.util.HashSet<>();
+    private Integer filterType = null; // F1 分类筛选，null=全部
+    private LinearLayout chipsBox;
+    private android.widget.FrameLayout frameBox;
+    private LinearLayout undoBar;
+    private Entry lastDeleted;
+    private String lastFingerprint = "";
+    private java.util.Map<Integer, String> typeNames = new java.util.HashMap<>();
 
     /** 一组同站账号（带组 key，方便记展开状态） */
     private static final class GroupItem {
@@ -67,8 +74,21 @@ public class MainActivity extends Activity {
             finish();
             return;
         }
+        if (savedInstanceState != null) {
+            String[] ex = savedInstanceState.getStringArray("expanded");
+            if (ex != null) expandedGroups.addAll(java.util.Arrays.asList(ex));
+        }
         buildUi();
+        if (savedInstanceState != null && searchInput != null) {
+            searchInput.setText(savedInstanceState.getString("query", ""));
+        }
         refreshList();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putString("query", searchInput == null ? "" : searchInput.getText().toString());
+        out.putStringArray("expanded", expandedGroups.toArray(new String[0]));
     }
 
     @Override
@@ -109,14 +129,14 @@ public class MainActivity extends Activity {
         int n = new com.kemi.vault.autofill.PendingSave(this).count();
         if (n <= 0) return;
 
-        new android.app.AlertDialog.Builder(this, Ui.dialogTheme(this))
+        Ui.showSecure(new android.app.AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("有 " + n + " 条待确认")
             .setMessage("你在别的 APP 登录时，可密抓到了 " + n
                 + " 条账号密码。去看看要不要存进库？")
             .setPositiveButton("去看看", (d, w) ->
                 startActivity(new Intent(this, PendingActivity.class)))
             .setNegativeButton("以后再说", null)
-            .show();
+            .create());
     }
 
     /** 一次会话只提示一次 */
@@ -154,7 +174,7 @@ public class MainActivity extends Activity {
         // 导入一条：粘贴二维码扫出的 KEMI1: 文字（二维码传递的接收端）
         TextView importBtn = Ui.text(this, "导入", 14f, Ui.TEXT_ON_BG_DIM);
         importBtn.setTypeface(importBtn.getTypeface(), android.graphics.Typeface.BOLD);
-        importBtn.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8));
+        importBtn.setPadding(Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 4), Ui.dp(this, 14)); Ui.asButton(importBtn, "导入一条记录");
         Ui.pressable(importBtn);
         importBtn.setOnClickListener(v -> showPasteImportDialog());
         topBar.addView(importBtn);
@@ -162,7 +182,7 @@ public class MainActivity extends Activity {
         // 设置
         TextView settings = Ui.text(this, "设置", 14f, Ui.TEXT_ON_BG_DIM);
         settings.setTypeface(settings.getTypeface(), android.graphics.Typeface.BOLD);
-        settings.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 8));
+        settings.setPadding(Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14)); Ui.asButton(settings, "设置");
         Ui.pressable(settings);
         settings.setOnClickListener(v -> startActivity(
                 new Intent(this, SettingsActivity.class)));
@@ -175,6 +195,13 @@ public class MainActivity extends Activity {
         searchBox.setPadding(pad, Ui.dp(this, 4), pad, Ui.dp(this, 8));
         searchInput = Ui.input(this, "搜索名称、账号、网址");
         searchInput.setSingleLine(true);
+        searchInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        searchInput.setOnEditorActionListener((v, actionId, ev) -> {
+            android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager)
+                    getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) imm.hideSoftInputFromWindow(v.getWindowToken(), 0);
+            return true;
+        });
         searchInput.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
@@ -197,12 +224,21 @@ public class MainActivity extends Activity {
         // 清空按钮：以前搜完想看全量只能一个字一个字删
         searchClear = Ui.text(this, "×", 20f, Ui.TEXT_ON_BG_DIM);
         searchClear.setGravity(Gravity.CENTER);
-        searchClear.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
+        searchClear.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6)); searchClear.setMinHeight(Ui.dp(this,48)); searchClear.setMinWidth(Ui.dp(this,48)); Ui.asButton(searchClear, "清除搜索");
         searchClear.setVisibility(View.GONE);
         Ui.pressable(searchClear);
         searchClear.setOnClickListener(v -> searchInput.setText(""));
         searchBox.addView(searchClear);
         root.addView(searchBox);
+
+        // F1：分类 chips + 排序切换
+        android.widget.HorizontalScrollView chipScroll = new android.widget.HorizontalScrollView(this);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        chipsBox = Ui.row(this);
+        chipsBox.setPadding(pad, 0, pad, Ui.dp(this, 8));
+        chipScroll.addView(chipsBox);
+        root.addView(chipScroll);
+        rebuildChips();
 
         // ---- 列表 ----
         ScrollView scroll = new ScrollView(this);
@@ -233,6 +269,7 @@ public class MainActivity extends Activity {
 
         // 用 FrameLayout 叠起来：列表占满，底栏压在上面
         android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
+        frameBox = frame;
         frame.addView(root, new android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -240,6 +277,16 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         barLp.gravity = Gravity.BOTTOM;
         frame.addView(bottomBar, barLp);
+
+        undoBar = Ui.row(this);
+        undoBar.setBackground(Ui.roundRect(0xE61E2430, 12, this));
+        undoBar.setPadding(Ui.dp(this,16), Ui.dp(this,8), Ui.dp(this,8), Ui.dp(this,8));
+        undoBar.setVisibility(View.GONE);
+        android.widget.FrameLayout.LayoutParams undoLp = new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        undoLp.gravity = Gravity.BOTTOM;
+        undoLp.setMargins(pad, 0, pad, Ui.dp(this, 92));
+        frame.addView(undoBar, undoLp);
 
         setContentView(frame);
 
@@ -270,21 +317,33 @@ public class MainActivity extends Activity {
         box.setPadding(pad, pad, pad, pad);
         box.addView(input);
 
-        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+        android.app.AlertDialog dlg = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("导入一条记录")
-            .setView(box)
-            .setPositiveButton("导入", (d, w) -> {
+            .setView(Ui.dialogScroll(this, box))
+            .setPositiveButton("导入", null)
+            .setNegativeButton("取消", null)
+            .create());
+        Ui.keepOpen(dlg, () -> {
                 String text = input.getText().toString().trim();
                 Entry e = com.kemi.vault.transfer.QrPayload.decode(text);
                 if (e == null) {
-                    Toast.makeText(this, "没认出来，确认粘的是 KEMI1: 开头的内容",
-                            Toast.LENGTH_LONG).show();
-                    return;
+                    input.setError("没认出来，确认粘的是 KEMI1: 开头的内容");
+                    input.requestFocus();
+                    return false;
                 }
                 if (vault == null) {
-                    Toast.makeText(this, "库已锁定", Toast.LENGTH_SHORT).show();
-                    return;
+                    Toast.makeText(this, "库已锁定，先解锁再导入", Toast.LENGTH_SHORT).show();
+                    return false;
                 }
+                // X13：粘贴导入查重（标题+账号相同先问）
+                for (Entry x : vault.entries()) {
+                    if (x.title.equals(e.title) && x.username.equals(e.username) && !e.username.isEmpty()) {
+                        input.setError("库里已经有一条「" + e.title + " / " + e.username + "」了，确认要再导一条就再点一次导入");
+                        if (!"dup-ok".equals(input.getTag())) { input.setTag("dup-ok"); return false; }
+                        break;
+                    }
+                }
+                e.id = java.util.UUID.randomUUID().toString();
                 vault.save(e);
                 com.kemi.vault.data.VaultSaver.saveAsync(this, vault,
                     new com.kemi.vault.data.VaultSaver.Done() {
@@ -297,23 +356,75 @@ public class MainActivity extends Activity {
                                     Toast.LENGTH_LONG).show();
                         }
                     });
-            })
-            .setNegativeButton("取消", null)
-            .show();
+                return true;
+        });
+    }
+
+    private void rebuildChips() {
+        if (chipsBox == null) return;
+        chipsBox.removeAllViews();
+        java.util.Map<Integer, String> map = com.kemi.vault.data.FieldStore.typeNameMap(this);
+        addChip("全部", null);
+        for (com.kemi.vault.data.FieldStore.Field fld : com.kemi.vault.data.FieldStore.all(this)) {
+            addChip(fld.name, com.kemi.vault.data.FieldStore.typeOfId(this, fld.id));
+        }
+        String[] sortNames = {"排序：标题", "排序：最近修改", "排序：最近创建"};
+        TextView sort = Ui.pill(this, sortNames[Prefs.getSortMode(this) % 3], Ui.TEXT_ON_BG, 0x33FFFFFF);
+        sort.setOnClickListener(v -> {
+            Prefs.setSortMode(this, (Prefs.getSortMode(this) + 1) % 3);
+            lastFingerprint = "";
+            rebuildChips(); refreshList();
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = Ui.dp(this, 12);
+        chipsBox.addView(sort, lp);
+    }
+
+    private void addChip(String name, Integer type) {
+        boolean sel = (filterType == null && type == null)
+                || (filterType != null && filterType.equals(type));
+        TextView chip = Ui.pill(this, (sel ? "✓ " : "") + name,
+                sel ? Ui.TEXT : Ui.TEXT_ON_BG, sel ? 0xD9FFFFFF : 0x33FFFFFF);
+        chip.setContentDescription(name + (sel ? "，已选中" : ""));
+        chip.setOnClickListener(v -> { filterType = type; lastFingerprint = ""; rebuildChips(); refreshList(); });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = Ui.dp(this, 8);
+        chipsBox.addView(chip, lp);
     }
 
     private void refreshList() {
-        if (listContainer == null) return;
+        if (listContainer == null || vault == null) return;
+        String q = searchInput == null ? "" : searchInput.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
+        // P4：指纹没变就跳过全量重建（冷进双刷、返回主页无变化）
+        long maxUp = 0;
+        for (Entry e : vault.entries()) maxUp = Math.max(maxUp, e.updatedAt);
+        String fp = vault.entries().size() + "|" + maxUp + "|" + q + "|" + filterType + "|" + Prefs.getSortMode(this);
+        if (fp.equals(lastFingerprint) && listContainer.getChildCount() > 0) return;
+        lastFingerprint = fp;
+        typeNames = com.kemi.vault.data.FieldStore.typeNameMap(this); // P5
         listContainer.removeAllViews();
 
-        String q = searchInput == null ? "" : searchInput.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
-        List<Entry> all = vault.entriesSorted();
+        List<Entry> all = vault.entriesSorted(Prefs.getSortMode(this));
 
         // 先按搜索过滤
         List<Entry> filtered = new ArrayList<>();
         for (Entry e : all) {
-            if (!q.isEmpty() && !matches(e, q)) continue;
+            if (filterType != null && e.type != filterType) continue;
+            if (!q.isEmpty() && !e.matchesQuery(q)) continue;
             filtered.add(e);
+        }
+        // X22 首次引导卡（可关闭，只出现一次）
+        if (!Prefs.isGuideShown(this) && q.isEmpty()) {
+            LinearLayout guide = Ui.card(this);
+            guide.addView(Ui.text(this, "第一次用？三步就顺手了", 15f, Ui.TEXT));
+            guide.addView(Ui.text(this, "1. 设置里开指纹解锁  2. 系统设置里开可密自动填充  3. 点下面「新增一条」存第一条", 13f, Ui.TEXT_DIM));
+            TextView ok = Ui.pill(this, "知道了", Ui.ACCENT, 0x1A000000);
+            ok.setOnClickListener(v -> { Prefs.setGuideShown(this); lastFingerprint = ""; refreshList(); });
+            guide.addView(ok);
+            listContainer.addView(guide);
+            listContainer.addView(Ui.spacer(this, 8));
         }
 
         // 再按「同一网站」归组。
@@ -347,7 +458,9 @@ public class MainActivity extends Activity {
             emptyView.setVisibility(View.VISIBLE);
             emptyView.setText(all.isEmpty()
                 ? "还没有密码。点下面的按钮加第一条。"
-                : "没有匹配「" + q + "」的条目");
+                : "没有匹配「" + q + "」的条目，点这里清除搜索");
+            emptyView.setOnClickListener(v -> { if (searchInput != null) searchInput.setText(""); });
+            Ui.asButton(emptyView, "清除搜索");
         } else {
             emptyView.setVisibility(View.GONE);
         }
@@ -411,10 +524,8 @@ public class MainActivity extends Activity {
         // 但自定义字段（宝宝建的 API / 工作 / 私人…）本质还是登录账号，
         // 要归组。以前这里写死只认 TYPE_LOGIN，自定义字段的记录
         // 在列表里永远散落着，聚不起来。
-        String fid = com.kemi.vault.data.FieldStore.idOfType(this, e.type);
-        if (com.kemi.vault.data.FieldStore.ID_CARD.equals(fid)
-                || com.kemi.vault.data.FieldStore.ID_NOTE.equals(fid)
-                || com.kemi.vault.data.FieldStore.ID_IDENTITY.equals(fid)) {
+        if (e.type == Entry.TYPE_CARD || e.type == Entry.TYPE_NOTE
+                || e.type == Entry.TYPE_IDENTITY) {
             return null;
         }
 
@@ -450,12 +561,13 @@ public class MainActivity extends Activity {
         Ui.pressable(head);
 
         String gFieldId = com.kemi.vault.data.FieldStore.idOfType(this, first.type);
-        String gFieldName = com.kemi.vault.data.FieldStore.displayName(this, gFieldId);
+        String gFieldName = typeNames.containsKey(first.type) ? typeNames.get(first.type) : "未分类";
         String gMark = fieldMark(gFieldName);
-        TextView badge = Ui.text(this, gMark, fieldMarkSize(gMark), Color.WHITE);
+        TextView badge = Ui.text(this, gMark, fieldMarkSize(gMark), badgeTextColor(fieldColor(gFieldId, gFieldName)));
+        badge.setContentDescription(gFieldName);
         badge.setGravity(Gravity.CENTER);
         badge.setBackground(Ui.roundRect(fieldColor(gFieldId, gFieldName), 10, this));
-        int bs = Ui.dp(this, 38);
+        int bs = Ui.dp(this, 42);
         head.addView(badge, new LinearLayout.LayoutParams(bs, bs));
         head.addView(Ui.hspacer(this, 12));
 
@@ -467,14 +579,18 @@ public class MainActivity extends Activity {
 
         // 副标题：显示所有账号名，一眼看出是哪几个
         StringBuilder sb = new StringBuilder();
+        int shownWho = 0;
         for (Entry e : group) {
+            if (shownWho >= 2) break; // U18：只显示前 2 个 + 等 N 个
             String who = !e.username.isEmpty() ? e.username
                     : (!e.email.isEmpty() ? e.email
                     : (!e.phone.isEmpty() ? e.phone : ""));
             if (who.isEmpty()) continue;
             if (sb.length() > 0) sb.append(" · ");
             sb.append(who);
+            shownWho++;
         }
+        if (group.size() > shownWho && sb.length() > 0) sb.append(" 等 ").append(group.size()).append(" 个");
         if (sb.length() == 0) sb.append(group.size()).append(" 个账号");
         TextView sub = Ui.text(this, sb.toString(), 13f, Ui.TEXT_DIM);
         sub.setSingleLine(true);
@@ -518,21 +634,21 @@ public class MainActivity extends Activity {
             LinearLayout rowBtns = Ui.row(this);
             rowBtns.setGravity(Gravity.CENTER_VERTICAL);
 
-            TextView cp = Ui.text(this, "复制", 12f, Ui.ACCENT);
-            cp.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6));
+            TextView cp = Ui.text(this, "复制", 13f, Ui.ACCENT);
+            cp.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
             cp.setBackground(Ui.roundRectStroke(0x1FFFFFFF, 8, 0x40FFFFFF, 1, this));
-            Ui.pressable(cp);
+            Ui.pressable(cp); cp.setMinHeight(Ui.dp(this,48)); cp.setMinWidth(Ui.dp(this,48)); cp.setGravity(Gravity.CENTER); Ui.asButton(cp, "复制密码");
             cp.setOnClickListener(v -> copyPassword(e));
             rowBtns.addView(cp);
 
-            TextView d = Ui.text(this, "删", 12f, Ui.DANGER);
-            d.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6));
+            TextView d = Ui.text(this, "删除", 13f, Ui.DANGER);
+            d.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
             d.setBackground(Ui.roundRectStroke(0x00000000, 8, 0xFF4A3038, 1, this));
-            Ui.pressable(d);
+            Ui.pressable(d); d.setMinHeight(Ui.dp(this,48)); d.setMinWidth(Ui.dp(this,48)); d.setGravity(Gravity.CENTER); Ui.asButton(d, "删除这条");
             d.setOnClickListener(v -> confirmDelete(e, group));
             LinearLayout.LayoutParams dlp2 = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            dlp2.leftMargin = Ui.dp(this, 6);
+            dlp2.leftMargin = Ui.dp(this, 12);
             rowBtns.addView(d, dlp2);
 
             line.addView(rowBtns);
@@ -544,7 +660,7 @@ public class MainActivity extends Activity {
 
             // 细分割线
             View div = new View(this);
-            div.setBackgroundColor(0x26FFFFFF);
+            div.setBackgroundColor(Ui.DIVIDER);
             body.addView(div, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 1)));
         }
@@ -555,8 +671,10 @@ public class MainActivity extends Activity {
         final boolean[] open = {expandedGroups.contains(item.key)};
         body.setVisibility(open[0] ? View.VISIBLE : View.GONE);
         arrow.setText(open[0] ? "▴" : "▾");
+        Ui.asButton(head, first.title + "，" + group.size() + " 个账号，" + (open[0] ? "已展开" : "已收起"));
         head.setOnClickListener(v -> {
             open[0] = !open[0];
+            head.setContentDescription(first.title + "，" + group.size() + " 个账号，" + (open[0] ? "已展开" : "已收起"));
             if (open[0]) expandedGroups.add(item.key);
             else expandedGroups.remove(item.key);
             body.setVisibility(open[0] ? View.VISIBLE : View.GONE);
@@ -603,14 +721,15 @@ public class MainActivity extends Activity {
 
         // 左侧色标：显示字段名的第一个字，颜色按字段区分
         String fieldId = com.kemi.vault.data.FieldStore.idOfType(this, e.type);
-        String fieldName = com.kemi.vault.data.FieldStore.displayName(this, fieldId);
+        String fieldName = typeNames.containsKey(e.type) ? typeNames.get(e.type) : "未分类";
         int color = fieldColor(fieldId, fieldName);
         String mark = fieldMark(fieldName);
 
-        TextView badge = Ui.text(this, mark, fieldMarkSize(mark), Color.WHITE);
+        TextView badge = Ui.text(this, mark, fieldMarkSize(mark), badgeTextColor(color));
+        badge.setContentDescription(fieldName);
         badge.setGravity(Gravity.CENTER);
         badge.setBackground(Ui.roundRect(color, 10, this));
-        int bs = Ui.dp(this, 38);
+        int bs = Ui.dp(this, 42);
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(bs, bs);
         row.addView(badge, blp);
 
@@ -623,6 +742,7 @@ public class MainActivity extends Activity {
         mid.addView(t);
 
         String sub = e.subtitleFor(query);
+        if (!sub.isEmpty() && (query == null || query.isEmpty())) sub = fieldName + " · " + sub;
         if (!sub.isEmpty()) {
             TextView s = Ui.text(this, sub, 13f, Ui.TEXT_DIM);
             s.setSingleLine(true);
@@ -634,24 +754,24 @@ public class MainActivity extends Activity {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         // 右侧：复制 + 删除
-        TextView copyBtn = Ui.text(this, "复制", 12f, Ui.ACCENT);
-        copyBtn.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6));
+        TextView copyBtn = Ui.text(this, "复制", 13f, Ui.ACCENT);
+        copyBtn.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
         copyBtn.setBackground(Ui.roundRectStroke(0x1FFFFFFF, 8, 0x40FFFFFF, 1, this));
-        Ui.pressable(copyBtn);
+        Ui.pressable(copyBtn); copyBtn.setMinHeight(Ui.dp(this,48)); copyBtn.setMinWidth(Ui.dp(this,48)); copyBtn.setGravity(Gravity.CENTER); Ui.asButton(copyBtn, "复制密码");
         copyBtn.setOnClickListener(v -> copyPassword(e));
 
         LinearLayout btns = Ui.row(this);
         btns.setGravity(Gravity.CENTER_VERTICAL);
         btns.addView(copyBtn);
 
-        TextView delBtn = Ui.text(this, "删", 12f, Ui.DANGER);
-        delBtn.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6));
+        TextView delBtn = Ui.text(this, "删除", 13f, Ui.DANGER);
+        delBtn.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
         delBtn.setBackground(Ui.roundRectStroke(0x00000000, 8, 0xFF4A3038, 1, this));
-        Ui.pressable(delBtn);
+        Ui.pressable(delBtn); delBtn.setMinHeight(Ui.dp(this,48)); delBtn.setMinWidth(Ui.dp(this,48)); delBtn.setGravity(Gravity.CENTER); Ui.asButton(delBtn, "删除这条");
         delBtn.setOnClickListener(v -> confirmDelete(e, null));
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dlp.leftMargin = Ui.dp(this, 6);
+        dlp.leftMargin = Ui.dp(this, 12);
         btns.addView(delBtn, dlp);
 
         row.addView(btns);
@@ -661,6 +781,14 @@ public class MainActivity extends Activity {
             Intent i = new Intent(this, DetailActivity.class);
             i.putExtra("entryId", e.id);
             startActivity(i);
+        });
+        // X04：长按复制账号
+        row.setOnLongClickListener(v -> {
+            String who = !e.username.isEmpty() ? e.username : e.email;
+            if (who.isEmpty()) return false;
+            com.kemi.vault.util.ClipboardUtil.copy(this, "账号", who);
+            Toast.makeText(this, "已复制「" + e.title + "」的账号", Toast.LENGTH_SHORT).show();
+            return true;
         });
 
         return row;
@@ -685,17 +813,18 @@ public class MainActivity extends Activity {
         if (!who.isEmpty()) msg += " / " + who;
         msg += "\n\n删掉之后这条密码就没了，找不回来。";
 
-        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+        android.app.AlertDialog delDlg = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("删除这条？")
             .setMessage(msg)
-            .setNegativeButton("算了", null)
+            .setNegativeButton("取消", null)
             .setPositiveButton("删除", (d, w) -> {
                 if (vault != null && vault.delete(e.id)) {
+                    lastDeleted = e;
+                    lastFingerprint = "";
                     com.kemi.vault.data.VaultSaver.saveAsync(this, vault,
                         new com.kemi.vault.data.VaultSaver.Done() {
                             @Override public void onSaved() {
-                                Toast.makeText(MainActivity.this, "已删除",
-                                        Toast.LENGTH_SHORT).show();
+                                showUndoBar(e);
                                 refreshList();
                             }
                             @Override public void onError(String msg) {
@@ -705,10 +834,34 @@ public class MainActivity extends Activity {
                             }
                         });
                 } else {
-                    Toast.makeText(this, "删除失败", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "删除失败，没删掉，再试一次", Toast.LENGTH_SHORT).show();
                 }
             })
-            .show();
+            .create());
+        android.widget.Button pos = delDlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
+        if (pos != null) pos.setTextColor(Ui.DANGER);
+    }
+
+    /** X03：删除后 5 秒撤销条 */
+    private void showUndoBar(final Entry e) {
+        if (undoBar == null) return;
+        undoBar.removeAllViews();
+        TextView msg = Ui.text(this, "已删除「" + e.title + "」", 14f, Color.WHITE);
+        undoBar.addView(msg, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView undo = Ui.pill(this, "撤销", Color.WHITE, 0x33FFFFFF);
+        undo.setOnClickListener(v -> {
+            if (vault != null && lastDeleted != null) {
+                vault.restoreEntry(lastDeleted);
+                lastDeleted = null;
+                lastFingerprint = "";
+                com.kemi.vault.data.VaultSaver.saveAsync(this, vault, null);
+                refreshList();
+            }
+            undoBar.setVisibility(View.GONE);
+        });
+        undoBar.addView(undo);
+        undoBar.setVisibility(View.VISIBLE);
+        undoBar.postDelayed(() -> undoBar.setVisibility(View.GONE), 5000);
     }
 
     /** 打开某条记录的详情页 */
@@ -752,11 +905,17 @@ public class MainActivity extends Activity {
     /** 徽章字号随字数缩，别顶到方块边上 */
     private float fieldMarkSize(String mark) {
         switch (mark.length()) {
-            case 1:  return 14f;
-            case 2:  return 11f;
-            case 3:  return 9.5f;
-            default: return 8f;
+            case 1:  return 15f;
+            case 2:  return 12f;
+            case 3:  return 11f;
+            default: return 10f; // U06 下限 10sp
         }
+    }
+
+    /** U06：亮底深字、深底白字，按亮度自动选 */
+    private int badgeTextColor(int bg) {
+        double lum = (0.299 * Color.red(bg) + 0.587 * Color.green(bg) + 0.114 * Color.blue(bg)) / 255.0;
+        return lum > 0.55 ? Ui.TEXT : Color.WHITE;
     }
 
     private int fieldColor(String fieldId, String name) {
@@ -784,7 +943,11 @@ public class MainActivity extends Activity {
         // 统一走 ClipboardUtil：到期时比对内容，还是这份才清，
         // 不会误清用户后来复制的东西（以前这里注释这么写、代码却无条件清）
         com.kemi.vault.util.ClipboardUtil.copy(this, "密码", e.password);
-        Toast.makeText(this, "密码已复制", Toast.LENGTH_SHORT).show();
+        String who = !e.username.isEmpty() ? e.username : e.email;
+        String clearNote = Prefs.isClipboardClearEnabled(this)
+                ? "，" + Prefs.getClipboardClearSeconds(this) + " 秒后自动清空" : "";
+        Toast.makeText(this, "已复制「" + e.title + (who.isEmpty() ? "" : "/" + who) + "」的密码" + clearNote,
+                Toast.LENGTH_SHORT).show();
     }
 
     @Override

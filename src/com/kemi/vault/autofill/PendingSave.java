@@ -26,7 +26,7 @@ import javax.crypto.SecretKey;
 /**
  * 待确认的自动保存。
  *
- * 系统回调 onSaveRequest 时，本鱼不能当场弹确认框（面板盖在别人应用上），
+ * 系统回调 onSaveRequest 时，可密不能当场弹确认框（面板盖在别人应用上），
  * 也不能不问就存（可能是打错的密码）。所以先搁这儿，
  * 等用户下次打开可密时再问一句。
  *
@@ -51,6 +51,8 @@ public class PendingSave {
     private static final String KEY_ALIAS = "kemi_pending_key";
     /** 最多攒这么多，太多说明用户根本没在管，别无限堆 */
     private static final int MAX = 20;
+    private static final String KEY_COUNT = "count_cache";
+    private static final long EXPIRE_MS = 7L * 24 * 3600 * 1000; // S12：7 天过期
 
     private final SharedPreferences sp;
     private final Context appCtx;
@@ -100,7 +102,8 @@ public class PendingSave {
                 byte[] blob = Base64.decode(enc, Base64.NO_WRAP);
                 byte[] plain = Crypto.decrypt(getOrCreateKey(), blob);
                 try {
-                    return itemsFromBytes(plain);
+                    List<Item> items = pruneExpired(itemsFromBytes(plain));
+                    return items;
                 } finally {
                     Crypto.wipe(plain);
                 }
@@ -194,11 +197,25 @@ public class PendingSave {
     }
 
     public void clear() {
-        sp.edit().remove(KEY_ENC).remove(KEY_LEGACY).apply();
+        sp.edit().remove(KEY_ENC).remove(KEY_LEGACY).putInt(KEY_COUNT, 0).apply();
     }
 
+    /** P9：条数明文缓存（非敏感），进主页/设置页不再主线程解密暂存 */
     public int count() {
-        return all().size();
+        if (sp.contains(KEY_COUNT)) return sp.getInt(KEY_COUNT, 0);
+        int n = all().size();
+        sp.edit().putInt(KEY_COUNT, n).apply();
+        return n;
+    }
+
+    static List<Item> pruneExpired(List<Item> items) {
+        long now = System.currentTimeMillis();
+        List<Item> out = new ArrayList<>();
+        for (Item it : items) {
+            if (it.capturedAt > 0 && now - it.capturedAt > EXPIRE_MS) continue;
+            out.add(it);
+        }
+        return out;
     }
 
     private void persist(List<Item> list) {
@@ -212,6 +229,7 @@ public class PendingSave {
             }
             sp.edit()
                     .putString(KEY_ENC, Base64.encodeToString(blob, Base64.NO_WRAP))
+                    .putInt(KEY_COUNT, list.size())
                     .remove(KEY_LEGACY)
                     .apply();
         } catch (Exception e) {

@@ -37,7 +37,7 @@ public class CryptoTest {
         check("错误密码派生不同密钥",
             !java.util.Arrays.equals(k1.getEncoded(),
                 Crypto.deriveKey("错密码".toCharArray(), salt, ITER).getEncoded()));
-        System.out.println("  派生耗时 " + cost + "ms（正式 310000 次约 " + (cost * 310 / 100) + "ms）");
+        System.out.println("  派生耗时 " + cost + "ms（正式 600000 次约 " + (cost * 600 / 100) + "ms）");
 
         // 已知向量（跨实现一致性）：固定盐 0x00..0x1F + 上面的中文测试密码 + 100000 次。
         // 期望值由桌面 SunJCE 实跑得到，并与 Python hashlib.pbkdf2_hmac(UTF-8 编码)

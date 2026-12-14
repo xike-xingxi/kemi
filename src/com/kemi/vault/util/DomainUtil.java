@@ -209,6 +209,8 @@ public final class DomainUtil {
 
         s = s.trim();
         if (s.isEmpty()) return "";
+        // S13：中文域名归一成 punycode，条目里写 Unicode、浏览器给 xn-- 也能对上
+        if (s.contains(".")) { try { s = java.net.IDN.toASCII(s); } catch (Exception ignored) { } }
 
         // 纯 IP 直接返回
         if (s.matches("\\d{1,3}(\\.\\d{1,3}){3}")) return s;
@@ -239,11 +241,24 @@ public final class DomainUtil {
         if (parts.length <= 2) return s + port;
 
         String last2 = parts[parts.length - 2] + "." + parts[parts.length - 1];
-        // 二级后缀特殊处理，取三段
-        if (isSecondLevel(parts[parts.length - 2]) && parts.length >= 3) {
+        // 二级后缀 / 共享托管后缀（S13：alice.github.io 与 bob.github.io 不是同站）取三段
+        if ((isSecondLevel(parts[parts.length - 2]) || isSharedSuffix(last2)) && parts.length >= 3) {
             return parts[parts.length - 3] + "." + last2 + port;
         }
         return last2 + port;
+    }
+
+    /** 常见共享托管后缀：命中时多取一段，避免把不同用户站点判成同站 */
+    private static boolean isSharedSuffix(String last2) {
+        switch (last2) {
+            case "github.io": case "gitlab.io": case "netlify.app": case "vercel.app":
+            case "pages.dev": case "blogspot.com": case "wordpress.com": case "appspot.com":
+            case "herokuapp.com": case "firebaseapp.com": case "web.app": case "workers.dev":
+            case "r2.dev": case "surge.sh": case "gitbook.io": case "readthedocs.io":
+                return true;
+            default:
+                return false;
+        }
     }
 
     private static boolean isSecondLevel(String s) {
@@ -268,12 +283,19 @@ public final class DomainUtil {
      * @param urls  条目的网址列表
      */
     public static boolean siteMatches(String query, List<String> urls) {
-        String q = rootDomain(query);
+        // S13：比较时剥端口——页面 webDomain 无端口，条目网址带 :8443 也应命中
+        String q = stripPort(rootDomain(query));
         if (q.isEmpty() || urls == null) return false;
         for (String u : urls) {
-            if (u != null && q.equals(rootDomain(u))) return true;
+            if (u != null && q.equals(stripPort(rootDomain(u)))) return true;
         }
         return false;
+    }
+
+    private static String stripPort(String host) {
+        if (host == null) return "";
+        int i = host.lastIndexOf(':');
+        return i > 0 ? host.substring(0, i) : host;
     }
 
     /**

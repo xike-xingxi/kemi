@@ -65,6 +65,9 @@ public final class VaultFile {
 
     /** 解析库文件字节流，只拆出头部和密文体，不负责解密 */
     public static Header unpack(byte[] file) throws Exception {
+        if (file == null || file.length < MAGIC.length + 13) {
+            throw new IllegalArgumentException("文件太短，不像可密的库文件");
+        }
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(file));
 
         byte[] magic = new byte[MAGIC.length];
@@ -91,8 +94,9 @@ public final class VaultFile {
         in.readFully(salt);
 
         int bodyLen = in.readInt();
-        if (bodyLen <= 0 || bodyLen > file.length) {
-            throw new IllegalArgumentException("密文长度异常");
+        // bodyLen 必须与文件剩余字节严格一致：尾部多余/截断都算坏文件（P13/T10）
+        if (bodyLen <= 0 || bodyLen != in.available()) {
+            throw new IllegalArgumentException("密文长度异常，文件可能损坏或被改过");
         }
         byte[] body = new byte[bodyLen];
         in.readFully(body);

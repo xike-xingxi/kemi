@@ -58,10 +58,16 @@ public class App extends Application {
         }
 
         @Override public void onActivityCreated(android.app.Activity a, android.os.Bundle b) {}
-        @Override public void onActivityResumed(android.app.Activity a) {}
-        @Override public void onActivityPaused(android.app.Activity a) {}
+        @Override public void onActivityResumed(android.app.Activity a) {
+            onForegroundResumed(a);
+        }
+        @Override public void onActivityPaused(android.app.Activity a) {
+            onForegroundPaused(a);
+        }
         @Override public void onActivitySaveInstanceState(android.app.Activity a, android.os.Bundle b) {}
-        @Override public void onActivityDestroyed(android.app.Activity a) {}
+        @Override public void onActivityDestroyed(android.app.Activity a) {
+            onForegroundPaused(a);
+        }
     }
 
     /**
@@ -97,6 +103,81 @@ public class App extends Application {
         return false;
     }
 
+    /** S2：只判断是否到期、不锁库。Autofill/认证页先查它，到期按锁库处理 */
+    public boolean isReauthDue() {
+        if (vault == null) return false;
+        int mode = Prefs.getReauthMode(this);
+        int delay = Prefs.reauthDelaySeconds(mode);
+        if (delay < 0 || backgroundedAt <= 0) return false;
+        long elapsed = (System.currentTimeMillis() - backgroundedAt) / 1000L;
+        return elapsed >= delay;
+    }
+
+    /** 前台闲置计时（S2）：页面有操作就 touch，闲置达档位自动锁 */
+    private long lastActiveAt = System.currentTimeMillis();
+    public void touchActivity() { lastActiveAt = System.currentTimeMillis(); }
+    public boolean isIdleDue() {
+        if (vault == null) return false;
+        int delay = Prefs.reauthDelaySeconds(Prefs.getReauthMode(this));
+        if (delay <= 0) return false; // 每次离开/仅重启/从不：前台不闲置锁
+        return (System.currentTimeMillis() - lastActiveAt) / 1000L >= delay;
+    }
+
+    /**
+     * B-1：页面有未保存输入时闲置锁的守卫（编辑页实现）。
+     * 选「暂缓锁定」而不是「刷新计时」：刷新等于每轮再送一个完整闲置
+     * 窗口，脏页面开着就永远不锁；暂缓只是推迟到保存/放弃之后，
+     * 期间真有操作照样走 touchActivity 正常续命，不丢输入也不白送窗口。
+     */
+    public interface IdleLockGuard {
+        boolean hasUnsavedInput();
+    }
+
+    /** 当前前台页（弱引用，不持有已销毁 Activity） */
+    private java.lang.ref.WeakReference<android.app.Activity> foreground;
+    private final android.os.Handler idleHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable idleTick = new Runnable() {
+        @Override public void run() {
+            android.app.Activity a = foreground == null ? null : foreground.get();
+            if (a == null || a.isFinishing() || a.isDestroyed()) return;
+            if (isIdleDue()
+                    && !"com.kemi.vault.ui.UnlockActivity".equals(a.getClass().getName())) {
+                if (a instanceof IdleLockGuard
+                        && ((IdleLockGuard) a).hasUnsavedInput()) {
+                    // 未保存输入在手：暂缓本轮，下一轮再查（不刷新计时）
+                    idleHandler.postDelayed(this, 10000);
+                    return;
+                }
+                lock();
+                android.widget.Toast.makeText(a, "长时间没操作，已自动锁定",
+                        android.widget.Toast.LENGTH_LONG).show();
+                android.content.Intent i = new android.content.Intent();
+                i.setClassName(a, "com.kemi.vault.ui.UnlockActivity");
+                i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                        | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                a.startActivity(i);
+                return;
+            }
+            idleHandler.postDelayed(this, 10000);
+        }
+    };
+
+    /** 只在有页面 resumed 时 tick；页面 paused 立刻停，不叠加循环 */
+    private void onForegroundResumed(android.app.Activity a) {
+        foreground = new java.lang.ref.WeakReference<>(a);
+        touchActivity();
+        idleHandler.removeCallbacks(idleTick);
+        idleHandler.postDelayed(idleTick, 10000);
+    }
+
+    private void onForegroundPaused(android.app.Activity a) {
+        if (foreground != null && foreground.get() == a) {
+            foreground = null;
+            idleHandler.removeCallbacks(idleTick);
+        }
+    }
+
     public Vault getVault() {
         return vault;
     }
@@ -108,6 +189,7 @@ public class App extends Application {
         // 立刻又把库锁回去，变成解锁→跳转→再锁的死循环。
         this.backgroundedAt = 0L;
         this.lockedByBackground = false;
+        this.lastActiveAt = System.currentTimeMillis();
     }
 
     public boolean hasVault() {

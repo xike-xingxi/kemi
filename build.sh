@@ -1,53 +1,44 @@
-#!/data/data/com.dsh.android/files/termux/usr/bin/bash
-# 可密 一键构建脚本
-set -e
+#!/usr/bin/env bash
+# 可密 一键构建脚本（Termux 上用 bash build.sh 调用亦可）
+# 依赖：JDK 17+、android.jar、aapt2、d8、apksigner、zip；zipalign 有则用。
+# 需 GNU grep/sed（Linux/Termux）。
+set -eu
 cd "$(dirname "$0")"
+MIN_SDK=24
+
+# ---- 参数 ----
+BUMP=0
+for arg in "$@"; do
+  case "$arg" in
+    --bump) BUMP=1 ;;
+    *) echo "!! 不认识的参数：$arg（只支持 --bump）"; exit 1 ;;
+  esac
+done
+
+# ---- 工具链预检（B2：先查齐再动手，别清了 build 才爆）----
+for tool in javac aapt2 d8 apksigner zip grep sed; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "!! 缺工具：$tool，先装好再构建"; exit 1; }
+done
+HAS_ZIPALIGN=0
+command -v zipalign >/dev/null 2>&1 && HAS_ZIPALIGN=1
 
 # ---------------- 版本号 ----------------
-# 只有 AndroidManifest.xml 里的 versionName 是「唯一真相源」。
-# versionCode 由它自动算出来，不用手动维护两个数。
-# （Manifest 里也写了一份当前 versionCode，是为了不用本脚本打包时
-#   不会打出 code=1 的包；--bump 成功后脚本会把新 code 一并写回。）
-#
-# 算法规矩：major * 1000000 + minor * 10000 + patch * 100
-#   1.0.0  -> 1000000
-#   1.0.1  -> 1000100
-#   1.0.10 -> 1001000
-#   1.1.0  -> 1010000
-#
-# 每一位都 < 100 时 versionCode 严格单调递增（系统靠它判断是不是升级），
-# 而且跟 versionName 一一对应，不会出现「名字改了码没改」的情况。
-# 用法：
-#   bash build.sh          按当前 versionName 构建
-#   bash build.sh --bump   先把末位 +1 再构建（每次改动都应该用这个）
+# AndroidManifest.xml 的 versionName 是唯一真相源。
+# versionCode = major*1000000 + minor*10000 + patch*100（每位 <100）。
 VERSION_NAME=$(grep -oP 'android:versionName="\K[^"]+' AndroidManifest.xml | head -1)
-if [ -z "$VERSION_NAME" ]; then
-  echo "!! 读不到 versionName"
-  exit 1
-fi
+[ -n "$VERSION_NAME" ] || { echo "!! 读不到 versionName"; exit 1; }
 
 BUMP_PENDING=""
-if [ "$1" = "--bump" ]; then
+if [ "$BUMP" = "1" ]; then
   B_MAJOR=$(echo "$VERSION_NAME" | cut -d. -f1)
   B_MINOR=$(echo "$VERSION_NAME" | cut -d. -f2)
   B_PATCH=$(echo "$VERSION_NAME" | cut -d. -f3)
   [ -z "$B_PATCH" ] && B_PATCH=0
-
-  # 十进制递增，不是字符串拼接：
-  #   1.0.1 -> 1.0.2 ... -> 1.0.9 -> 1.1.0 -> 1.1.1 ...
-  # 末位到 9 就进次位，次位到 9 就进主位。
   B_PATCH=$(( B_PATCH + 1 ))
   if [ "$B_PATCH" -ge 10 ]; then
-    B_PATCH=0
-    B_MINOR=$(( B_MINOR + 1 ))
-    if [ "$B_MINOR" -ge 10 ]; then
-      B_MINOR=0
-      B_MAJOR=$(( B_MAJOR + 1 ))
-    fi
+    B_PATCH=0; B_MINOR=$(( B_MINOR + 1 ))
+    if [ "$B_MINOR" -ge 10 ]; then B_MINOR=0; B_MAJOR=$(( B_MAJOR + 1 )); fi
   fi
-
-  # 先只算出来，**不写回 Manifest**。
-  # 构建失败（编译错误之类）不该占掉一个版本号。
   BUMP_PENDING="$B_MAJOR.$B_MINOR.$B_PATCH"
   echo "版本 $VERSION_NAME -> $BUMP_PENDING（构建成功后才写入）"
   VERSION_NAME="$BUMP_PENDING"
@@ -57,22 +48,21 @@ V_MAJOR=$(echo "$VERSION_NAME" | cut -d. -f1)
 V_MINOR=$(echo "$VERSION_NAME" | cut -d. -f2)
 V_PATCH=$(echo "$VERSION_NAME" | cut -d. -f3)
 [ -z "$V_PATCH" ] && V_PATCH=0
-# versionCode 必须严格单调递增，且能和十进制版本号对上：
-#   1.0.0 -> 1000000
-#   1.0.9 -> 1000900
-#   1.1.0 -> 1010000     ← 比 1.0.9 大
-#   1.9.9 -> 1090900
-#   2.0.0 -> 2000000
-# 公式：major * 1000000 + minor * 10000 + patch * 100（每一位 < 100 才成立）。
+for part in "$V_MAJOR" "$V_MINOR" "$V_PATCH"; do
+  case "$part" in ''|*[!0-9]*) echo "!! 版本号每段必须是数字：$VERSION_NAME"; exit 1;; esac
+  if [ "$part" -ge 100 ]; then echo "!! 版本号每段必须 <100：$VERSION_NAME"; exit 1; fi
+done
 VERSION_CODE=$(( V_MAJOR * 1000000 + V_MINOR * 10000 + V_PATCH * 100 ))
 echo "版本 $VERSION_NAME (code $VERSION_CODE)"
 
-# ---- 路径 ----
-# 两套布局都支持：
-#   A. 本地开发（源码在一个大目录里，工具链和签名在外层）
-#   B. 克隆下来的仓库（工具链在 ./toolchain，签名的 keystore 由你放好）
-HERE="$(cd "$(dirname "$0")" && pwd)"
+# Manifest minSdk 与脚本单一来源比对（B8）
+MANIFEST_MIN=$(grep -oP 'android:minSdkVersion="\K[0-9]+' AndroidManifest.xml | head -1 || true)
+if [ -n "$MANIFEST_MIN" ] && [ "$MANIFEST_MIN" != "$MIN_SDK" ]; then
+  echo "!! Manifest minSdk=$MANIFEST_MIN 与 build.sh MIN_SDK=$MIN_SDK 不一致"
+  exit 1
+fi
 
+HERE="$(cd "$(dirname "$0")" && pwd)"
 find_sdk() {
     for c in "$HERE/toolchain/android-35/android.jar" \
              "$HERE/../构建工具链/android-35/android.jar"; do
@@ -80,20 +70,17 @@ find_sdk() {
     done
     echo ""
 }
-SDK="$(find_sdk)"
-if [ -z "$SDK" ]; then
+# B1：ANDROID_JAR 优先，在判空之前应用
+SDK="${ANDROID_JAR:-}"
+[ -z "$SDK" ] && SDK="$(find_sdk)"
+if [ -z "$SDK" ] || [ ! -f "$SDK" ]; then
     echo "找不到 android.jar。两个办法："
     echo "  A. 把 Android SDK 的 android.jar 放进 ./toolchain/android-35/"
     echo "  B. 设环境变量 ANDROID_JAR=/path/to/android.jar"
     exit 1
 fi
-[ -n "$ANDROID_JAR" ] && SDK="$ANDROID_JAR"
 
-# 输出到仓库根
 OUT_DIR="$HERE"
-
-# 签名文件：**不要提交到仓库**。自己生成一个放在 ./keys/kemi.keystore，
-# 或者直接改这里指向你的 keystore。仓库里的 .gitignore 已经挡住 keys/。
 find_ks() {
     for c in "$HERE/keys/kemi.keystore" \
              "$HERE/../签名/kemi.keystore"; do
@@ -103,33 +90,42 @@ find_ks() {
 }
 KS="$(find_ks)"
 if [ -z "$KS" ]; then
-    echo "找不到签名用的 keystore。"
+    echo "找不到签名用的 keystore（不会自动生成新钥匙，免得签出装不上的包）。"
     echo "生成一个： keytool -genkeypair -keystore keys/kemi.keystore \\"
     echo "            -alias kemi -keyalg RSA -keysize 2048 -validity 10000"
     exit 1
 fi
-# 签名口令：只从环境变量 KSPASS 或仓库外的 ~/.kemi_pass（权限 600）读。
-# **脚本里绝不写默认值**——口令进仓库等于把签名钥匙贴在门上。
-if [ -z "$KSPASS" ] && [ -f "$HOME/.kemi_pass" ]; then
+if [ -z "${KSPASS:-}" ] && [ -f "$HOME/.kemi_pass" ]; then
+  # B4：口令文件权限必须 600
+  PERM=$(stat -c %a "$HOME/.kemi_pass" 2>/dev/null || stat -f %Lp "$HOME/.kemi_pass" 2>/dev/null || echo "")
+  if [ -n "$PERM" ] && [ "$PERM" != "600" ]; then
+    echo "!! ~/.kemi_pass 权限是 $PERM，必须 chmod 600 ~/.kemi_pass"
+    exit 1
+  fi
   KSPASS="$(head -n 1 "$HOME/.kemi_pass" | tr -d '\r\n')"
 fi
-if [ -z "$KSPASS" ]; then
+if [ -z "${KSPASS:-}" ]; then
   echo "缺签名口令，二选一："
   echo "  A. export KSPASS='你的口令'"
   echo "  B. 把口令写进 ~/.kemi_pass 并 chmod 600 ~/.kemi_pass"
   exit 1
+fi
+export KSPASS
+
+# B7：旧产物先改名，失败不冒充新包
+if [ -f "$OUT_DIR/可密.apk" ]; then mv "$OUT_DIR/可密.apk" "$OUT_DIR/可密.apk.prev"; fi
+
+# B17：出包前跑纯 JVM 单测（KEMI_SKIP_TESTS=1 可跳）
+if [ "${KEMI_SKIP_TESTS:-}" != "1" ] && [ -f run_tests.sh ]; then
+  echo "=== 0/7 单元测试 ==="
+  bash run_tests.sh
 fi
 
 echo "=== 1/7 清理 ==="
 rm -rf build/all-classes build/apk build/gen
 mkdir -p build/all-classes build/apk build/gen
 
-echo "=== 2/7 编译 Java ==="
-javac -encoding UTF-8 -source 8 -target 8 -nowarn \
-  -classpath "$SDK" -d build/all-classes \
-  $(find src -name "*.java")
-
-echo "=== 3/7 处理资源 ==="
+echo "=== 2/7 处理资源（先生成 R.java）==="
 aapt2 compile --dir res -o build/apk/res.zip
 aapt2 link -I "$SDK" \
   --manifest AndroidManifest.xml \
@@ -140,49 +136,59 @@ aapt2 link -I "$SDK" \
   -o build/apk/base.apk \
   build/apk/res.zip
 
-echo "=== 4/7 编译 R.java ==="
-javac -encoding UTF-8 -source 8 -target 8 -nowarn \
-  -classpath "$SDK" -d build/all-classes \
-  $(find build/gen -name "*.java")
+echo "=== 3/7 编译 Java ==="
+# B3 数组传文件列表，路径带空格不碎；B9 bootclasspath 按 android.jar 校验核心 API
+mapfile -d '' JAVA_FILES < <(find src build/gen -name '*.java' -print0)
+javac -encoding UTF-8 -source 8 -target 8 \
+  -bootclasspath "$SDK" -classpath "$SDK" -d build/all-classes \
+  "${JAVA_FILES[@]}"
 
-echo "=== 5/7 生成 dex ==="
-d8 --min-api 24 --output build/apk \
-  $(find build/all-classes -name "*.class")
+echo "=== 4/7 生成 dex ==="
+mapfile -d '' CLASS_FILES < <(find build/all-classes -name '*.class' -print0)
+d8 --min-api "$MIN_SDK" --output build/apk "${CLASS_FILES[@]}"
 
-echo "=== 6/7 组装 APK ==="
+echo "=== 5/7 组装 APK ==="
 cp build/apk/base.apk build/apk/unsigned.apk
-(cd build/apk && zip -q -j unsigned.apk classes.dex)
+(cd build/apk && zip -q -0 -j unsigned.apk classes.dex)
 
-echo "=== 7/7 签名 ==="
-if [ ! -f "$KS" ]; then
-  echo "!!! 找不到签名文件: $KS"
-  echo "!!! 现在生成一个新的（签名会变，装了旧版必须先卸载）"
-  mkdir -p "$(dirname "$KS")"
-  keytool -genkeypair -keystore "$KS" -alias kemi \
-    -keyalg RSA -keysize 2048 -validity 10000 \
-    -storepass "$KSPASS" -keypass "$KSPASS" \
-    -dname "CN=Kemi, OU=Kemi, O=Kemi, L=CN, ST=CN, C=CN" >/dev/null 2>&1
+echo "=== 6/7 对齐 ==="
+if [ "$HAS_ZIPALIGN" = "1" ]; then
+  zipalign -f -p 4 build/apk/unsigned.apk build/apk/aligned.apk
+  mv build/apk/aligned.apk build/apk/unsigned.apk
+  zipalign -c 4 build/apk/unsigned.apk
+else
+  echo "!! 没找到 zipalign，跳过对齐（APK 能装但启动多一层拷贝，建议装 build-tools）"
 fi
 
+echo "=== 7/7 签名 ==="
+# B4：口令走环境变量，不进 argv
 apksigner sign \
-  --ks "$KS" --ks-pass "pass:$KSPASS" --key-pass "pass:$KSPASS" \
-  --ks-key-alias kemi --min-sdk-version 24 \
+  --ks "$KS" --ks-pass env:KSPASS --key-pass env:KSPASS \
+  --ks-key-alias kemi --min-sdk-version "$MIN_SDK" \
   --out build/apk/kemi.apk build/apk/unsigned.apk
-
-apksigner verify build/apk/kemi.apk
+apksigner verify --print-certs build/apk/kemi.apk
+if command -v aapt2 >/dev/null 2>&1; then
+  BADGING=$(aapt2 dump badging build/apk/kemi.apk | head -1 || true)
+  echo "badging: $BADGING"
+  case "$BADGING" in
+    *"versionCode='$VERSION_CODE'"*"versionName='$VERSION_NAME'"*) ;;
+    *) echo "!! 产物版本与预期不一致"; exit 1 ;;
+  esac
+fi
 
 mkdir -p "$OUT_DIR"
+cp build/apk/kemi.apk "$OUT_DIR/可密-$VERSION_NAME.apk"
 cp build/apk/kemi.apk "$OUT_DIR/可密.apk"
-echo
-# 构建真的成功了，这时候才把新版本号写回 Manifest
+rm -f "$OUT_DIR/可密.apk.prev"
 if [ -n "$BUMP_PENDING" ]; then
   OLD_NAME=$(grep -oP 'android:versionName="\K[^"]+' AndroidManifest.xml | head -1)
   sed -i "s|android:versionName=\"$OLD_NAME\"|android:versionName=\"$BUMP_PENDING\"|" AndroidManifest.xml
-  # versionCode 也同步写回，保持 Manifest 里那份是真的（不用本脚本打包时不至于打出 code=1）
   sed -i "s|android:versionCode=\"[0-9]*\"|android:versionCode=\"$VERSION_CODE\"|" AndroidManifest.xml
+  sed -i "s|当前版本：\*\*[^*]*\*\*|当前版本：**$BUMP_PENDING**|" README.md || true
   echo "版本号已提交: $OLD_NAME -> $BUMP_PENDING (code $VERSION_CODE)"
 fi
 
 echo "构建成功  v$VERSION_NAME (code $VERSION_CODE)"
-echo "-> $OUT_DIR/可密.apk"
-ls -lh "$OUT_DIR/可密.apk"
+echo "-> $OUT_DIR/可密-$VERSION_NAME.apk"
+ls -lh "$OUT_DIR/可密-$VERSION_NAME.apk"
+if command -v sha256sum >/dev/null 2>&1; then sha256sum "$OUT_DIR/可密-$VERSION_NAME.apk"; fi

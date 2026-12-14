@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="KemiTheme" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#8B7BD8</item>
-        <item name="android:colorBackground">#8B7BD8</item>
+        <item name="android:windowBackground">#1E2430</item>
+        <item name="android:colorBackground">#1E2430</item>
         <!-- Android 15 起这行会被系统忽略（强制全面屏），保留是为了 14 及以下 -->
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:colorAccent">#4A3BA8</item>
-        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightStatusBar">false</item><!-- 白图标压渐变，与 Ui 代码一致 -->
     </style>
     <!-- 对话框圆角。默认的 AlertDialog 是直角，很生硬，
          这里换成带圆角背景的自定义主题 -->

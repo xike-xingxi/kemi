@@ -109,6 +109,7 @@ public final class Wallpaper {
             private Shader glow;
             /** 上一次画的高度。键盘弹出会改高度，变了就得重算渐变 */
             private int lastH = -1;
+            private int lastW = -1;
 
             @Override
             public void draw(Canvas canvas) {
@@ -119,10 +120,11 @@ public final class Wallpaper {
 
                 // 高度变了要重做 shader：
                 // 否则键盘弹出把可视区压短，渐变还按旧高度算，会出现一道断层
-                if (h != lastH) {
+                if (h != lastH || w != lastW) { // P10 缓存键含宽，旋转/分屏光晕不偏
                     base = null;
                     glow = null;
                     lastH = h;
+                    lastW = w;
                 }
 
                 // 底色：竖直渐变

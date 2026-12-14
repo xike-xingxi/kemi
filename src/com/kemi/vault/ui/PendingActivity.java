@@ -31,7 +31,7 @@ import java.util.Locale;
  *
  * 存进来之后可以改标题再存，不然一堆包名根本认不出是哪家。
  */
-public class PendingActivity extends Activity {
+public class PendingActivity extends BaseActivity {
 
     private ScrollView scroll;
     private LinearLayout outer;
@@ -79,7 +79,7 @@ public class PendingActivity extends Activity {
         // 顶栏：固定在滚动区外面，标题居中
         TextView back = Ui.text(this, "‹ 返回", 15f, Ui.TEXT_ON_BG_DIM);
         back.setTypeface(back.getTypeface(), android.graphics.Typeface.BOLD);
-        back.setPadding(0, Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
+        back.setPadding(0, Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14)); Ui.asButton(back, "返回");
         Ui.pressable(back);
         back.setOnClickListener(v -> finish());
         View top = Ui.topBar(this, back, "待确认", null);
@@ -87,7 +87,7 @@ public class PendingActivity extends Activity {
 
         TextView intro = Ui.text(this,
             "下面这些是你在别的 APP 登录后自动抓到的。\n"
-            + "看一眼：对就存进可密，不对就丢掉。", 12.5f, Ui.TEXT_ON_BG_DIM);
+            + "看一眼：对就存进可密，不对就丢掉。", 13f, Ui.TEXT_ON_BG_DIM);
         intro.setLineSpacing(0, 1.35f);
         root.addView(intro);
 
@@ -152,7 +152,7 @@ public class PendingActivity extends Activity {
         // 时间
         String when = new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
                 .format(new Date(it.capturedAt));
-        TextView time = Ui.text(this, when, 11.5f, Ui.TEXT_DIM);
+        TextView time = Ui.text(this, when, 12f, Ui.TEXT_DIM);
         time.setPadding(0, Ui.dp(this, 3), 0, Ui.dp(this, 8));
         card.addView(time);
 
@@ -162,7 +162,7 @@ public class PendingActivity extends Activity {
             card.addView(fieldRow("邮箱", it.email));
         }
         if (!it.phone.isEmpty()) card.addView(fieldRow("手机", it.phone));
-        if (!it.password.isEmpty()) card.addView(fieldRow("密码", it.password));
+        if (!it.password.isEmpty()) card.addView(passwordRow(it.password));
 
         card.addView(Ui.spacer(this, 12));
 
@@ -182,9 +182,17 @@ public class PendingActivity extends Activity {
         drop.setTextColor(Ui.DANGER);
         Ui.pressable(drop);
         drop.setOnClickListener(v -> {
-            store.remove(it);
-            refresh();
-            Toast.makeText(this, "已丢掉", Toast.LENGTH_SHORT).show();
+            android.app.AlertDialog d = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
+                .setTitle("丢掉这条？")
+                .setMessage("抓到的账号密码会删掉，找不回来。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("丢掉", (dd, w) -> {
+                    store.remove(it);
+                    refresh();
+                    Toast.makeText(this, "已丢掉", Toast.LENGTH_SHORT).show();
+                }).create());
+            android.widget.Button pos = d.getButton(AlertDialog.BUTTON_POSITIVE);
+            if (pos != null) pos.setTextColor(Ui.DANGER);
         });
         LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -194,12 +202,36 @@ public class PendingActivity extends Activity {
         return card;
     }
 
+    /** S12/X19：密码默认掩码，点显示才露 */
+    private LinearLayout passwordRow(String value) {
+        LinearLayout row = Ui.row(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
+        TextView l = Ui.text(this, "密码", 13f, Ui.TEXT_DIM);
+        l.setMinWidth(Ui.dp(this, 44));
+        row.addView(l);
+        TextView v = Ui.text(this, "••••••", 14f, Ui.TEXT);
+        v.setSingleLine(true);
+        v.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        row.addView(v, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView toggle = Ui.pill(this, "显示", Ui.ACCENT, 0x1A000000);
+        boolean[] shown = {false};
+        toggle.setOnClickListener(x -> {
+            shown[0] = !shown[0];
+            v.setText(shown[0] ? value : "••••••");
+            toggle.setText(shown[0] ? "隐藏" : "显示");
+            toggle.setContentDescription(shown[0] ? "隐藏密码" : "显示密码");
+        });
+        row.addView(toggle);
+        return row;
+    }
+
     private LinearLayout fieldRow(String label, String value) {
         LinearLayout row = Ui.row(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
 
-        TextView l = Ui.text(this, label, 12.5f, Ui.TEXT_DIM);
+        TextView l = Ui.text(this, label, 13f, Ui.TEXT_DIM);
         l.setMinWidth(Ui.dp(this, 44));
         row.addView(l);
 
@@ -220,9 +252,14 @@ public class PendingActivity extends Activity {
             input.setSelection(input.getText().length());
         }
 
-        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+        LinearLayout box = Ui.column(this);
+        int pad = Ui.dp(this, 20);
+        box.setPadding(pad, pad, pad, pad);
+        box.addView(input);
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("存成什么名字")
-            .setView(input)
+            .setView(Ui.dialogScroll(this, box))
             .setPositiveButton("存", (d, w) -> {
                 String t = input.getText().toString().trim();
                 if (t.isEmpty()) t = guess;
@@ -230,19 +267,19 @@ public class PendingActivity extends Activity {
                 doSave(it, t);
             })
             .setNegativeButton("取消", null)
-            .show();
+            .create());
     }
 
     private void doSave(PendingSave.Item it, String title) {
         Vault v = App.get().getVault();
         if (v == null) {
-            Toast.makeText(this, "库已锁定", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "库已锁定，先解锁再存", Toast.LENGTH_SHORT).show();
             return;
         }
 
         try {
             // 已经有一模一样的条目就不重复添加，改成问要不要更新
-            Entry same = findByUsername(v, it.username, it.email);
+            Entry same = findByUsername(v, it);
             if (same != null) {
                 askUpdate(v, same, it, title);
                 return;
@@ -274,13 +311,13 @@ public class PendingActivity extends Activity {
                 });
 
         } catch (Exception ex) {
-            Toast.makeText(this, "存失败：" + ex.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "存失败，再试一次；还不行先导出备份", Toast.LENGTH_LONG).show();
         }
     }
 
     /** 库里已经有这个账号，问是更新密码还是另存一条 */
     private void askUpdate(Vault v, Entry existing, PendingSave.Item it, String title) {
-        new AlertDialog.Builder(this, Ui.dialogTheme(this))
+        Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("已经有这条了")
             .setMessage("可密里已经有一条「" + existing.title + "」，账号是 "
                 + (it.username.isEmpty() ? it.email : it.username) + "。\n\n"
@@ -310,7 +347,7 @@ public class PendingActivity extends Activity {
             })
             .setNeutralButton("另存一条", (d, w) -> forceSaveNew(v, it, title))
             .setNegativeButton("取消", null)
-            .show();
+            .create());
     }
 
     private void forceSaveNew(Vault v, PendingSave.Item it, String title) {
@@ -338,15 +375,19 @@ public class PendingActivity extends Activity {
             });
     }
 
-    private Entry findByUsername(Vault v, String username, String email) {
-        String u = nz(username).toLowerCase(java.util.Locale.ROOT);
-        String m = nz(email).toLowerCase(java.util.Locale.ROOT);
+    /** F11：账号相同还不够，站点/标题也要对上，才算同一条 */
+    private Entry findByUsername(Vault v, PendingSave.Item it) {
+        String u = nz(it.username).toLowerCase(java.util.Locale.ROOT);
+        String m = nz(it.email).toLowerCase(java.util.Locale.ROOT);
+        if (u.isEmpty() && m.isEmpty()) return null;
         for (Entry e : v.entries()) {
-            if (u.isEmpty() && m.isEmpty()) return null;
             String eu = nz(e.username).toLowerCase(java.util.Locale.ROOT);
             String em = nz(e.email).toLowerCase(java.util.Locale.ROOT);
-            if (!u.isEmpty() && u.equals(eu)) return e;
-            if (!m.isEmpty() && m.equals(em)) return e;
+            boolean acct = (!u.isEmpty() && u.equals(eu)) || (!m.isEmpty() && m.equals(em));
+            if (!acct) continue;
+            boolean site = com.kemi.vault.util.DomainUtil.siteMatches(it.url, e.urls)
+                    || (!nz(it.title).isEmpty() && nz(it.title).equalsIgnoreCase(nz(e.title)));
+            if (site) return e;
         }
         return null;
     }

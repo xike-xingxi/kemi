@@ -98,7 +98,8 @@ public final class Entry {
         // 备注命中：摘一小段带关键词的话
         if (notes != null && !notes.isEmpty()
                 && notes.toLowerCase(java.util.Locale.ROOT).contains(q)) {
-            return excerpt(notes, q, "备注");
+            // X17：备注命中只说「备注命中」，不把备注原文摘上屏（肩窥面）
+            return "备注命中";
         }
         // 标题命中就没什么好说的，正常副标题即可
         if (title != null && title.toLowerCase(java.util.Locale.ROOT).contains(q)) {
@@ -287,6 +288,40 @@ public final class Entry {
         e.createdAt = in.readLong();
         e.updatedAt = in.readLong();
         return e;
+    }
+
+    /** 多关键词 AND 搜索（F1）：空格拆词，每词都要在任一字段命中 */
+    public boolean matchesQuery(String query) {
+        if (query == null || query.trim().isEmpty()) return true;
+        String hay = searchHaystack();
+        for (String w : query.trim().toLowerCase(java.util.Locale.ROOT).split("\\s+")) {
+            if (!w.isEmpty() && !hay.contains(w)) return false;
+        }
+        return true;
+    }
+
+    private transient String cachedHaystack;
+    private transient int cachedHaystackHash;
+
+    /** 小写搜索串缓存（P6）：字段指纹变了才重拼 */
+    public String searchHaystack() {
+        int h = java.util.Objects.hash(title, username, email, phone, notes,
+                urls == null ? 0 : urls.hashCode(), custom == null ? 0 : custom.hashCode());
+        if (cachedHaystack != null && h == cachedHaystackHash) return cachedHaystack;
+        StringBuilder sb = new StringBuilder();
+        appendLower(sb, title); appendLower(sb, username); appendLower(sb, email);
+        appendLower(sb, phone); appendLower(sb, notes);
+        if (urls != null) for (String u : urls) appendLower(sb, u);
+        if (custom != null) for (Map.Entry<String, String> e : custom.entrySet()) {
+            appendLower(sb, e.getKey()); appendLower(sb, e.getValue());
+        }
+        cachedHaystack = sb.toString();
+        cachedHaystackHash = h;
+        return cachedHaystack;
+    }
+
+    private static void appendLower(StringBuilder sb, String s) {
+        if (s != null && !s.isEmpty()) sb.append(s.toLowerCase(java.util.Locale.ROOT)).append('\n');
     }
 
     /** 深拷贝，编辑时用副本，取消就不影响原件 */
