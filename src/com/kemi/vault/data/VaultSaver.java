@@ -41,18 +41,29 @@ public final class VaultSaver {
             });
     private static final Object LOCK = new Object();
 
-    /** 写一份已拍好的快照（只在队列线程或持 LOCK 时调用） */
-    private static void writeSnapshot(Context ctx, Vault.SaveSnapshot snap) throws Exception {
+    /**
+     * 写一份已拍好的快照（只在队列线程或持 LOCK 时调用）。
+     * B-3/B-3R：.bak 刷新判定只看磁盘迁移标志（覆盖导入后
+     * 内存已是 v3、磁盘仍是旧格式时标志仍在，首次落盘照样
+     * 刷新），收口在 VaultStore.writeVaultFile——迁移首次
+     * v3 落盘把 .bak 刷新为 v3，刷新失败保留标志下次重试，
+     * 日常 .bak=上一版不变。保存后刷 SP 分类缓存（B-1）。
+     */
+    private static void writeSnapshot(Context ctx, Vault vault,
+                                      Vault.SaveSnapshot snap) throws Exception {
         synchronized (LOCK) {
-            VaultStore.write(ctx, snap.toFileBytes());
+            VaultStore.writeVaultFile(ctx, snap.toFileBytes(), false, vault);
+            if (vault != null) FieldStore.syncFromVault(ctx, vault);
         }
     }
 
     /** 同步落盘。调用方自己保证不在主线程；与异步版共用同一队列保序 */
     public static void save(final Context ctx, Vault vault) throws Exception {
+        // B-1：分类门控开时 SP 灌入，门控关时以库内分类为准刷 SP 缓存
+        FieldStore.reconcileCategories(ctx, vault);
         if ("kemi-vault-saver".equals(Thread.currentThread().getName())) {
             // 队列线程自己调同步版：直接写，免得等自己死锁
-            writeSnapshot(ctx, vault.snapshotForSave());
+            writeSnapshot(ctx, vault, vault.snapshotForSave());
             return;
         }
         final Vault.SaveSnapshot snap;
@@ -60,7 +71,7 @@ public final class VaultSaver {
         synchronized (LOCK) {
             snap = vault.snapshotForSave();
             done = QUEUE.submit(() -> {
-                writeSnapshot(ctx, snap);
+                writeSnapshot(ctx, vault, snap);
                 return null;
             });
         }
@@ -75,6 +86,8 @@ public final class VaultSaver {
 
     /** 异步落盘：受理时拍快照，后台线程加密+写文件，结果回主线程 */
     public static void saveAsync(final Activity act, final Vault vault, final Done done) {
+        // B-1：分类门控开时 SP 灌入，门控关时以库内分类为准刷 SP 缓存
+        FieldStore.reconcileCategories(act, vault);
         final Vault.SaveSnapshot snap;
         try {
             synchronized (LOCK) {
@@ -82,7 +95,7 @@ public final class VaultSaver {
                 QUEUE.execute(() -> {
                     Exception err = null;
                     try {
-                        writeSnapshot(act, snap);
+                        writeSnapshot(act, vault, snap);
                     } catch (Exception e) {
                         err = e;
                     }

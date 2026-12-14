@@ -59,6 +59,103 @@ public final class Entry {
     public long createdAt;
     /** 最后修改时间（毫秒），同步冲突靠它判断 */
     public long updatedAt;
+    /** 置顶（格式 v3）：任何排序档位下置顶组排在非置顶之前 */
+    public boolean pinned;
+    /** 软删时刻（格式 v3）：0=未删，>0 表示在回收站 */
+    public long deletedAt;
+    /** 分类稳定 id（格式 v3）；"" 表示未定，靠 type 推导（老数据） */
+    public String categoryId = "";
+    /** 关联的原生 App 包名（格式 v3），多值；Autofill 精确全等匹配 */
+    public List<String> packageNames = new ArrayList<>();
+    /** v3 记录尾部未知字节（未来版本追加字段），原样往返保留，不进 UI */
+    public byte[] unknownTail = new byte[0];
+
+    /** 是否在回收站 */
+    public boolean isDeleted() {
+        return deletedAt > 0;
+    }
+
+    // ---------------- 包名校验与增删（格式 v3） ----------------
+
+    /**
+     * 合法包名：至少两段，每段以字母开头、只含字母/数字/下划线，
+     * 总长 <=255。大小写敏感、原样保存（匹配时全等，不放宽）。
+     */
+    public static boolean isValidPackageName(String pkg) {
+        if (pkg == null || pkg.length() < 3 || pkg.length() > 255) return false;
+        int segments = 0;
+        int segStart = 0;
+        for (int i = 0; i <= pkg.length(); i++) {
+            if (i == pkg.length() || pkg.charAt(i) == '.') {
+                int segLen = i - segStart;
+                if (segLen <= 0) return false;
+                char first = pkg.charAt(segStart);
+                if (!isAsciiLetter(first)) return false;
+                for (int j = segStart + 1; j < i; j++) {
+                    char c = pkg.charAt(j);
+                    if (!isAsciiLetter(c) && !(c >= '0' && c <= '9') && c != '_') return false;
+                }
+                segments++;
+                segStart = i + 1;
+            }
+        }
+        return segments >= 2;
+    }
+
+    private static boolean isAsciiLetter(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    }
+
+    /** 过滤非法/重复包名（保序），导入/QR/CSV 落位时用，不丢整条记录 */
+    public static List<String> sanitizePackageNames(List<String> in) {
+        List<String> out = new ArrayList<>();
+        if (in == null) return out;
+        for (String pkg : in) {
+            String t = pkg == null ? "" : pkg.trim();
+            if (isValidPackageName(t) && !out.contains(t)) out.add(t);
+        }
+        return out;
+    }
+
+    /** 加一个包名：非法或已存在返回 false */
+    public boolean addPackage(String pkg) {
+        String t = pkg == null ? "" : pkg.trim();
+        if (!isValidPackageName(t)) return false;
+        if (packageNames == null) packageNames = new ArrayList<>();
+        if (packageNames.contains(t)) return false;
+        packageNames.add(t);
+        return true;
+    }
+
+    /** 删一个包名（全等匹配），删掉返回 true */
+    public boolean removePackage(String pkg) {
+        if (packageNames == null || pkg == null) return false;
+        return packageNames.remove(pkg.trim());
+    }
+
+    /** 整体替换包名列表：任一非法则整单拒绝、原列表不动（全有或全无） */
+    public boolean setPackageNames(List<String> pkgs) {
+        List<String> clean = new ArrayList<>();
+        if (pkgs != null) {
+            for (String pkg : pkgs) {
+                String t = pkg == null ? "" : pkg.trim();
+                if (t.isEmpty()) continue;
+                if (!isValidPackageName(t)) return false;
+                if (!clean.contains(t)) clean.add(t);
+            }
+        }
+        packageNames = clean;
+        return true;
+    }
+
+    /** 包名精确全等命中（大小写敏感，不做子串/前缀放宽） */
+    public boolean matchesPackage(String pkg) {
+        if (pkg == null || pkg.isEmpty() || packageNames == null) return false;
+        for (String p : packageNames) {
+            if (pkg.equals(p)) return true;
+        }
+        return false;
+    }
 
     /** 一个历史密码 */
     public static final class PasswordHistory {
@@ -177,7 +274,11 @@ public final class Entry {
         return new String(b, StandardCharsets.UTF_8);
     }
 
-    /** 序列化到字节流（格式 v2），字段顺序固定 */
+    /**
+     * 序列化一条的记录内容（格式 v3）：v2 全部字段同序在前，
+     * 尾部追加 pinned/deletedAt/categoryId/packageNames，
+     * 最后原样写回 unknownTail。长度前缀由 VaultData 负责。
+     */
     public void write(DataOutputStream out) throws Exception {
         writeStr(out, id);
         writeStr(out, title);
@@ -205,11 +306,44 @@ public final class Entry {
         }
         out.writeLong(createdAt);
         out.writeLong(updatedAt);
+        // ---- 格式 v3 追加字段 ----
+        out.writeBoolean(pinned);
+        out.writeLong(deletedAt);
+        writeStr(out, categoryId);
+        List<String> pkgs = sanitizePackageNames(packageNames);
+        out.writeInt(pkgs.size());
+        for (String pkg : pkgs) writeStr(out, pkg);
+        if (unknownTail != null && unknownTail.length > 0) out.write(unknownTail);
     }
 
-    /** 从字节流读回一条（按整库格式版本分发） */
+    /** 从字节流读回一条（按整库格式版本分发）；v3 的 in 必须是单条记录的完整字节 */
     public static Entry read(DataInputStream in, int fmt) throws Exception {
+        if (fmt >= 3) return readV3(in);
         return fmt >= 2 ? readV2(in) : readV1(in);
+    }
+
+    /** 格式 v3 的读法：先按 v2 读公共部分，再读追加字段，剩余字节存 unknownTail */
+    private static Entry readV3(DataInputStream in) throws Exception {
+        Entry e = readV2(in);
+        e.pinned = in.readBoolean();
+        e.deletedAt = in.readLong();
+        if (e.deletedAt < 0) e.deletedAt = 0;
+        e.categoryId = readStr(in);
+        int pkgCount = in.readInt();
+        if (pkgCount < 0 || pkgCount > 100) throw new IllegalArgumentException("包名数量异常");
+        e.packageNames = new ArrayList<>();
+        for (int i = 0; i < pkgCount; i++) {
+            String pkg = readStr(in);
+            if (isValidPackageName(pkg) && !e.packageNames.contains(pkg)) {
+                e.packageNames.add(pkg);
+            }
+        }
+        int tail = in.available();
+        if (tail > 0) {
+            e.unknownTail = new byte[tail];
+            in.readFully(e.unknownTail);
+        }
+        return e;
     }
 
     /** 格式 v2 的读法：长度前缀字符串 + TOTP 参数 */
@@ -347,6 +481,12 @@ public final class Entry {
         }
         e.createdAt = createdAt;
         e.updatedAt = updatedAt;
+        e.pinned = pinned;
+        e.deletedAt = deletedAt;
+        e.categoryId = categoryId == null ? "" : categoryId;
+        e.packageNames = packageNames == null
+                ? new ArrayList<String>() : new ArrayList<>(packageNames);
+        e.unknownTail = unknownTail == null ? new byte[0] : unknownTail.clone();
         return e;
     }
 
@@ -354,33 +494,22 @@ public final class Entry {
         return s == null ? "" : s;
     }
 
-    /** 从完整字节流反序列化一个条目列表，供整库加解密使用 */
+    /**
+     * 条目列表 -> 整库明文字节（格式 v3，无分类/墓碑段内容）。
+     * 整库序列化请走 VaultData（带分类/墓碑）；此方法保留给旧调用方与测试。
+     */
     public static byte[] serializeAll(List<Entry> entries) throws Exception {
-        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-        DataOutputStream out = new DataOutputStream(bos);
-        out.writeInt(VaultFormat.ENTRY_FORMAT_VERSION);
-        out.writeInt(entries.size());
-        for (Entry e : entries) e.write(out);
-        out.flush();
-        return bos.toByteArray();
+        VaultData d = new VaultData();
+        if (entries != null) d.entries.addAll(entries);
+        return VaultData.serialize(d);
     }
 
-    /** 反序列化整个条目列表。v1（writeUTF、无 TOTP 参数）和 v2 都能读 */
+    /**
+     * 整库明文字节 -> 条目列表。v1/v2/v3 都能读；
+     * 分类/墓碑段在此丢弃，需要它们请用 VaultData.deserialize。
+     */
     public static List<Entry> deserializeAll(byte[] data) throws Exception {
-        DataInputStream in = new DataInputStream(new ByteArrayInputStream(data));
-        int fmt = in.readInt();
-        if (fmt != 1 && fmt != VaultFormat.ENTRY_FORMAT_VERSION) {
-            throw new IllegalArgumentException("条目数据版本不支持：" + fmt);
-        }
-        int count = in.readInt();
-        if (count < 0 || count > 100_000) throw new IllegalArgumentException("条目数量异常");
-        List<Entry> list = new ArrayList<>(count);
-        for (int i = 0; i < count; i++) list.add(Entry.read(in, fmt));
-        return list;
+        return VaultData.deserialize(data).entries;
     }
 
-    private static final class VaultFormat {
-        /** v2：长度前缀字符串（去掉 writeUTF 的 64KB 上限）+ TOTP 算法/位数/周期 */
-        static final int ENTRY_FORMAT_VERSION = 2;
-    }
 }

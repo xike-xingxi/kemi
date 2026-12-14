@@ -1,0 +1,55 @@
+package com.kemi.vault.util;
+
+/**
+ * 自动锁定时间判定（纯函数，可单测；App 只负责拿当前时间与档位）。
+ *
+ * 两条线分开算，别混：
+ *   - 离开线：整个 APP 退到后台的时刻 backgroundedAt，离开时长
+ *     达到档位秒数就该重新验证。档位 0 = 每次离开都要验证
+ *     （只要真退过后台就到期）；档位 -1 = 不按离开算
+ *     （仅重启/从不）。
+ *   - 闲置线：前台最后一次操作时刻 lastActiveAt，闲置达到档位
+ *     秒数就锁。档位 <=0 不做前台闲置锁（每次离开档靠离开线，
+ *     仅重启/从不本来就不锁）。
+ *
+ * 星语 B1 的教训：判定本身没错，错在 Autofill 认证页只在
+ * onCreate 查一次。调用方必须在真正交出明文之前复查 canFill，
+ * 不能拿页面打开那一刻的结论用到点击那一刻。
+ */
+public final class LockPolicy {
+
+    private LockPolicy() {
+    }
+
+    /** 离开后台是否已到期（该重新验证） */
+    public static boolean isBackgroundDue(int delaySeconds,
+                                          long backgroundedAtMs,
+                                          long nowMs) {
+        if (delaySeconds < 0 || backgroundedAtMs <= 0) return false;
+        long elapsed = (nowMs - backgroundedAtMs) / 1000L;
+        return elapsed >= delaySeconds;
+    }
+
+    /** 前台闲置是否已到期（该自动锁定） */
+    public static boolean isIdleDue(int delaySeconds,
+                                    long lastActiveAtMs,
+                                    long nowMs) {
+        if (delaySeconds <= 0 || lastActiveAtMs <= 0) return false;
+        long elapsed = (nowMs - lastActiveAtMs) / 1000L;
+        return elapsed >= delaySeconds;
+    }
+
+    /**
+     * 此刻能不能把明文交出去（Autofill 回填的最后一道闸）：
+     * 库得开着，且离开线、闲置线都没到期。
+     */
+    public static boolean canFill(boolean hasVault,
+                                  int delaySeconds,
+                                  long backgroundedAtMs,
+                                  long lastActiveAtMs,
+                                  long nowMs) {
+        return hasVault
+                && !isBackgroundDue(delaySeconds, backgroundedAtMs, nowMs)
+                && !isIdleDue(delaySeconds, lastActiveAtMs, nowMs);
+    }
+}

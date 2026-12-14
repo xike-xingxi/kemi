@@ -13,7 +13,7 @@
          这里换成带圆角背景的自定义主题 -->
     <style name="KemiDialog" parent="@android:style/Theme.Material.Dialog.Alert">
         <item name="android:windowBackground">@drawable/dialog_bg</item>
-        <item name="android:colorAccent">#4A3BA8</item>
+        <item name="android:colorAccent">#2E2273</item>
         <item name="android:textColorPrimary">#0D0D14</item>
         <!-- setItems 列表项单走这个属性，不设就还是默认白字 -->
         <item name="android:textColorAlertDialogListItem">#0D0D14</item>

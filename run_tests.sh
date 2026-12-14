@@ -2,6 +2,13 @@
 # 一键跑全部单测并汇总。纯 JVM 组不需要 Android；
 # VaultStoreTest 用临时生成的最小 Context 桩编译纯 File 核心；
 # PendingSaveTest/PendingTest 需要 org.json + android.jar，缺了明确报跳过。
+#
+# 星语 D1/D2 补修（测试门禁两道漏洞）：
+#   - 测试类崩溃/非零退出/没有汇总行，一律判失败、脚本非零退出
+#     （旧版管道接 tee 没开 pipefail，崩溃记 0/0 还 exit 0）。
+#   - Pending 组因缺依赖跳过时，汇总明示跳过项数与缺什么；
+#     KEMI_REQUIRE_FULL_TESTS=1 时跳过即非零退出（build.sh 出包
+#     默认带这个门，确需跳过用 KEMI_ALLOW_SKIP_TESTS=1 放行）。
 set -u
 cd "$(dirname "$0")"
 JAVAC="${JAVA_HOME:+$JAVA_HOME/bin/}javac"
@@ -10,20 +17,34 @@ command -v "$JAVAC" >/dev/null 2>&1 || { echo "找不到 javac（装 JDK 17+ 或
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 TOTAL_PASS=0; TOTAL_FAIL=0; FAILED_CLASSES=""
+SKIPPED_COUNT=0; SKIPPED_WHAT=""
 
 run_class() {
   echo "--- $1 ---"
   LOG="$OUT/$1.log"
-  if "$JAVA" -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -cp "$2" "com.kemi.vault.$1" 2>&1 | tee "$LOG"; then :; else FAILED_CLASSES="$FAILED_CLASSES $1"; fi
+  "$JAVA" -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -cp "$2" "com.kemi.vault.$1" 2>&1 | tee "$LOG"
+  RC=${PIPESTATUS[0]}
   LINE=$(grep '=====' "$LOG" | tail -1)
   [ -z "$LINE" ] && LINE=$(grep -E "^$1:" "$LOG" | tail -1)
   P=$(echo "$LINE" | grep -o '[0-9]\+' | head -1); F=$(echo "$LINE" | grep -o '[0-9]\+' | tail -1)
   TOTAL_PASS=$((TOTAL_PASS + ${P:-0})); TOTAL_FAIL=$((TOTAL_FAIL + ${F:-0}))
+  if [ "$RC" -ne 0 ]; then
+    echo "!! $1 退出码 $RC（崩溃或断言失败），判失败"
+    FAILED_CLASSES="$FAILED_CLASSES $1"
+  elif [ -z "$LINE" ]; then
+    echo "!! $1 没有汇总行（跑一半没了？），判失败"
+    FAILED_CLASSES="$FAILED_CLASSES $1"
+  elif [ "${F:-0}" -gt 0 ]; then
+    FAILED_CLASSES="$FAILED_CLASSES $1"
+  elif [ "$(( ${P:-0} + ${F:-0} ))" -eq 0 ]; then
+    echo "!! $1 汇总 0 项，等于没跑，判失败"
+    FAILED_CLASSES="$FAILED_CLASSES $1"
+  fi
 }
 
 echo "== 编译纯 JVM 源码 =="
 mapfile -t PURE_SRC < <(grep -rlL 'import android\|import org.json' src --include='*.java')
-PURE_TESTS="CryptoTest VaultTest GenTest DomainTest QrTest TotpTest AutofillMatchTest PasteParserTest ExtraTest"
+PURE_TESTS="CryptoTest VaultTest GenTest DomainTest QrTest TotpTest AutofillMatchTest PasteParserTest ExtraTest V3Test XingyuFixTest"
 TEST_FILES=""
 for t in $PURE_TESTS; do TEST_FILES="$TEST_FILES test/com/kemi/vault/$t.java"; done
 "$JAVAC" -encoding UTF-8 -d "$OUT/classes" "${PURE_SRC[@]}" $TEST_FILES || exit 1
@@ -63,12 +84,26 @@ if [ -n "$ORG_JSON" ] && [ -f "$ANDROID_JAR_FILE" ]; then
     echo "Pending 组编译失败"; FAILED_CLASSES="$FAILED_CLASSES Pending"
   fi
 else
-  echo "跳过 PendingSaveTest(7) + PendingTest(18)：缺 org.json jar 或 android.jar"
-  echo "（把 org.json jar 放 toolchain/org.json.jar、android.jar 放 toolchain/android-35/ 后可跑）"
+  MISSING=""
+  [ -z "$ORG_JSON" ] && MISSING="$MISSING org.json jar（放 toolchain/org.json.jar 或设 ORG_JSON_JAR）"
+  [ ! -f "$ANDROID_JAR_FILE" ] && MISSING="$MISSING android.jar（放 toolchain/android-35/android.jar 或设 ANDROID_JAR）"
+  SKIPPED_COUNT=41
+  SKIPPED_WHAT="PendingSaveTest(11) + PendingTest(30)，缺：$MISSING"
+  echo "跳过 $SKIPPED_WHAT"
 fi
 
 echo
-echo "===== 汇总：通过 $TOTAL_PASS / 失败 $TOTAL_FAIL ====="
+if [ "$SKIPPED_COUNT" -gt 0 ]; then
+  echo "===== 汇总：通过 $TOTAL_PASS / 失败 $TOTAL_FAIL / 跳过 $SKIPPED_COUNT（$SKIPPED_WHAT）====="
+else
+  echo "===== 汇总：通过 $TOTAL_PASS / 失败 $TOTAL_FAIL / 跳过 0 ====="
+fi
 if [ -n "$FAILED_CLASSES" ] || [ "$TOTAL_FAIL" -gt 0 ]; then
   echo "失败类：$FAILED_CLASSES"; exit 1
+fi
+if [ "$SKIPPED_COUNT" -gt 0 ] && [ "${KEMI_REQUIRE_FULL_TESTS:-}" = "1" ]; then
+  echo "!! 有 $SKIPPED_COUNT 项测试因缺依赖被跳过，KEMI_REQUIRE_FULL_TESTS=1 要求跑全，判失败"
+  echo "   补依赖：$SKIPPED_WHAT"
+  echo "   确需跳过：KEMI_ALLOW_SKIP_TESTS=1 bash build.sh（出包时显式放行）"
+  exit 2
 fi

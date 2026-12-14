@@ -43,13 +43,17 @@ public class MainActivity extends BaseActivity {
     private Runnable searchPending;
     /** 已展开的分组 key，列表刷新后保持展开状态（以前一刷新就塌回去） */
     private final java.util.Set<String> expandedGroups = new java.util.HashSet<>();
-    private Integer filterType = null; // F1 分类筛选，null=全部
+    private String filterCategoryId = null; // F1/v3 分类筛选（库内分类 id），null=全部
+    private TextView trashBtn;
     private LinearLayout chipsBox;
     private android.widget.FrameLayout frameBox;
     private LinearLayout undoBar;
     private Entry lastDeleted;
+    /** 撤销条自动隐藏计时，连删时先撤旧计时免得新条被提前藏 */
+    private Runnable undoHide;
     private String lastFingerprint = "";
-    private java.util.Map<Integer, String> typeNames = new java.util.HashMap<>();
+    /** 列表入场 stagger 只播首次进入/解锁后，搜索重建不播 */
+    private boolean listStaggerPending = true;
 
     /** 一组同站账号（带组 key，方便记展开状态） */
     private static final class GroupItem {
@@ -114,6 +118,7 @@ public class MainActivity extends BaseActivity {
         if (root != null) {
             com.kemi.vault.ui.Wallpaper.applyCurrent(root, this);
         }
+        rebuildChips();
         refreshList();
         maybePromptPending();
     }
@@ -171,10 +176,25 @@ public class MainActivity extends BaseActivity {
 
         topBar.addView(Ui.flexible(this));
 
+        // 回收站（v3）：带数量，删错了从这里恢复
+        trashBtn = Ui.text(this, "回收站", 14f, Ui.TEXT_ON_BG_DIM);
+        trashBtn.setTypeface(trashBtn.getTypeface(), android.graphics.Typeface.BOLD);
+        trashBtn.setPadding(Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 4), Ui.dp(this, 14));
+        trashBtn.setMinHeight(Ui.dp(this, 48));
+        trashBtn.setSingleLine(true); // 大字体下不折行（建议 9，真机待验）
+        Ui.asButton(trashBtn, "回收站");
+        Ui.pressable(trashBtn);
+        trashBtn.setOnClickListener(v -> startActivity(
+                new Intent(this, TrashActivity.class)));
+        topBar.addView(trashBtn);
+        updateTrashBtn();
+
         // 导入一条：粘贴二维码扫出的 KEMI1: 文字（二维码传递的接收端）
         TextView importBtn = Ui.text(this, "导入", 14f, Ui.TEXT_ON_BG_DIM);
         importBtn.setTypeface(importBtn.getTypeface(), android.graphics.Typeface.BOLD);
-        importBtn.setPadding(Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 4), Ui.dp(this, 14)); Ui.asButton(importBtn, "导入一条记录");
+        importBtn.setPadding(Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 4), Ui.dp(this, 14));
+        importBtn.setMinHeight(Ui.dp(this, 48)); importBtn.setSingleLine(true);
+        Ui.asButton(importBtn, "导入一条记录");
         Ui.pressable(importBtn);
         importBtn.setOnClickListener(v -> showPasteImportDialog());
         topBar.addView(importBtn);
@@ -182,13 +202,20 @@ public class MainActivity extends BaseActivity {
         // 设置
         TextView settings = Ui.text(this, "设置", 14f, Ui.TEXT_ON_BG_DIM);
         settings.setTypeface(settings.getTypeface(), android.graphics.Typeface.BOLD);
-        settings.setPadding(Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14)); Ui.asButton(settings, "设置");
+        settings.setPadding(Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14));
+        settings.setMinHeight(Ui.dp(this, 48)); settings.setSingleLine(true);
+        Ui.asButton(settings, "设置");
         Ui.pressable(settings);
         settings.setOnClickListener(v -> startActivity(
                 new Intent(this, SettingsActivity.class)));
         topBar.addView(settings);
 
-        root.addView(topBar);
+        // 顶栏进深玻璃浮动面板（模糊层+66%→60% 染色，白字五套 ≥6.08:1）
+        android.widget.FrameLayout topPanel = Ui.glassPanel(this, topBar, false, true);
+        LinearLayout.LayoutParams topLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        topLp.setMargins(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 4));
+        root.addView(topPanel, topLp);
 
         // ---- 搜索框 ----
         LinearLayout searchBox = Ui.row(this);
@@ -224,6 +251,8 @@ public class MainActivity extends BaseActivity {
         // 清空按钮：以前搜完想看全量只能一个字一个字删
         searchClear = Ui.text(this, "×", 20f, Ui.TEXT_ON_BG_DIM);
         searchClear.setGravity(Gravity.CENTER);
+        searchClear.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, 999,
+                Ui.GLASS_LINE_DARK, 1, this));
         searchClear.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6)); searchClear.setMinHeight(Ui.dp(this,48)); searchClear.setMinWidth(Ui.dp(this,48)); Ui.asButton(searchClear, "清除搜索");
         searchClear.setVisibility(View.GONE);
         Ui.pressable(searchClear);
@@ -245,13 +274,18 @@ public class MainActivity extends BaseActivity {
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         listContainer = Ui.column(this);
-        listContainer.setPadding(pad, 0, pad, Ui.dp(this, 90));
+        listContainer.setPadding(pad, 0, pad, Ui.dp(this, 112));
         scroll.addView(listContainer);
         root.addView(scroll);
 
         emptyView = Ui.text(this, "", 14f, Ui.TEXT_ON_BG_DIM);
         emptyView.setGravity(Gravity.CENTER);
-        emptyView.setPadding(pad, Ui.dp(this, 60), pad, 0);
+        emptyView.setBackground(Ui.darkGlass(26, this));
+        emptyView.setPadding(pad, Ui.dp(this, 18), pad, Ui.dp(this, 18));
+        LinearLayout.LayoutParams emptyLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        emptyLp.setMargins(pad, Ui.dp(this, 24), pad, 0);
+        emptyView.setLayoutParams(emptyLp);
         emptyView.setVisibility(View.GONE);
         root.addView(emptyView);
 
@@ -273,19 +307,24 @@ public class MainActivity extends BaseActivity {
         frame.addView(root, new android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        // 底栏进深玻璃浮动面板（52%→46%，主操作拇指区不变）
+        android.widget.FrameLayout bottomPanel =
+                Ui.glassPanel(this, bottomBar, true, true);
         android.widget.FrameLayout.LayoutParams barLp = new android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         barLp.gravity = Gravity.BOTTOM;
-        frame.addView(bottomBar, barLp);
+        barLp.setMargins(Ui.dp(this, 12), 0, Ui.dp(this, 12), Ui.dp(this, 10));
+        frame.addView(bottomPanel, barLp);
 
         undoBar = Ui.row(this);
-        undoBar.setBackground(Ui.roundRect(0xE61E2430, 12, this));
+        undoBar.setBackground(new GlassDrawable(this, Ui.UNDO_GLASS_TOP,
+                Ui.UNDO_GLASS_BOTTOM, Ui.GLASS_LINE_DARK, 20));
         undoBar.setPadding(Ui.dp(this,16), Ui.dp(this,8), Ui.dp(this,8), Ui.dp(this,8));
         undoBar.setVisibility(View.GONE);
         android.widget.FrameLayout.LayoutParams undoLp = new android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         undoLp.gravity = Gravity.BOTTOM;
-        undoLp.setMargins(pad, 0, pad, Ui.dp(this, 92));
+        undoLp.setMargins(pad, 0, pad, Ui.dp(this, 116));
         frame.addView(undoBar, undoLp);
 
         setContentView(frame);
@@ -325,8 +364,12 @@ public class MainActivity extends BaseActivity {
             .create());
         Ui.keepOpen(dlg, () -> {
                 String text = input.getText().toString().trim();
-                Entry e = com.kemi.vault.transfer.QrPayload.decode(text);
-                if (e == null) {
+                // v3 接收：decodeFull 带分类定义/墓碑/置顶/包名，
+                // 分类先 importCategory 落位重映射，再 merge 走新旧/墓碑判定；
+                // 软删条目绝不分配新 id 当新条目存（会绕过墓碑复活）。
+                com.kemi.vault.transfer.QrPayload.Decoded d =
+                        com.kemi.vault.transfer.QrPayload.decodeFull(text);
+                if (d == null || (d.entry == null && d.tombstone == null)) {
                     input.setError("没认出来，确认粘的是 KEMI1: 开头的内容");
                     input.requestFocus();
                     return false;
@@ -335,59 +378,128 @@ public class MainActivity extends BaseActivity {
                     Toast.makeText(this, "库已锁定，先解锁再导入", Toast.LENGTH_SHORT).show();
                     return false;
                 }
-                // X13：粘贴导入查重（标题+账号相同先问）
-                for (Entry x : vault.entries()) {
-                    if (x.title.equals(e.title) && x.username.equals(e.username) && !e.username.isEmpty()) {
-                        input.setError("库里已经有一条「" + e.title + " / " + e.username + "」了，确认要再导一条就再点一次导入");
-                        if (!"dup-ok".equals(input.getTag())) { input.setTag("dup-ok"); return false; }
-                        break;
+                Ui.ensureCategoriesInVault(this, vault);
+                // 星语 N5：导入前拍快照，落盘失败退回内存
+                final Vault.StateSnapshot beforeImport =
+                        vault.snapshotState();
+                Entry e = d.entry;
+                if (e != null && !e.isDeleted() && vault.findById(e.id) == null) {
+                    // X13：粘贴导入查重（标题+账号相同先问；同 id 走 merge 判定不问）
+                    for (Entry x : vault.entries()) {
+                        if (x.title.equals(e.title) && x.username.equals(e.username) && !e.username.isEmpty()) {
+                            input.setError("库里已经有一条「" + e.title + " / " + e.username + "」了，确认要再导一条就再点一次导入");
+                            if (!"dup-ok".equals(input.getTag())) { input.setTag("dup-ok"); return false; }
+                            break;
+                        }
                     }
                 }
-                e.id = java.util.UUID.randomUUID().toString();
-                vault.save(e);
+                if (d.category != null) {
+                    com.kemi.vault.data.Category mapped =
+                            vault.importCategory(d.category);
+                    if (mapped != null && e != null
+                            && (e.categoryId == null || e.categoryId.isEmpty()
+                                || d.category.id.equals(e.categoryId))) {
+                        e.categoryId = mapped.id;
+                        e.type = mapped.number;
+                    }
+                }
+                final Vault.MergeResult mr;
+                if (e != null) {
+                    java.util.List<Entry> one = new java.util.ArrayList<>();
+                    one.add(e);
+                    mr = vault.merge(one);
+                } else {
+                    // 只有墓碑的载荷：走 mergeData 让删除判定生效
+                    com.kemi.vault.data.VaultData data =
+                            new com.kemi.vault.data.VaultData();
+                    data.tombstones.add(d.tombstone);
+                    mr = vault.mergeData(data);
+                }
+                // 分类可能新增/另存，先写回 SP 再落盘，免得保存时 SP 旧定义盖回去
+                com.kemi.vault.data.FieldStore.syncFromVault(this, vault);
+                final Vault.StateSnapshot afterImport =
+                        vault.snapshotState();
+                lastFingerprint = "";
                 com.kemi.vault.data.VaultSaver.saveAsync(this, vault,
                     new com.kemi.vault.data.VaultSaver.Done() {
                         @Override public void onSaved() {
-                            Toast.makeText(MainActivity.this, "已导入", Toast.LENGTH_SHORT).show();
+                            String msg = "导入结果：" + mr.describe();
+                            if (!mr.skippedTitles.isEmpty()) {
+                                msg += "（跳过的是本机更新或已删除的，不会复活）";
+                            }
+                            Toast.makeText(MainActivity.this, msg,
+                                    Toast.LENGTH_LONG).show();
+                            rebuildChips();
                             refreshList();
                         }
                         @Override public void onError(String msg) {
-                            Toast.makeText(MainActivity.this, "导入后保存失败：" + msg,
-                                    Toast.LENGTH_LONG).show();
+                            Vault cur = App.get().getVault();
+                            boolean rolledBack = cur != null && cur
+                                    .restoreStateIfUnchanged(
+                                            beforeImport, afterImport);
+                            if (rolledBack) {
+                                com.kemi.vault.data.FieldStore
+                                        .syncFromVault(MainActivity.this, cur);
+                                lastFingerprint = "";
+                                rebuildChips();
+                                refreshList();
+                                Toast.makeText(MainActivity.this,
+                                        "导入没存上，已退回导入前。检查存储空间后重新导入",
+                                        Toast.LENGTH_LONG).show();
+                            } else {
+                                Toast.makeText(MainActivity.this,
+                                        "导入没存上，导入内容还留在内存里，请尽快再保存一次",
+                                        Toast.LENGTH_LONG).show();
+                            }
                         }
                     });
                 return true;
         });
     }
 
+    /** 顶栏回收站按钮带数量 */
+    private void updateTrashBtn() {
+        if (trashBtn == null) return;
+        int n = vault == null ? 0 : vault.trashEntries().size();
+        trashBtn.setText(n > 0 ? "回收站(" + n + ")" : "回收站");
+        trashBtn.setContentDescription(n > 0 ? "回收站，" + n + " 条" : "回收站，空");
+    }
+
     private void rebuildChips() {
         if (chipsBox == null) return;
         chipsBox.removeAllViews();
-        java.util.Map<Integer, String> map = com.kemi.vault.data.FieldStore.typeNameMap(this);
+        // v3：分类 chip 用库内分类（随备份走的那份），笔记分类不进筛选（沿用旧口径）
+        Ui.ensureCategoriesInVault(this, vault);
         addChip("全部", null);
-        for (com.kemi.vault.data.FieldStore.Field fld : com.kemi.vault.data.FieldStore.all(this)) {
-            addChip(fld.name, com.kemi.vault.data.FieldStore.typeOfId(this, fld.id));
+        if (vault != null && vault.isUnlocked()) {
+            for (com.kemi.vault.data.Category cat : vault.categories()) {
+                if (com.kemi.vault.data.Category.ID_NOTE.equals(cat.id)) continue;
+                addChip(cat.name, cat.id);
+            }
         }
         String[] sortNames = {"排序：标题", "排序：最近修改", "排序：最近创建"};
-        TextView sort = Ui.pill(this, sortNames[Prefs.getSortMode(this) % 3], Ui.TEXT_ON_BG, 0x33FFFFFF);
+        TextView sort = Ui.pill(this, sortNames[Prefs.getSortMode(this) % 3], Ui.TEXT_ON_BG, Ui.CHIP_GLASS);
+        sort.setContentDescription(sortNames[Prefs.getSortMode(this) % 3] + "，点按切换；置顶的条目始终排前面");
         sort.setOnClickListener(v -> {
             Prefs.setSortMode(this, (Prefs.getSortMode(this) + 1) % 3);
             lastFingerprint = "";
             rebuildChips(); refreshList();
+            Motion.fadeIn(listContainer, Motion.CHIP_MS);
         });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.leftMargin = Ui.dp(this, 12);
         chipsBox.addView(sort, lp);
+        updateTrashBtn();
     }
 
-    private void addChip(String name, Integer type) {
-        boolean sel = (filterType == null && type == null)
-                || (filterType != null && filterType.equals(type));
+    private void addChip(String name, String categoryId) {
+        boolean sel = (filterCategoryId == null && categoryId == null)
+                || (filterCategoryId != null && filterCategoryId.equals(categoryId));
         TextView chip = Ui.pill(this, (sel ? "✓ " : "") + name,
-                sel ? Ui.TEXT : Ui.TEXT_ON_BG, sel ? 0xD9FFFFFF : 0x33FFFFFF);
+                sel ? Ui.TEXT : Ui.TEXT_ON_BG, sel ? 0xD9FFFFFF : Ui.CHIP_GLASS);
         chip.setContentDescription(name + (sel ? "，已选中" : ""));
-        chip.setOnClickListener(v -> { filterType = type; lastFingerprint = ""; rebuildChips(); refreshList(); });
+        chip.setOnClickListener(v -> { filterCategoryId = categoryId; lastFingerprint = ""; rebuildChips(); refreshList(); Motion.fadeIn(listContainer, Motion.CHIP_MS); });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.rightMargin = Ui.dp(this, 8);
@@ -397,24 +509,45 @@ public class MainActivity extends BaseActivity {
     private void refreshList() {
         if (listContainer == null || vault == null) return;
         String q = searchInput == null ? "" : searchInput.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
-        // P4：指纹没变就跳过全量重建（冷进双刷、返回主页无变化）
+        updateTrashBtn();
+        // P4：指纹没变就跳过全量重建（冷进双刷、返回主页无变化）。
+        // v3 指纹纳入：回收站数量、置顶数、分类定义（改名不刷条目
+        // updatedAt，只看 size+maxUpdatedAt 会漏刷分类名/chip）。
         long maxUp = 0;
-        for (Entry e : vault.entries()) maxUp = Math.max(maxUp, e.updatedAt);
-        String fp = vault.entries().size() + "|" + maxUp + "|" + q + "|" + filterType + "|" + Prefs.getSortMode(this);
+        long sumUp = 0;
+        long entryHash = 0;
+        int pinnedCount = 0;
+        for (Entry e : vault.allEntries()) {
+            maxUp = Math.max(maxUp, e.updatedAt);
+            // 建议 5：库里有未来时间戳条目时 maxUp 不动，普通编辑
+            // 靠 updatedAt 之和 + 标题/分类哈希感知，指纹不漏刷
+            sumUp += e.updatedAt;
+            entryHash = entryHash * 31 + (e.title == null ? 0 : e.title.hashCode());
+            entryHash = entryHash * 31
+                    + (e.categoryId == null ? 0 : e.categoryId.hashCode());
+            entryHash = entryHash * 31 + e.type;
+            if (e.pinned && !e.isDeleted()) pinnedCount++;
+        }
+        StringBuilder catFp = new StringBuilder();
+        Ui.ensureCategoriesInVault(this, vault);
+        for (com.kemi.vault.data.Category cat : vault.categories()) {
+            catFp.append(cat.id).append('=').append(cat.name)
+                    .append('#').append(cat.number).append(';');
+        }
+        String fp = vault.entries().size() + "|" + vault.trashEntries().size()
+                + "|" + pinnedCount + "|" + maxUp + "|" + sumUp
+                + "|" + entryHash + "|" + q + "|"
+                + filterCategoryId + "|" + Prefs.getSortMode(this)
+                + "|" + catFp + "|" + Prefs.isGuideShown(this);
         if (fp.equals(lastFingerprint) && listContainer.getChildCount() > 0) return;
         lastFingerprint = fp;
-        typeNames = com.kemi.vault.data.FieldStore.typeNameMap(this); // P5
         listContainer.removeAllViews();
 
         List<Entry> all = vault.entriesSorted(Prefs.getSortMode(this));
 
-        // 先按搜索过滤
-        List<Entry> filtered = new ArrayList<>();
-        for (Entry e : all) {
-            if (filterType != null && e.type != filterType) continue;
-            if (!q.isEmpty() && !e.matchesQuery(q)) continue;
-            filtered.add(e);
-        }
+        // 搜索+分类筛选走核心 searchEntries（置顶优先、不含回收站已处理）
+        List<Entry> filtered = vault.searchEntries(
+                q, Prefs.getSortMode(this), filterCategoryId);
         // X22 首次引导卡（可关闭，只出现一次）
         if (!Prefs.isGuideShown(this) && q.isEmpty()) {
             LinearLayout guide = Ui.card(this);
@@ -454,13 +587,29 @@ public class MainActivity extends BaseActivity {
                 : filtered.size() + " / " + all.size() + " 条密码");
         }
 
+        if (listStaggerPending) {
+            listStaggerPending = false;
+            // 等 attach/布局完再播，onCreate 里直接播会在首帧前播完
+            if (q.isEmpty()) listContainer.post(() -> Motion.stagger(listContainer));
+        }
+
         if (items.isEmpty()) {
             emptyView.setVisibility(View.VISIBLE);
-            emptyView.setText(all.isEmpty()
-                ? "还没有密码。点下面的按钮加第一条。"
-                : "没有匹配「" + q + "」的条目，点这里清除搜索");
-            emptyView.setOnClickListener(v -> { if (searchInput != null) searchInput.setText(""); });
-            Ui.asButton(emptyView, "清除搜索");
+            if (all.isEmpty()) {
+                emptyView.setText("还没有密码。点下面的按钮加第一条。");
+            } else if (!q.isEmpty()) {
+                emptyView.setText("没有匹配「" + q + "」的条目，点这里清除搜索");
+            } else {
+                emptyView.setText("这个分类下还没有条目，点这里看全部");
+            }
+            emptyView.setOnClickListener(v -> {
+                if (searchInput != null) searchInput.setText("");
+                filterCategoryId = null;
+                lastFingerprint = "";
+                rebuildChips();
+                refreshList();
+            });
+            Ui.asButton(emptyView, "清除搜索和分类筛选");
         } else {
             emptyView.setVisibility(View.GONE);
         }
@@ -560,8 +709,10 @@ public class MainActivity extends BaseActivity {
         head.setPadding(p, p, p, Ui.dp(this, 10));
         Ui.pressable(head);
 
-        String gFieldId = com.kemi.vault.data.FieldStore.idOfType(this, first.type);
-        String gFieldName = typeNames.containsKey(first.type) ? typeNames.get(first.type) : "未分类";
+        String gFieldId = first.categoryId != null && !first.categoryId.isEmpty()
+                ? first.categoryId
+                : com.kemi.vault.data.FieldStore.idOfType(this, first.type);
+        String gFieldName = vault.categoryDisplayName(first);
         String gMark = fieldMark(gFieldName);
         TextView badge = Ui.text(this, gMark, fieldMarkSize(gMark), badgeTextColor(fieldColor(gFieldId, gFieldName)));
         badge.setContentDescription(gFieldName);
@@ -572,10 +723,16 @@ public class MainActivity extends BaseActivity {
         head.addView(Ui.hspacer(this, 12));
 
         LinearLayout mid = Ui.column(this);
+        LinearLayout gTitleRow = Ui.row(this);
         TextView t = Ui.text(this, first.title.isEmpty() ? "(未命名)" : first.title, 16f, Ui.TEXT);
         t.setSingleLine(true);
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        mid.addView(t);
+        gTitleRow.addView(t, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        boolean anyPinned = false;
+        for (Entry ge : group) if (ge.pinned) { anyPinned = true; break; }
+        if (anyPinned) gTitleRow.addView(Ui.pinBadge(this, true));
+        mid.addView(gTitleRow);
 
         // 副标题：显示所有账号名，一眼看出是哪几个
         StringBuilder sb = new StringBuilder();
@@ -624,10 +781,14 @@ public class MainActivity extends BaseActivity {
             String who = !e.username.isEmpty() ? e.username
                     : (!e.email.isEmpty() ? e.email
                     : (!e.phone.isEmpty() ? e.phone : "(无账号)"));
+            LinearLayout whoRow = Ui.row(this);
             TextView w = Ui.text(this, who, 14f, Ui.TEXT);
             w.setSingleLine(true);
             w.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            info.addView(w);
+            whoRow.addView(w, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            if (e.pinned) whoRow.addView(Ui.pinBadge(this));
+            info.addView(whoRow);
             line.addView(info, new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -636,15 +797,15 @@ public class MainActivity extends BaseActivity {
 
             TextView cp = Ui.text(this, "复制", 13f, Ui.ACCENT);
             cp.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
-            cp.setBackground(Ui.roundRectStroke(0x1FFFFFFF, 8, 0x40FFFFFF, 1, this));
+            cp.setBackground(Ui.roundRectStroke(0x1FFFFFFF, 10, 0x40FFFFFF, 1, this));
             Ui.pressable(cp); cp.setMinHeight(Ui.dp(this,48)); cp.setMinWidth(Ui.dp(this,48)); cp.setGravity(Gravity.CENTER); Ui.asButton(cp, "复制密码");
-            cp.setOnClickListener(v -> copyPassword(e));
+            cp.setOnClickListener(v -> copyPassword(e, cp));
             rowBtns.addView(cp);
 
             TextView d = Ui.text(this, "删除", 13f, Ui.DANGER);
             d.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
-            d.setBackground(Ui.roundRectStroke(0x00000000, 8, 0xFF4A3038, 1, this));
-            Ui.pressable(d); d.setMinHeight(Ui.dp(this,48)); d.setMinWidth(Ui.dp(this,48)); d.setGravity(Gravity.CENTER); Ui.asButton(d, "删除这条");
+            d.setBackground(Ui.roundRectStroke(0x14F3DCDC, 10, 0xFFC98A8A, 1, this));
+            Ui.pressable(d); d.setMinHeight(Ui.dp(this,48)); d.setMinWidth(Ui.dp(this,48)); d.setGravity(Gravity.CENTER); Ui.asButton(d, "移入回收站");
             d.setOnClickListener(v -> confirmDelete(e, group));
             LinearLayout.LayoutParams dlp2 = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -679,34 +840,10 @@ public class MainActivity extends BaseActivity {
             else expandedGroups.remove(item.key);
             body.setVisibility(open[0] ? View.VISIBLE : View.GONE);
             arrow.setText(open[0] ? "▴" : "▾");
+            if (open[0]) Motion.fadeIn(body, Motion.CHIP_MS);
         });
 
         return wrap;
-    }
-
-    /**
-     * 搜索匹配范围：标题、账号、邮箱、手机、网址、备注、自定义字段。
-     *
-     * 备注一直是覆盖的 —— 在备注里写「申请 API 用」，搜 API 就能搜到。
-     * 这次补上了手机号和自定义字段，之前漏了。
-     */
-    private boolean matches(Entry e, String q) {
-        if (e.title != null && e.title.toLowerCase(java.util.Locale.ROOT).contains(q)) return true;
-        if (e.username != null && e.username.toLowerCase(java.util.Locale.ROOT).contains(q)) return true;
-        if (e.email != null && e.email.toLowerCase(java.util.Locale.ROOT).contains(q)) return true;
-        if (e.phone != null && e.phone.toLowerCase(java.util.Locale.ROOT).contains(q)) return true;
-        if (e.notes != null && e.notes.toLowerCase(java.util.Locale.ROOT).contains(q)) return true;
-        for (String u : e.urls) {
-            if (u != null && u.toLowerCase(java.util.Locale.ROOT).contains(q)) return true;
-        }
-        // 自定义字段（键和值都搜）
-        if (e.custom != null) {
-            for (java.util.Map.Entry<String, String> en : e.custom.entrySet()) {
-                if (en.getKey() != null && en.getKey().toLowerCase(java.util.Locale.ROOT).contains(q)) return true;
-                if (en.getValue() != null && en.getValue().toLowerCase(java.util.Locale.ROOT).contains(q)) return true;
-            }
-        }
-        return false;
     }
 
     private View buildRow(Entry e) {
@@ -720,8 +857,10 @@ public class MainActivity extends BaseActivity {
         row.setPadding(p, p, p, p);
 
         // 左侧色标：显示字段名的第一个字，颜色按字段区分
-        String fieldId = com.kemi.vault.data.FieldStore.idOfType(this, e.type);
-        String fieldName = typeNames.containsKey(e.type) ? typeNames.get(e.type) : "未分类";
+        String fieldId = e.categoryId != null && !e.categoryId.isEmpty()
+                ? e.categoryId
+                : com.kemi.vault.data.FieldStore.idOfType(this, e.type);
+        String fieldName = vault.categoryDisplayName(e);
         int color = fieldColor(fieldId, fieldName);
         String mark = fieldMark(fieldName);
 
@@ -736,10 +875,14 @@ public class MainActivity extends BaseActivity {
         row.addView(Ui.hspacer(this, 12));
 
         LinearLayout mid = Ui.column(this);
+        LinearLayout titleRow = Ui.row(this);
         TextView t = Ui.text(this, e.title.isEmpty() ? "(未命名)" : e.title, 16f, Ui.TEXT);
         t.setSingleLine(true);
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        mid.addView(t);
+        titleRow.addView(t, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (e.pinned) titleRow.addView(Ui.pinBadge(this));
+        mid.addView(titleRow);
 
         String sub = e.subtitleFor(query);
         if (!sub.isEmpty() && (query == null || query.isEmpty())) sub = fieldName + " · " + sub;
@@ -756,9 +899,9 @@ public class MainActivity extends BaseActivity {
         // 右侧：复制 + 删除
         TextView copyBtn = Ui.text(this, "复制", 13f, Ui.ACCENT);
         copyBtn.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
-        copyBtn.setBackground(Ui.roundRectStroke(0x1FFFFFFF, 8, 0x40FFFFFF, 1, this));
+        copyBtn.setBackground(Ui.roundRectStroke(0x1FFFFFFF, 10, 0x40FFFFFF, 1, this));
         Ui.pressable(copyBtn); copyBtn.setMinHeight(Ui.dp(this,48)); copyBtn.setMinWidth(Ui.dp(this,48)); copyBtn.setGravity(Gravity.CENTER); Ui.asButton(copyBtn, "复制密码");
-        copyBtn.setOnClickListener(v -> copyPassword(e));
+        copyBtn.setOnClickListener(v -> copyPassword(e, copyBtn));
 
         LinearLayout btns = Ui.row(this);
         btns.setGravity(Gravity.CENTER_VERTICAL);
@@ -766,8 +909,8 @@ public class MainActivity extends BaseActivity {
 
         TextView delBtn = Ui.text(this, "删除", 13f, Ui.DANGER);
         delBtn.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
-        delBtn.setBackground(Ui.roundRectStroke(0x00000000, 8, 0xFF4A3038, 1, this));
-        Ui.pressable(delBtn); delBtn.setMinHeight(Ui.dp(this,48)); delBtn.setMinWidth(Ui.dp(this,48)); delBtn.setGravity(Gravity.CENTER); Ui.asButton(delBtn, "删除这条");
+        delBtn.setBackground(Ui.roundRectStroke(0x14F3DCDC, 10, 0xFFC98A8A, 1, this));
+        Ui.pressable(delBtn); delBtn.setMinHeight(Ui.dp(this,48)); delBtn.setMinWidth(Ui.dp(this,48)); delBtn.setGravity(Gravity.CENTER); Ui.asButton(delBtn, "移入回收站");
         delBtn.setOnClickListener(v -> confirmDelete(e, null));
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -777,6 +920,8 @@ public class MainActivity extends BaseActivity {
         row.addView(btns);
 
         Ui.pressable(row);
+        row.setContentDescription((e.title.isEmpty() ? "(未命名)" : e.title)
+                + (e.pinned ? "，已置顶" : "") + "，点按查看详情");
         row.setOnClickListener(v -> {
             Intent i = new Intent(this, DetailActivity.class);
             i.putExtra("entryId", e.id);
@@ -797,7 +942,7 @@ public class MainActivity extends BaseActivity {
     /**
      * 删除一条记录，删之前先问。
      *
-     * 记录里存着密码，删了没处找回来，所以必须确认一次 —— 但不是那种
+     * v3 删除是软删进回收站（30 天可恢复），仍确认一次 —— 不是那种
      * 「确定要删除吗」的敷衍弹窗，而是把要删的东西名字说出来，
      * 用户一眼能看出点错了没有。
      *
@@ -811,13 +956,14 @@ public class MainActivity extends BaseActivity {
 
         String msg = "「" + (e.title.isEmpty() ? "(未命名)" : e.title) + "」";
         if (!who.isEmpty()) msg += " / " + who;
-        msg += "\n\n删掉之后这条密码就没了，找不回来。";
+        msg += "\n\n会移入回收站，30 天内可以在「回收站」里恢复。";
 
-        android.app.AlertDialog delDlg = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
-            .setTitle("删除这条？")
+        Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
+            .setTitle("移入回收站？")
             .setMessage(msg)
             .setNegativeButton("取消", null)
-            .setPositiveButton("删除", (d, w) -> {
+            .setPositiveButton("移入回收站", (d, w) -> {
+                Motion.haptic(undoBar);
                 if (vault != null && vault.delete(e.id)) {
                     lastDeleted = e;
                     lastFingerprint = "";
@@ -828,40 +974,61 @@ public class MainActivity extends BaseActivity {
                                 refreshList();
                             }
                             @Override public void onError(String msg) {
-                                Toast.makeText(MainActivity.this, "删除后保存失败：" + msg,
+                                // 星语 B4 残留：落盘失败时条目已在
+                                // 内存回收站，撤销条照样要出，
+                                // 不能只弹一句就把人晾着
+                                Toast.makeText(MainActivity.this, "移入回收站后保存失败：" + msg,
                                         Toast.LENGTH_LONG).show();
+                                showUndoBar(e);
                                 refreshList();
                             }
                         });
                 } else {
-                    Toast.makeText(this, "删除失败，没删掉，再试一次", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "没移成，再试一次", Toast.LENGTH_SHORT).show();
                 }
             })
             .create());
-        android.widget.Button pos = delDlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
-        if (pos != null) pos.setTextColor(Ui.DANGER);
     }
 
-    /** X03：删除后 5 秒撤销条 */
+    /** X03：移入回收站后 5 秒撤销条（恢复走 restoreFromTrash） */
     private void showUndoBar(final Entry e) {
         if (undoBar == null) return;
         undoBar.removeAllViews();
-        TextView msg = Ui.text(this, "已删除「" + e.title + "」", 14f, Color.WHITE);
+        TextView msg = Ui.text(this, "已移入回收站「" + e.title + "」", 14f, Color.WHITE);
         undoBar.addView(msg, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView undo = Ui.pill(this, "撤销", Color.WHITE, 0x33FFFFFF);
+        TextView undo = Ui.pill(this, "撤销", Color.WHITE, 0x33FFFFFF); // 白 20% 压撤销条深玻璃，白字 5.10:1
+        undo.setContentDescription("撤销，恢复这条");
         undo.setOnClickListener(v -> {
             if (vault != null && lastDeleted != null) {
-                vault.restoreEntry(lastDeleted);
+                vault.restoreFromTrash(lastDeleted.id);
                 lastDeleted = null;
                 lastFingerprint = "";
-                com.kemi.vault.data.VaultSaver.saveAsync(this, vault, null);
+                com.kemi.vault.data.VaultSaver.saveAsync(this, vault,
+                    new com.kemi.vault.data.VaultSaver.Done() {
+                        @Override public void onSaved() { refreshList(); }
+                        @Override public void onError(String m) {
+                            Toast.makeText(MainActivity.this,
+                                    "恢复后保存失败：" + m, Toast.LENGTH_LONG).show();
+                            refreshList();
+                        }
+                    });
                 refreshList();
             }
-            undoBar.setVisibility(View.GONE);
+            if (undoHide != null) undoBar.removeCallbacks(undoHide);
+            Motion.fadeOutGone(undoBar, Motion.UNDO_OUT_MS);
         });
         undoBar.addView(undo);
         undoBar.setVisibility(View.VISIBLE);
-        undoBar.postDelayed(() -> undoBar.setVisibility(View.GONE), 5000);
+        undoBar.announceForAccessibility("已移入回收站，可撤销");
+        Motion.enter(undoBar, Motion.UNDO_IN_MS, 16);
+        if (undoHide != null) undoBar.removeCallbacks(undoHide);
+        final Entry shown = e;
+        undoHide = () -> {
+            Motion.fadeOutGone(undoBar, Motion.UNDO_OUT_MS);
+            // 撤销窗结束就放掉明文引用，别长期持有
+            if (lastDeleted == shown) lastDeleted = null;
+        };
+        undoBar.postDelayed(undoHide, 5000);
     }
 
     /** 打开某条记录的详情页 */
@@ -912,10 +1079,26 @@ public class MainActivity extends BaseActivity {
         }
     }
 
-    /** U06：亮底深字、深底白字，按亮度自动选 */
+    /** U06/V3：徽章字色按 WCAG 对比度在深字/白字里选高者 */
     private int badgeTextColor(int bg) {
-        double lum = (0.299 * Color.red(bg) + 0.587 * Color.green(bg) + 0.114 * Color.blue(bg)) / 255.0;
-        return lum > 0.55 ? Ui.TEXT : Color.WHITE;
+        return contrastRatio(Ui.TEXT, bg) >= contrastRatio(Color.WHITE, bg)
+                ? Ui.TEXT : Color.WHITE;
+    }
+
+    private static double contrastRatio(int a, int b) {
+        double la = relLuminance(a), lb = relLuminance(b);
+        return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+    }
+
+    private static double relLuminance(int c) {
+        return 0.2126 * linChannel(Color.red(c))
+                + 0.7152 * linChannel(Color.green(c))
+                + 0.0722 * linChannel(Color.blue(c));
+    }
+
+    private static double linChannel(int v) {
+        double x = v / 255.0;
+        return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
     }
 
     private int fieldColor(String fieldId, String name) {
@@ -935,7 +1118,7 @@ public class MainActivity extends BaseActivity {
         return palette[idx];
     }
 
-    private void copyPassword(Entry e) {
+    private void copyPassword(Entry e, TextView btn) {
         if (e.password == null || e.password.isEmpty()) {
             Toast.makeText(this, "这条没有密码", Toast.LENGTH_SHORT).show();
             return;
@@ -943,6 +1126,7 @@ public class MainActivity extends BaseActivity {
         // 统一走 ClipboardUtil：到期时比对内容，还是这份才清，
         // 不会误清用户后来复制的东西（以前这里注释这么写、代码却无条件清）
         com.kemi.vault.util.ClipboardUtil.copy(this, "密码", e.password);
+        Motion.copied(btn);
         String who = !e.username.isEmpty() ? e.username : e.email;
         String clearNote = Prefs.isClipboardClearEnabled(this)
                 ? "，" + Prefs.getClipboardClearSeconds(this) + " 秒后自动清空" : "";

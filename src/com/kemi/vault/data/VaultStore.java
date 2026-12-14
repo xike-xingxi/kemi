@@ -78,6 +78,42 @@ public final class VaultStore {
         writeTo(defaultFile(ctx), data, keepBak);
     }
 
+    /**
+     * 落盘一份 v3 库字节并处理迁移 .bak 刷新（B-3/B-3R 收口，
+     * VaultSaver 与解锁恢复写回共用，判定只看磁盘迁移标志）：
+     *   - 磁盘迁移待刷新时，写主库后把 .bak 刷新为新 v3 库，
+     *     两步都成才清标志；刷新失败不毁主库也不让本次保存
+     *     报失败，但不清磁盘标志，下次保存重试刷新（重试期间
+     *     分类门控已关，SP 不会借 reconcile 灌回）。
+     *   - 日常 v3 保存（标志未开）只写主库，.bak=上一版不变，
+     *     绝不每次保存都刷新。
+     * 主库写失败直接抛错、双标志都不动，可重试。
+     */
+    public static void writeVaultFile(Context ctx, byte[] data,
+                                      boolean keepBak, Vault vault) throws Exception {
+        writeVaultFileTo(defaultFile(ctx), data, keepBak, vault);
+    }
+
+    /** 纯 File 版核心（JVM 可测，B-3R 回归走真代码路径） */
+    public static synchronized void writeVaultFileTo(File target, byte[] data,
+                                                     boolean keepBak,
+                                                     Vault vault) throws Exception {
+        boolean diskMigration = vault != null && vault.isDiskMigrationPending();
+        writeTo(target, data, keepBak);
+        if (!diskMigration) {
+            if (vault != null) vault.markMainPersistedAsV3();
+            return;
+        }
+        try {
+            refreshBackupFromCurrent(target);
+            vault.markPersistedAsV3();
+        } catch (Exception ignored) {
+            // 主库已是完整 v3；.bak 刷新失败保留磁盘标志，
+            // 下次保存重试刷新，不静默放弃（B-3R 小建议）
+            vault.markMainPersistedAsV3();
+        }
+    }
+
     /** 纯 File 版核心（T5 可在 JVM 临时目录测）；synchronized 兜底防并发写同一 .tmp（S1） */
     public static synchronized void writeTo(File target, byte[] data, boolean keepBak) throws Exception {
         File tmp = new File(target.getParentFile(), target.getName() + ".tmp");
@@ -90,24 +126,10 @@ public final class VaultStore {
             fos.close();
         }
         if (target.exists() && !keepBak) {
+            // .bak 先写临时文件再 rename：中途崩溃/写失败不毁旧 .bak，
+            // 正式库此时也还没动（rename 在最后）
             File bak = new File(target.getParentFile(), target.getName() + ".bak");
-            FileInputStream in = new FileInputStream(target);
-            try {
-                FileOutputStream bout = new FileOutputStream(bak);
-                try {
-                    byte[] buf = new byte[8192];
-                    int n;
-                    while ((n = in.read(buf)) > 0) {
-                        bout.write(buf, 0, n);
-                    }
-                    bout.flush();
-                    bout.getFD().sync();
-                } finally {
-                    bout.close();
-                }
-            } finally {
-                in.close();
-            }
+            copyAtomically(target, bak);
         }
         if (!tmp.renameTo(target)) {
             throw new Exception("库文件写入失败");
@@ -146,14 +168,49 @@ public final class VaultStore {
         return bos.toByteArray();
     }
 
-    /** S3：改密成功后把 .bak 换成新库副本，旧密码的完整库不再躺在设备上 */
+    /**
+     * 把 .bak 刷新为当前正式库的副本（原子替换）。
+     * 用途：S3 改密后旧密码完整库不留在设备上；B-3 迁移首次
+     * v3 落盘后把 .bak 同步成 v3，免得降级旧版打开 v2 .bak
+     * 静默回滚覆盖新库。刷新失败只抛错给调用方决定，
+     * 正式库与旧 .bak 都不受影响（先写 .bak.tmp 再 rename）。
+     */
     public static synchronized void refreshBackupFromCurrent(Context ctx) throws Exception {
-        File target = defaultFile(ctx);
-        if (!target.exists()) return;
-        byte[] cur = readFile(target);
-        File bak = backupFile(ctx);
-        FileOutputStream out = new FileOutputStream(bak);
-        try { out.write(cur); out.flush(); out.getFD().sync(); } finally { out.close(); }
+        refreshBackupFromCurrent(defaultFile(ctx));
+    }
+
+    /** 纯 File 版（JVM 可测）：.bak = target 当前内容，原子替换 */
+    public static synchronized void refreshBackupFromCurrent(File target) throws Exception {
+        if (target == null || !target.exists()) return;
+        File bak = new File(target.getParentFile(), target.getName() + ".bak");
+        copyAtomically(target, bak);
+    }
+
+    /** src 复制到 dst：写 dst.tmp + fsync + rename，失败不毁 dst */
+    private static void copyAtomically(File src, File dst) throws Exception {
+        File tmp = new File(dst.getParentFile(), dst.getName() + ".tmp");
+        FileInputStream in = new FileInputStream(src);
+        try {
+            FileOutputStream out = new FileOutputStream(tmp);
+            try {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                }
+                out.flush();
+                out.getFD().sync();
+            } finally {
+                out.close();
+            }
+        } finally {
+            in.close();
+        }
+        if (!tmp.renameTo(dst)) {
+            // rename 失败保留旧 dst，临时文件清掉别残留
+            tmp.delete();
+            throw new Exception("备份文件写入失败");
+        }
     }
 
     /** 上次写入时留的备份，用户误删或者库坏了可以回退 */

@@ -82,25 +82,40 @@ public class QrActivity extends BaseActivity {
 
         root.addView(Ui.spacer(this, 6));
 
-        // 标题
+        // 标题区进深玻璃面板（滚动区内只染色）
+        LinearLayout headBox = Ui.column(this);
+        int hp = Ui.dp(this, 16);
+        headBox.setPadding(hp, hp, hp, hp);
         String title = e.title.isEmpty() ? "这条记录" : e.title;
         TextView t = Ui.labelOnBg(this, title, 20f); t.setSingleLine(true); t.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        root.addView(t);
+        headBox.addView(t);
 
         String sub = !e.username.isEmpty() ? e.username : e.email;
         if (!sub.isEmpty()) {
             TextView st = Ui.text(this, sub, 13f, Ui.TEXT_ON_BG_DIM); st.setSingleLine(true); st.setEllipsize(android.text.TextUtils.TruncateAt.END);
             st.setPadding(0, Ui.dp(this, 4), 0, 0);
-            root.addView(st);
+            headBox.addView(st);
         }
+        root.addView(Ui.glassPanel(this, headBox, false, false));
 
         root.addView(Ui.spacer(this, 20));
 
-        // 二维码
-        String payload = QrPayload.encode(e);
+        // 二维码（v3：编码带该条的分类定义，置顶/包名/软删状态
+        // 一并带上，接收端走合并判定；B-1 分类门控开时才灌 SP 定义）
+        Vault vault = App.get().getVault();
+        com.kemi.vault.data.Category cat = null;
+        if (vault != null && vault.isUnlocked()) {
+            com.kemi.vault.data.FieldStore.reconcileCategories(this, vault);
+            cat = vault.categoryById(e.categoryId);
+            // 未知 categoryId 不按 type 撞本地分类定义（建议 3）
+            if (cat == null && (e.categoryId == null || e.categoryId.isEmpty())) {
+                cat = vault.categoryByNumber(e.type);
+            }
+        }
+        String payload = QrPayload.encode(e, cat);
 
         LinearLayout qrCard = Ui.card(this);
-        qrCard.setBackground(Ui.roundRect(0xFFFFFFFF, 16, this));
+        qrCard.setBackground(Ui.roundRect(0xFFFFFFFF, 26, this));
         int qp = Ui.dp(this, 14);
         qrCard.setPadding(qp, qp, qp, qp);
         qrCard.setGravity(Gravity.CENTER);
@@ -172,6 +187,15 @@ public class QrActivity extends BaseActivity {
         if (!e.totpSecret.isEmpty()) sb.append("· 动态验证码密钥\n");
         if (e.custom != null && !e.custom.isEmpty()) sb.append("· 自定义字段\n");
         if (!e.notes.isEmpty()) sb.append("· 备注\n");
+        if (cat != null && cat.name != null && !cat.name.isEmpty()) {
+            sb.append("· 分类「").append(cat.name).append("」\n");
+        }
+        if (e.pinned) sb.append("· 置顶状态\n");
+        if (e.packageNames != null && !e.packageNames.isEmpty()) {
+            sb.append("· 关联的 App 包名 ").append(e.packageNames.size())
+                    .append(" 个\n");
+        }
+        if (e.isDeleted()) sb.append("· 已在回收站（对方收到也会进回收站）\n");
         TextView info = Ui.text(this, sb.length() == 0 ? "（无内容）" : sb.toString().trim(),
             13f, Ui.TEXT);
         info.setLineSpacing(0, 1.45f);

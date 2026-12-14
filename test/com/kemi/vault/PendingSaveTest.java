@@ -46,6 +46,37 @@ public class PendingSaveTest {
                 PendingSave.itemsToBytes(new ArrayList<PendingSave.Item>()));
         check("空列表往返", empty.isEmpty());
 
+        System.out.println("== 1b. v3 包名与旧格式兼容 ==");
+        PendingSave.Item nativeItem = new PendingSave.Item(
+                "com.game.app", "", "player1", "pw", "", "", 999L);
+        nativeItem.packageName = "com.game.app";
+        List<PendingSave.Item> backNative = PendingSave.itemsFromBytes(
+                PendingSave.itemsToBytes(java.util.Arrays.asList(nativeItem)));
+        check("packageName往返", backNative.size() == 1
+                && "com.game.app".equals(backNative.get(0).packageName));
+        com.kemi.vault.data.Entry built = backNative.get(0).toEntry("游戏");
+        check("toEntry写入包名且不把包名当网址", built.matchesPackage("com.game.app")
+                && built.urls.isEmpty());
+        PendingSave.Item webItem = new PendingSave.Item(
+                "example.com", "example.com", "u", "pw", "", "", 999L);
+        com.kemi.vault.data.Entry webBuilt = webItem.toEntry("站点");
+        check("toEntry域名补https无包名", webBuilt.urls.size() == 1
+                && "https://example.com".equals(webBuilt.urls.get(0))
+                && webBuilt.packageNames.isEmpty());
+
+        // 旧格式字节：count + 6 writeUTF + capturedAt
+        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+        java.io.DataOutputStream dout = new java.io.DataOutputStream(bos);
+        dout.writeInt(1);
+        dout.writeUTF("old"); dout.writeUTF("old.com"); dout.writeUTF("u");
+        dout.writeUTF("pw"); dout.writeUTF(""); dout.writeUTF("");
+        dout.writeLong(123L);
+        dout.flush();
+        List<PendingSave.Item> oldBack = PendingSave.itemsFromBytes(bos.toByteArray());
+        check("旧暂存格式可读包名为空", oldBack.size() == 1
+                && "old".equals(oldBack.get(0).title)
+                && oldBack.get(0).packageName.isEmpty());
+
         System.out.println("== 2. 加密落盘链路 ==");
         SecretKey key = new SecretKeySpec(Crypto.randomBytes(32), "AES");
         byte[] blob = Crypto.encrypt(key, bytes);

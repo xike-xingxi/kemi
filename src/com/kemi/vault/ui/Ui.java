@@ -54,20 +54,38 @@ public final class Ui {
     public static final int WARN_ON_BG = 0xFFFFD28A;
     public static final int OK_ON_BG = 0xFF9FE8C0;
     public static final int INFO_ON_BG = 0xFFA8D8FF;
-    public static final int HINT = 0xFF4A4A5E;         // hint（U07：气泡上 5.6:1）
+    // hint 加深一档（星语 V4）：旧 #4A4A5E 压新浅玻璃卡最差 3.92:1，
+    // #3A3A52 五套最差 5.00:1
+    public static final int HINT = 0xFF3A3A52;
     public static final int DIVIDER = 0x1F000000;      // 卡内分隔线 12% 黑（U07）
 
-    // ---- 磨砂气泡 ----
+    // ---- 液态玻璃（星语 §5.4 保守版基线，无压暗底复算后定稿）----
     //
-    // 三个要素缺一不可，少一个就不像玻璃：
-    //   1. 半透明白底（底色得浅，深色文字才压得住）
-    //   2. 亮白描边（玻璃边缘的反光）
-    //   3. 顶部高光（上沿更亮，光从上面来的感觉）
-    public static final int BUBBLE_TOP = 0xA6FFFFFF;   // 气泡顶部（65% 白）
-    public static final int BUBBLE_BOTTOM = 0x8CFFFFFF;// 气泡底部（55% 白）
+    // 星语参数是在「压暗 B」底上测的；本轮不重做壁纸，玻璃层自己扛
+    // 对比度：顶栏深玻璃由 48%→40% 提到 66%→60%（旧值无压暗时
+    // 白字最差 3.84:1、次级字 3.44:1 不达标；新值含顶部高光复算
+    // 白字 6.08–6.32:1、次级 90% 字 5.30–5.50:1，五套全过 4.5:1）。
+    // 底栏压壁纸暗部，维持星语 52%→46%（含高光 9.92–11.44:1）。
+    // 卡片维持星语白 72%→62%（深字 8.80–9.61:1、次级 6.04–6.60:1）。
+    // chip 未选/次按钮要在任意滚动位置压住亮光晕，取深玻璃 58%→52%
+    // （星语 chip 42% 在森野光晕区 4.13:1 不达标；58% 全屏最差 6.15:1，
+    // 次按钮含高光最差 4.96:1）。
+    public static final int GLASS_DARK = 0xFF120E22;   // 深玻璃基色（深紫黑）
+    public static final int TOP_GLASS_TOP = 0xA8120E22;    // 顶栏 66%
+    public static final int TOP_GLASS_BOTTOM = 0x99120E22; // 顶栏 60%
+    public static final int BAR_GLASS_TOP = 0x85120E22;    // 底栏 52%
+    public static final int BAR_GLASS_BOTTOM = 0x75120E22; // 底栏 46%
+    public static final int CHIP_GLASS = 0x94120E22;       // chip 未选 58%
+    public static final int BTN_GLASS_TOP = 0x94120E22;    // 次按钮 58%
+    public static final int BTN_GLASS_BOTTOM = 0x85120E22; // 次按钮 52%
+    public static final int UNDO_GLASS_TOP = 0xCC120E22;   // 撤销条 80%（压浅卡也要过）
+    public static final int UNDO_GLASS_BOTTOM = 0xC2120E22;// 撤销条 76%
+    public static final int GLASS_LINE_DARK = 0x59FFFFFF;  // 深玻璃描边（白 35%）
+    public static final int BUBBLE_TOP = 0xB8FFFFFF;   // 浅玻璃卡顶部（72% 白）
+    public static final int BUBBLE_BOTTOM = 0x9EFFFFFF;// 浅玻璃卡底部（62% 白）
     public static final int BUBBLE_LINE = 0x66FFFFFF;  // 描边（40% 白）
-    public static final int SLOT_TOP = 0xA6FFFFFF;     // 输入框顶部（65% 白）
-    public static final int SLOT_BOTTOM = 0x8CFFFFFF;
+    public static final int SLOT_TOP = 0xB8FFFFFF;     // 输入框顶部（72% 白）
+    public static final int SLOT_BOTTOM = 0x9EFFFFFF;  // 输入框底部（62% 白）
 
     private Ui() {
     }
@@ -75,6 +93,39 @@ public final class Ui {
     public static int dp(Context c, float v) {
         return (int) TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_DIP, v, c.getResources().getDisplayMetrics());
+    }
+
+    /**
+     * v3 分类随库：显示分类前对齐定义（B-1）。
+     * 只有分类门控开着（打开老库且未覆盖替换/未首次落盘）
+     * 才把 SP 定义灌入；门控关时以库内定义为准、SP 只是
+     * 缓存——SP 里多出的 id 是已删/残留，不许灌回库内
+     * 复活，SP 旧名也不许盖库内新名（B-3R 双标志）。
+     * 分类增删改走 Vault API + syncFromVault，不走这里。
+     */
+    public static void ensureCategoriesInVault(Context c,
+                                               com.kemi.vault.data.Vault vault) {
+        com.kemi.vault.data.FieldStore.reconcileCategories(c, vault);
+    }
+
+    /** 置顶小标（单条）：深紫字压浅紫底，对比度达标 */
+    public static TextView pinBadge(Context c) {
+        return pinBadge(c, false);
+    }
+
+    /**
+     * 置顶小标。group=true 是分组卡头标：组里只要有一条置顶
+     * 整组靠前，标「含置顶」免得误读为整组置顶（建议 4）；
+     * 组内已置顶的账号行仍挂单条「置顶」标。
+     */
+    public static TextView pinBadge(Context c, boolean group) {
+        TextView t = text(c, group ? "📌 含置顶" : "📌 置顶", 11f, ACCENT);
+        t.setTypeface(t.getTypeface(), android.graphics.Typeface.BOLD);
+        t.setGravity(Gravity.CENTER);
+        t.setBackground(roundRect(0x262E2273, 999, c));
+        t.setPadding(dp(c, 8), dp(c, 3), dp(c, 8), dp(c, 3));
+        t.setContentDescription(group ? "组内含置顶条目" : "已置顶");
+        return t;
     }
 
     /** 圆角纯色背景 */
@@ -108,7 +159,29 @@ public final class Ui {
         // B-1：对话框里的触摸/按键不进 Activity 分发，单独包装窗口回调
         // 刷新闲置计时；输入框文本变化同样算活动。
         com.kemi.vault.App.get().touchActivity();
+        // FLAG_SECURE + 真模糊在 show 之前设好（星语注：先 show 后设
+        // flag 有同帧泄露面）。弹层是三处真模糊之一：API 31+ 窗口
+        // blur-behind 24dp，API<31 退为半透明浅玻璃+系统压暗。
+        try {
+            android.view.Window w = d.getWindow();
+            if (w != null) {
+                w.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE,
+                        android.view.WindowManager.LayoutParams.FLAG_SECURE);
+                if (android.os.Build.VERSION.SDK_INT >= 31) {
+                    w.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
+                    w.getAttributes().setBlurBehindRadius(
+                            dp(d.getContext(), 24));
+                    w.setAttributes(w.getAttributes());
+                }
+            }
+        } catch (Exception ignored) { }
         d.show();
+        // 弹层入场：淡入 + scale 0.98→1，180ms（星语 §5.5）
+        try {
+            if (d.getWindow() != null) {
+                Motion.dialogIn(d.getWindow().getDecorView());
+            }
+        } catch (Exception ignored) { }
         try {
             android.view.Window w = d.getWindow();
             if (w != null) {
@@ -131,12 +204,6 @@ public final class Ui {
                                 }
                             }));
                 }
-            }
-        } catch (Exception ignored) { }
-        try {
-            if (d.getWindow() != null) {
-                d.getWindow().setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE,
-                        android.view.WindowManager.LayoutParams.FLAG_SECURE);
             }
         } catch (Exception ignored) { }
         return d;
@@ -181,11 +248,12 @@ public final class Ui {
         });
     }
 
-    /** U05：小 pill 触控目标 48dp */
+    /** U05：小 pill 触控目标 48dp。玻璃描边白 35%，深/浅底都立得住 */
     public static TextView pill(Context c, String label, int textColor, int bgColor) {
         TextView t = text(c, label, 13f, textColor);
         t.setGravity(Gravity.CENTER);
-        t.setBackground(roundRect(bgColor, 999, c));
+        t.setBackground(roundRectStroke(bgColor, 999, GLASS_LINE_DARK, 1, c));
+        pressable(t);
         t.setPadding(dp(c, 14), dp(c, 10), dp(c, 14), dp(c, 10));
         t.setMinHeight(dp(c, 48));
         t.setMinWidth(dp(c, 48));
@@ -218,48 +286,138 @@ public final class Ui {
      * 一道均匀的半透明看着像糊了层灰，只有上亮下暗才有玻璃的厚度感。
      * 再加一圈近白的描边就是边缘反光。
      */
-    public static GradientDrawable bubble(float radiusDp, Context c) {
-        GradientDrawable d = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{BUBBLE_TOP, BUBBLE_BOTTOM});
-        d.setShape(GradientDrawable.RECTANGLE);
-        d.setCornerRadius(dp(c, radiusDp));
-        d.setStroke(dp(c, 1.5f), BUBBLE_LINE);
-        return d;
+    /** 浅玻璃卡面：白 72%→62% + 白 40% 描边 + 顶部高光，不模糊 */
+    public static Drawable bubble(float radiusDp, Context c) {
+        return new GlassDrawable(c, BUBBLE_TOP, BUBBLE_BOTTOM,
+                BUBBLE_LINE, radiusDp);
     }
 
-    /** 输入框：更实一点的气泡，做出「凹进去」的对比 */
-    public static GradientDrawable slot(float radiusDp, Context c) {
-        GradientDrawable d = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{SLOT_TOP, SLOT_BOTTOM});
-        d.setShape(GradientDrawable.RECTANGLE);
-        d.setCornerRadius(dp(c, radiusDp));
-        d.setStroke(dp(c, 1.5f), BUBBLE_LINE);
-        return d;
+    /** 输入框：与卡面同档浅玻璃，靠描边和内凹位置区分 */
+    public static Drawable slot(float radiusDp, Context c) {
+        return new GlassDrawable(c, SLOT_TOP, SLOT_BOTTOM,
+                BUBBLE_LINE, radiusDp);
     }
 
     /** 兼容旧调用：普通玻璃 */
-    public static GradientDrawable glass(float radiusDp, Context c) {
+    public static Drawable glass(float radiusDp, Context c) {
         return bubble(radiusDp, c);
     }
 
-    public static GradientDrawable glass(int color, float radiusDp, Context c) {
-        GradientDrawable d = new GradientDrawable();
-        d.setShape(GradientDrawable.RECTANGLE);
-        d.setColor(color);
-        d.setCornerRadius(dp(c, radiusDp));
-        d.setStroke(dp(c, 1.5f), BUBBLE_LINE);
-        return d;
+    public static Drawable glass(int color, float radiusDp, Context c) {
+        return new GlassDrawable(c, color, color, BUBBLE_LINE, radiusDp);
     }
 
-    /** 卡片 / 面板统一走气泡 */
-    public static GradientDrawable cardBubble(float radiusDp, Context c) {
+    /** 卡片 / 面板统一走浅玻璃 */
+    public static Drawable cardBubble(float radiusDp, Context c) {
         return bubble(radiusDp, c);
     }
 
-    public static GradientDrawable cardStardust(Context c) {
-        return bubble(14, c);
+    /** 列表行卡：圆角统一 26（星语 V7 收敛 token：卡 26/栏 30） */
+    public static Drawable cardStardust(Context c) {
+        return bubble(26, c);
+    }
+
+    /** 深玻璃面（顶栏档 66%→60%） */
+    public static Drawable darkGlass(float radiusDp, Context c) {
+        return new GlassDrawable(c, TOP_GLASS_TOP, TOP_GLASS_BOTTOM,
+                GLASS_LINE_DARK, radiusDp);
+    }
+
+    /** 深玻璃面（底栏档 52%→46%） */
+    public static Drawable barGlass(float radiusDp, Context c) {
+        return new GlassDrawable(c, BAR_GLASS_TOP, BAR_GLASS_BOTTOM,
+                GLASS_LINE_DARK, radiusDp);
+    }
+
+    /**
+     * 把内容包进深玻璃浮动面板：模糊壁纸层（API 31+）+ 深玻璃染色层
+     * + 内容。模糊只作用于壁纸切片层，文字永远锐利；API &lt; 31 无
+     * 模糊层，退为半透明染色+描边+高光，参数与 31+ 完全一致。
+     * backdrop=true 只给钉住不滚的顶/底栏用（壁纸切片对得齐）；
+     * 滚动区里的面板传 false，只染色不模糊（切片会随滚动错位）。
+     */
+    public static FrameLayout glassPanel(Context c, View content,
+                                         boolean bottomBar, boolean backdrop) {
+        FrameLayout panel = new FrameLayout(c);
+        if (backdrop) {
+            panel.addView(new GlassBackdropView(c, 30),
+                    new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        View tint = new View(c);
+        tint.setBackground(bottomBar ? barGlass(30, c) : darkGlass(30, c));
+        tint.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        panel.addView(tint, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        panel.addView(content, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        return panel;
+    }
+
+    /** 壁纸切换后刷新全部模糊层切片（BaseActivity.onResume 调） */
+    public static void refreshGlassBackdrops(View root) {
+        if (root == null) return;
+        if (root instanceof GlassBackdropView) root.invalidate();
+        if (root instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) root;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                refreshGlassBackdrops(g.getChildAt(i));
+            }
+        }
+    }
+
+    /**
+     * 顶/底栏模糊层：画一幅与窗口对齐的壁纸切片，API 31+ 用
+     * RenderEffect.createBlurEffect(24dp) 模糊这一层本身。
+     * 栏是钉住的、底下只有静态壁纸，切片即真实背景；
+     * 不截屏、不持续重绘——只在布局变化/回前台时 invalidate。
+     */
+    static final class GlassBackdropView extends View {
+        private final float radiusPx;
+
+        GlassBackdropView(Context c, float radiusDp) {
+            super(c);
+            radiusPx = dp(c, radiusDp);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            // 圆角裁剪，模糊不溢出面板
+            setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, android.graphics.Outline outline) {
+                    outline.setRoundRect(0, 0, view.getWidth(),
+                            view.getHeight(), radiusPx);
+                }
+            });
+            setClipToOutline(true);
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                try {
+                    float r = dp(c, 24);
+                    setRenderEffect(android.graphics.RenderEffect
+                            .createBlurEffect(r, r,
+                                    android.graphics.Shader.TileMode.CLAMP));
+                } catch (Exception ignored) {
+                    // 模糊建不起来就退回未模糊切片，染色层参数不变
+                }
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            View root = getRootView();
+            if (root == null || root.getWidth() <= 0) return;
+            int[] loc = new int[2];
+            getLocationInWindow(loc);
+            Drawable wp = Wallpaper.create(getContext(),
+                    Wallpaper.current(getContext()));
+            wp.setBounds(0, 0, root.getWidth(), root.getHeight());
+            int save = canvas.save();
+            canvas.translate(-loc[0], -loc[1]);
+            wp.draw(canvas);
+            canvas.restoreToCount(save);
+        }
     }
 
     /** 圆角 + 描边的背景 */
@@ -274,7 +432,7 @@ public final class Ui {
     public static LinearLayout card(Context c) {
         LinearLayout ll = new LinearLayout(c);
         ll.setOrientation(LinearLayout.VERTICAL);
-        ll.setBackground(bubble(18, c));
+        ll.setBackground(bubble(26, c));
         // 内边距 16 -> 14：配合选项行间距收紧，整体更贴合
         int p = dp(c, 14);
         ll.setPadding(p, p, p, p);
@@ -365,8 +523,13 @@ public final class Ui {
     public static LinearLayout pinnedTop(Context c, View top, ScrollView scroll) {
         LinearLayout outer = new LinearLayout(c);
         outer.setOrientation(LinearLayout.VERTICAL);
-        outer.addView(top, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // 顶栏统一包进深玻璃浮动面板（模糊层+染色层），各页不用各自改；
+        // top 原有 padding 成为面板内边距
+        FrameLayout panel = glassPanel(c, top, false, true);
+        LinearLayout.LayoutParams panelLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        panelLp.setMargins(dp(c, 12), dp(c, 8), dp(c, 12), dp(c, 4));
+        outer.addView(panel, panelLp);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         outer.addView(scroll, slp);
@@ -415,7 +578,7 @@ public final class Ui {
         e.setHintTextColor(HINT);
         e.setTextColor(TEXT);
         e.setTextSize(15f);
-        e.setBackground(slot(10, c));
+        e.setBackground(slot(12, c));
         int ph = dp(c, 12), pv = dp(c, 10);
         e.setPadding(ph, pv, ph, pv);
         e.setMinHeight(dp(c, 48)); // U05
@@ -460,7 +623,7 @@ public final class Ui {
         LinearLayout row = new LinearLayout(c);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(slot(10, c));
+        row.setBackground(slot(12, c));
         row.setMinimumHeight(dp(c, 48));
 
         final EditText e = new EditText(c);
@@ -587,9 +750,10 @@ public final class Ui {
         // 不加粗会显得轻，压不住那块底
         b.setTypeface(b.getTypeface(), android.graphics.Typeface.BOLD);
         b.setGravity(Gravity.CENTER);
-        // 按钮用深一档的紫做实底：白字压在亮紫上对比度不够。
-        // 这一档白字对比度约 6:1，够看。
-        b.setBackground(roundRect(0xFF5847C4, 12, c));
+        // 主按钮渐变实底 + 白描边 + 高光（玻璃语言的实心版）：
+        // 顶端 #6553D6 白字 5.58:1、底端 #4A3BA8 白字 8.46:1
+        b.setBackground(new GlassDrawable(c, 0xFF6553D6, 0xFF4A3BA8,
+                GLASS_LINE_DARK, 16));
         int pv = dp(c, 13);
         b.setPadding(dp(c, 16), pv, dp(c, 16), pv);
         b.setMinHeight(dp(c, 48)); // U05
@@ -600,19 +764,14 @@ public final class Ui {
 
     /** 次要按钮（描边） */
     public static TextView secondaryButton(Context c, String label) {
-        // 「立即锁定」这类次按钮是直接压在背景上的，
-        // 原来透明底 + 深灰边压在浅紫上还行，现在底部压深了就糊。
-        // 改成一层淡白纱 + 白描边，跟气泡同一套语言，但薄很多。
+        // 次按钮压在渐变背景上（星语 V2）：旧淡白纱白字亮区最差
+        // 1.36:1。改深玻璃 58%→52% + 白描边 + 高光，白字含高光
+        // 全屏最差 4.96:1，五套全过。
         TextView b = text(c, label, 15f, TEXT_ON_BG);
         b.setTypeface(b.getTypeface(), android.graphics.Typeface.BOLD);
         b.setGravity(Gravity.CENTER);
-        GradientDrawable bg = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x40FFFFFF, 0x26FFFFFF});
-        bg.setShape(GradientDrawable.RECTANGLE);
-        bg.setCornerRadius(dp(c, 12));
-        bg.setStroke(dp(c, 1.5f), 0x59FFFFFF);
-        b.setBackground(bg);
+        b.setBackground(new GlassDrawable(c, BTN_GLASS_TOP, BTN_GLASS_BOTTOM,
+                GLASS_LINE_DARK, 16));
         int pv = dp(c, 13);
         b.setPadding(dp(c, 16), pv, dp(c, 16), pv);
         b.setMinHeight(dp(c, 48)); // U05
@@ -637,7 +796,7 @@ public final class Ui {
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0x1A000000, 0x0D000000});
         bg.setShape(GradientDrawable.RECTANGLE);
-        bg.setCornerRadius(dp(c, 12));
+        bg.setCornerRadius(dp(c, 16));
         bg.setStroke(dp(c, 1.5f), 0x664A4A58);
         b.setBackground(bg);
         int pv = dp(c, 13);
@@ -648,12 +807,19 @@ public final class Ui {
         return b;
     }
 
-    /** 危险按钮 */
+    /**
+     * 危险按钮（星语 V1）：旧版深红字压近透明浅红、再压渐变暗底，
+     * 对比度 1.31–1.72:1 等于藏起来。改实底浅红 #F6E3E3 + 深红字
+     * #6B0C0C + 红描边，对比度 10.11:1 且与底下背景无关；
+     * destructive 语义靠红字/红边/文案三重保留（主流密码管理器
+     * 的浅底危险钮口径，不用满屏大红块）。
+     */
     public static TextView dangerButton(Context c, String label) {
         TextView b = text(c, label, 15f, DANGER);
         b.setTypeface(b.getTypeface(), android.graphics.Typeface.BOLD);
         b.setGravity(Gravity.CENTER);
-        b.setBackground(roundRectStroke(0x1FFFF0F0, 12, 0x59D06060, 1, c));
+        b.setBackground(new GlassDrawable(c, 0xFFF9E9E9, 0xFFF3DCDC,
+                0xFFC98A8A, 16));
         int pv = dp(c, 13);
         b.setPadding(dp(c, 16), pv, dp(c, 16), pv);
         b.setMinHeight(dp(c, 48)); // U05
@@ -684,18 +850,22 @@ public final class Ui {
         return v;
     }
 
-    /** 给一个 View 加上按下变暗的效果 */
+    /**
+     * 按下反馈（星语 M2）：落下即 scale 0.97 + alpha 0.85，
+     * 120ms ease-out，松开回弹；减动效只变 alpha 瞬时落位，
+     * 低端机只 alpha 过渡。统一走 Motion 动效门。
+     */
     public static void pressable(View v) {
         v.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View view, android.view.MotionEvent e) {
-                switch (e.getAction()) {
+                switch (e.getActionMasked()) {
                     case android.view.MotionEvent.ACTION_DOWN:
-                        view.setAlpha(0.75f);
+                        Motion.pressDown(view);
                         break;
                     case android.view.MotionEvent.ACTION_UP:
                     case android.view.MotionEvent.ACTION_CANCEL:
-                        view.setAlpha(1f);
+                        Motion.pressUp(view);
                         break;
                 }
                 return false;

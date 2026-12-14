@@ -83,6 +83,10 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
     private final List<String[]> customs = new ArrayList<>();
     /** 网址多条 */
     private final List<String> urls = new ArrayList<>();
+    /** v3 关联的 App 包名（内存列表，保存时写进条目） */
+    private final List<String> packages = new ArrayList<>();
+    private LinearLayout packageBox;
+    private EditText packageInput;
     /** 「同站其他账号」区块，网址变化时重画 */
     private LinearLayout otherAccountsBox;
     /** 网址输入区容器 */
@@ -135,8 +139,13 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             customs.add(new String[]{e.getKey(), e.getValue()});
         }
 
-        // 从老库的数字 type 还原成字段 id
-        fieldId = FieldStore.idOfType(this, editing.type);
+        packages.clear();
+        if (editing.packageNames != null) packages.addAll(editing.packageNames);
+
+        // 分类 id 优先用条目自带的 categoryId（v3 随库），老数据按 type 还原
+        fieldId = editing.categoryId != null && !editing.categoryId.isEmpty()
+                ? editing.categoryId
+                : FieldStore.idOfType(this, editing.type);
         type = editing.type;
 
         buildUi();
@@ -155,6 +164,9 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                 passwordInput, totpInput, notesInput};
         for (EditText e : ins) sb.append(e == null ? "" : e.getText().toString()).append('\n');
         sb.append(fieldId).append('\n').append(urls).append('\n');
+        sb.append(packages).append('\n')
+          .append(packageInput == null ? "" : packageInput.getText().toString())
+          .append('\n');
         for (String[] kv : customs) sb.append(kv[0]).append('=').append(kv[1]).append('\n');
         sb.append(emailCheck.isChecked()).append(phoneCheck.isChecked())
           .append(qqCheck.isChecked()).append(wechatCheck.isChecked());
@@ -194,6 +206,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         }
         out.putStringArrayList("customs", flat);
         out.putString("fieldId", fieldId);
+        out.putStringArrayList("packages", new ArrayList<>(packages));
         out.putString("totpAlgo", totpAlgo);
         out.putInt("totpDigits", totpDigits);
         out.putInt("totpPeriod", totpPeriod);
@@ -229,10 +242,16 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             }
             renderCustoms();
         }
+        ArrayList<String> savedPkgs = b.getStringArrayList("packages");
+        if (savedPkgs != null) {
+            packages.clear();
+            packages.addAll(savedPkgs);
+            renderPackages();
+        }
         String fid = b.getString("fieldId", null);
         if (fid != null) {
             fieldId = fid;
-            type = FieldStore.typeOfId(this, fid);
+            type = categoryNumber(fid);
         }
         totpAlgo = b.getString("totpAlgo", "SHA1");
         totpDigits = b.getInt("totpDigits", 6);
@@ -270,7 +289,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
         LinearLayout root = Ui.column(this);
         int pad = Ui.dp(this, 18);
-        root.setPadding(pad, Ui.dp(this, 4), pad, Ui.dp(this, 112)); // X01 删除钮不被保存栏压
+        root.setPadding(pad, Ui.dp(this, 4), pad, Ui.dp(this, 124)); // X01 删除钮不被保存栏面板压
         scroll.addView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -316,9 +335,9 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         // 原来是「类型」四个写死的按钮。宝宝说那四个选项本身就是字段，
         // 直接收进字段里当默认项，另外可以自己加（API / 工作 / 私人…）。
         // 一条记录只归一个字段。
-        root.addView(Ui.label(this, "字段"));
+        root.addView(Ui.label(this, "分类"));
         LinearLayout fieldRow = Ui.row(this);
-        fieldRow.setBackground(Ui.roundRectStroke(0x1FFFFFFF, 10, 0x40FFFFFF, 1, this));
+        fieldRow.setBackground(Ui.slot(12, this));
         fieldRow.setGravity(Gravity.CENTER_VERTICAL);
         int fp = Ui.dp(this, 12);
         fieldRow.setPadding(fp, Ui.dp(this, 11), fp, Ui.dp(this, 11)); fieldRow.setMinimumHeight(Ui.dp(this,48));
@@ -347,7 +366,8 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         renderUrls(urlBox);
 
         TextView addUrl = Ui.text(this, "＋ 再添加一个网址", 13f, Ui.TEXT_ON_BG);
-        addUrl.setPadding(Ui.dp(this, 2), Ui.dp(this, 10), 0, Ui.dp(this, 4)); addUrl.setMinHeight(Ui.dp(this,48)); Ui.asButton(addUrl, addUrl.getText().toString());
+        addUrl.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, 999, Ui.GLASS_LINE_DARK, 1, this));
+        addUrl.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); addUrl.setMinHeight(Ui.dp(this,48)); Ui.asButton(addUrl, addUrl.getText().toString());
         Ui.pressable(addUrl);
         addUrl.setOnClickListener(v -> {
             syncUrlInputs(urlBox);
@@ -355,6 +375,42 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             renderUrls(urlBox);
         });
         root.addView(addUrl);
+
+        // ---- 关联的 App（v3 包名）----
+        root.addView(Ui.label(this, "关联的 App（选填）"));
+        TextView pkgHint = Ui.text(this,
+            "填上这个账号所在 App 的包名（长这样：com.example.app），"
+            + "打开那个 App 登录时可密能认出这条并自动填。"
+            + "从「待确认」存进来的会自动带上，不用手填。",
+            12f, Ui.TEXT_ON_BG_DIM);
+        pkgHint.setLineSpacing(0, 1.3f);
+        pkgHint.setPadding(Ui.dp(this, 2), 0, 0, Ui.dp(this, 6));
+        root.addView(pkgHint);
+        packageBox = Ui.column(this);
+        root.addView(packageBox);
+        renderPackages();
+        LinearLayout pkgAddRow = Ui.row(this);
+        packageInput = Ui.input(this, "包名，比如 com.example.app");
+        packageInput.setSingleLine(true);
+        packageInput.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_URI);
+        packageInput.setContentDescription("要关联的 App 包名");
+        pkgAddRow.addView(packageInput, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView pkgAdd = Ui.pill(this, "添加", Ui.TEXT_ON_BG, Ui.CHIP_GLASS);
+        pkgAdd.setContentDescription("添加这个包名");
+        Ui.pressable(pkgAdd);
+        pkgAdd.setOnClickListener(v -> addPackageFromInput());
+        LinearLayout.LayoutParams paLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        paLp.leftMargin = Ui.dp(this, 8);
+        pkgAddRow.addView(pkgAdd, paLp);
+        LinearLayout.LayoutParams parLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        parLp.topMargin = Ui.dp(this, 8);
+        root.addView(pkgAddRow, parLp);
 
         // ---- 同一站点的其他账号 ----
         // 一个网站常有多个账号（小号、公司号、家人共用），
@@ -399,7 +455,8 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView eye = Ui.text(this, "显示", 14f, Ui.TEXT_ON_BG);
-        eye.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 4), Ui.dp(this, 10)); eye.setMinHeight(Ui.dp(this,48)); eye.setMinWidth(Ui.dp(this,56)); eye.setGravity(Gravity.CENTER); Ui.asButton(eye, "显示密码");
+        eye.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, 999, Ui.GLASS_LINE_DARK, 1, this));
+        eye.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); eye.setMinHeight(Ui.dp(this,48)); eye.setMinWidth(Ui.dp(this,56)); eye.setGravity(Gravity.CENTER); Ui.asButton(eye, "显示密码");
         Ui.pressable(eye);
         eye.setOnClickListener(v -> {
             passwordVisible = !passwordVisible;
@@ -439,6 +496,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             }
             // 以前这里复制完不安排清理，密码能在剪贴板躺一天；统一走 ClipboardUtil
             com.kemi.vault.util.ClipboardUtil.copy(this, "密码", p);
+            Motion.copied(copyPw);
             Toast.makeText(this, "已复制", Toast.LENGTH_SHORT).show();
         });
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
@@ -476,7 +534,8 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         renderCustoms();
 
         TextView addCustom = Ui.text(this, "＋ 再加一个字段", 13f, Ui.TEXT_ON_BG);
-        addCustom.setPadding(Ui.dp(this, 2), Ui.dp(this, 10), 0, Ui.dp(this, 4)); addCustom.setMinHeight(Ui.dp(this,48)); Ui.asButton(addCustom, addCustom.getText().toString());
+        addCustom.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, 999, Ui.GLASS_LINE_DARK, 1, this));
+        addCustom.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); addCustom.setMinHeight(Ui.dp(this,48)); Ui.asButton(addCustom, addCustom.getText().toString());
         Ui.pressable(addCustom);
         addCustom.setOnClickListener(v -> {
             syncCustomInputs();
@@ -489,7 +548,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
         // 删除按钮（只有编辑已有条目才显示）
         if (!isNew) {
-            TextView del = Ui.dangerButton(this, "删除这一条");
+            TextView del = Ui.dangerButton(this, "移入回收站");
             Ui.pressable(del);
             del.setOnClickListener(v -> confirmDelete());
             root.addView(del, new LinearLayout.LayoutParams(
@@ -516,10 +575,13 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
         frame.addView(outer, new android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        android.widget.FrameLayout bottomPanel =
+                Ui.glassPanel(this, bottomBar, true, true);
         android.widget.FrameLayout.LayoutParams barLp = new android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         barLp.gravity = Gravity.BOTTOM;
-        frame.addView(bottomBar, barLp);
+        barLp.setMargins(Ui.dp(this, 12), 0, Ui.dp(this, 12), Ui.dp(this, 10));
+        frame.addView(bottomPanel, barLp);
 
         setContentView(frame);
 
@@ -558,37 +620,67 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         });
     }
 
-    /** 字段变了就刷新那一行显示 */
+    /** 分类 id -> 本机编号（库内定义优先，老 SP 兜底） */
+    private int categoryNumber(String catId) {
+        Vault v = App.get().getVault();
+        if (v != null && v.isUnlocked()) {
+            Ui.ensureCategoriesInVault(this, v);
+            com.kemi.vault.data.Category c = v.categoryById(catId);
+            if (c != null) return c.number;
+        }
+        return FieldStore.typeOfId(this, catId);
+    }
+
+    private String categoryDisplayName(String catId) {
+        Vault v = App.get().getVault();
+        if (v != null && v.isUnlocked()) {
+            Ui.ensureCategoriesInVault(this, v);
+            com.kemi.vault.data.Category c = v.categoryById(catId);
+            if (c != null && c.name != null && !c.name.isEmpty()) return c.name;
+        }
+        return FieldStore.displayName(this, catId);
+    }
+
+    /** 分类变了就刷新那一行显示 */
     private void refreshFieldRow() {
         if (fieldValueView != null) {
-            fieldValueView.setText(FieldStore.displayName(this, fieldId));
+            fieldValueView.setText(categoryDisplayName(fieldId));
         }
-        type = FieldStore.typeOfId(this, fieldId);
+        type = categoryNumber(fieldId);
     }
 
     /**
-     * 字段选择弹框。
-     *
-     * 列出所有字段，最后一行是「+ 新建字段」——
-     * 宝宝要的就是这个流程：点字段 -> 弹框里选，没有就当场加。
+     * 分类选择弹框（v3：列库内分类，最后一行「＋ 新建分类」当场加，
+     * 新建走 Vault.addCategory + syncFromVault + 落盘，随备份走）。
      */
     private void showFieldPicker() {
-        final java.util.List<FieldStore.Field> fields = FieldStore.all(this);
-        String[] names = new String[fields.size() + 1];
-        for (int i = 0; i < fields.size(); i++) {
-            String n = fields.get(i).name;
-            if (fields.get(i).id.equals(fieldId)) n = "✓ " + n;
+        Vault v = App.get().getVault();
+        if (v == null || !v.isUnlocked()) {
+            toast("库已锁定，先解锁");
+            return;
+        }
+        Ui.ensureCategoriesInVault(this, v);
+        final java.util.List<com.kemi.vault.data.Category> cats =
+                new java.util.ArrayList<>();
+        for (com.kemi.vault.data.Category c : v.categories()) {
+            if (com.kemi.vault.data.Category.ID_NOTE.equals(c.id)) continue;
+            cats.add(c);
+        }
+        String[] names = new String[cats.size() + 1];
+        for (int i = 0; i < cats.size(); i++) {
+            String n = cats.get(i).name;
+            if (cats.get(i).id.equals(fieldId)) n = "✓ " + n;
             names[i] = n;
         }
-        names[fields.size()] = "＋ 新建字段";
+        names[cats.size()] = "＋ 新建分类";
 
         Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
-            .setTitle("选字段")
+            .setTitle("选分类")
             .setItems(names, (d, which) -> {
-                if (which == fields.size()) {
+                if (which == cats.size()) {
                     showNewFieldDialog();
                 } else {
-                    fieldId = fields.get(which).id;
+                    fieldId = cats.get(which).id;
                     refreshFieldRow();
                 }
             })
@@ -596,7 +688,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             .create());
     }
 
-    /** 当场新建一个字段 */
+    /** 当场新建一个分类（进加密库，随备份走） */
     private void showNewFieldDialog() {
         final EditText in = new EditText(this);
         Ui.disableAutofill(in);
@@ -604,22 +696,24 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         in.setHintTextColor(Ui.HINT);
         in.setTextColor(Ui.TEXT);
         in.setTextSize(15f);
-        in.setBackground(Ui.slot(10, this));
+        in.setBackground(Ui.slot(12, this));
         int p = Ui.dp(this, 12);
         in.setPadding(p, Ui.dp(this, 10), p, Ui.dp(this, 10));
+        in.setContentDescription("新分类名字");
 
         LinearLayout box = Ui.column(this);
         int bp = Ui.dp(this, 18);
         box.setPadding(bp, Ui.dp(this, 8), bp, Ui.dp(this, 8));
-        TextView tip = Ui.text(this, "新字段会加进列表，以后可以一直用。\n"
-                + "建好之后能在设置里改名或删除。", 12f, Ui.TEXT_DIM);
+        TextView tip = Ui.text(this, "新分类会加进列表，以后可以一直用，"
+                + "也会随加密备份一起走。\n建好之后能在设置里改名或删除。",
+                12f, Ui.TEXT_DIM);
         tip.setPadding(0, 0, 0, Ui.dp(this, 10));
         box.addView(tip);
         box.addView(in);
 
         in.requestFocus();
         android.app.AlertDialog nfDlg = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
-            .setTitle("新建字段")
+            .setTitle("新建分类")
             .setView(Ui.dialogScroll(this, box))
             .setNegativeButton("取消", null)
             .setPositiveButton("建好", null)
@@ -627,27 +721,115 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         Ui.keepOpen(nfDlg, () -> {
                 String name = in.getText().toString().trim();
                 if (name.isEmpty()) {
-                    in.setError("字段名不能空"); in.requestFocus();
+                    in.setError("分类名不能空"); in.requestFocus();
                     return false;
                 }
-                // 同设置页：FieldStore.add 重名返回已有 id 而非 null，
-                // 不能拿 == null 判重名（永远不成立）。
-                // 先查一遍，重名就提示并停下，不要静默切到已有字段
-                for (FieldStore.Field f : FieldStore.all(this)) {
-                    if (f.name.equalsIgnoreCase(name)) {
-                        in.setError("这个名字已经有了"); in.requestFocus();
-                        return false;
-                    }
-                }
-                String id = FieldStore.add(this, name);
-                if (id == null) {
-                    in.setError("字段名不能空"); in.requestFocus();
+                Vault v = App.get().getVault();
+                if (v == null || !v.isUnlocked()) {
+                    toast("库已锁定，先解锁");
                     return false;
                 }
-                fieldId = id;
+                Ui.ensureCategoriesInVault(this, v);
+                if (v.categoryByName(name) != null) {
+                    in.setError("这个名字已经有了"); in.requestFocus();
+                    return false;
+                }
+                com.kemi.vault.data.Category created = v.addCategory(name);
+                if (created == null) {
+                    in.setError("分类名不能空"); in.requestFocus();
+                    return false;
+                }
+                // 写回本机缓存并落盘：分类已进库，取消编辑也不会丢
+                FieldStore.syncFromVault(this, v);
+                com.kemi.vault.data.VaultSaver.saveAsync(this, v,
+                    new com.kemi.vault.data.VaultSaver.Done() {
+                        @Override public void onSaved() { }
+                        @Override public void onError(String msg) {
+                            toast("分类建了但没存上：" + msg);
+                        }
+                    });
+                fieldId = created.id;
                 refreshFieldRow();
                 return true;
         });
+    }
+
+    /** 包名列表渲染：每行包名 + 删除 */
+    private void renderPackages() {
+        if (packageBox == null) return;
+        packageBox.removeAllViews();
+        if (packages.isEmpty()) {
+            TextView none = Ui.text(this, "还没关联 App", 13f, Ui.TEXT_ON_BG_DIM);
+            none.setPadding(Ui.dp(this, 2), Ui.dp(this, 4), 0, Ui.dp(this, 4));
+            packageBox.addView(none);
+            return;
+        }
+        for (final String pkg : packages) {
+            LinearLayout row = Ui.row(this);
+            row.setBackground(Ui.slot(12, this));
+            row.setPadding(Ui.dp(this, 12), Ui.dp(this, 6),
+                    Ui.dp(this, 6), Ui.dp(this, 6));
+            row.setMinimumHeight(Ui.dp(this, 48));
+            TextView pv = Ui.text(this, pkg, 13f, Ui.TEXT);
+            pv.setTypeface(android.graphics.Typeface.MONOSPACE);
+            pv.setSingleLine(true);
+            pv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            row.addView(pv, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView rm = Ui.text(this, "删除", 13f, Ui.DANGER);
+            rm.setPadding(Ui.dp(this, 12), Ui.dp(this, 10),
+                    Ui.dp(this, 12), Ui.dp(this, 10));
+            rm.setMinHeight(Ui.dp(this, 48));
+            rm.setMinWidth(Ui.dp(this, 48));
+            rm.setGravity(Gravity.CENTER);
+            Ui.asButton(rm, "取消关联 " + pkg);
+            Ui.pressable(rm);
+            rm.setOnClickListener(v -> {
+                packages.remove(pkg);
+                renderPackages();
+            });
+            row.addView(rm);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = Ui.dp(this, 6);
+            packageBox.addView(row, lp);
+        }
+    }
+
+    /**
+     * 把输入框里的包名加进列表（可一次粘多个，分号/逗号/空格分隔）。
+     * 非法当场提示且不丢输入；全合法才加。返回是否处理成功
+     * （输入为空也算成功，保存时用）。
+     */
+    private boolean addPackageFromInput() {
+        if (packageInput == null) return true;
+        String raw = packageInput.getText().toString().trim();
+        if (raw.isEmpty()) return true;
+        java.util.List<String> tokens = new java.util.ArrayList<>();
+        for (String t : raw.split("[;,\\s]+")) {
+            String x = t.trim();
+            if (!x.isEmpty()) tokens.add(x);
+        }
+        for (String t : tokens) {
+            if (!Entry.isValidPackageName(t)) {
+                packageInput.setError("「" + t + "」不像包名：至少两段、"
+                        + "每段字母开头，比如 com.example.app");
+                packageInput.requestFocus();
+                scrollToView(packageInput);
+                return false;
+            }
+            if (packages.contains(t)) {
+                packageInput.setError("「" + t + "」已经关联过了");
+                packageInput.requestFocus();
+                return false;
+            }
+        }
+        packages.addAll(tokens);
+        packageInput.setText("");
+        packageInput.setError(null);
+        renderPackages();
+        return true;
     }
 
     private void renderUrls(LinearLayout box) {
@@ -700,15 +882,21 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             sbLp.topMargin = Ui.dp(this, 6);
             one.addView(suggestBar, sbLp);
 
+            // 基线修复：View 没有 removeCallbacksAndMessages（那是 Handler 的），
+            // 用 holder 记住待跑的 Runnable 再 removeCallbacks 防抖
+            final Runnable[] suggestPending = new Runnable[1];
             in.addTextChangedListener(new android.text.TextWatcher() {
                 @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
                 @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
                     if (idx < urls.size()) urls.set(idx, s.toString());
                 }
                 @Override public void afterTextChanged(android.text.Editable s) {
-                    suggestBar.removeCallbacksAndMessages(null);
+                    if (suggestPending[0] != null) {
+                        suggestBar.removeCallbacks(suggestPending[0]);
+                    }
                     String typed = s == null ? "" : s.toString();
-                    suggestBar.postDelayed(() -> refreshSuggestions(suggestBar, in, typed, idx), 150);
+                    suggestPending[0] = () -> refreshSuggestions(suggestBar, in, typed, idx);
+                    suggestBar.postDelayed(suggestPending[0], 150);
                     // 同站账号也顺手刷一下，但延后执行：
                     // 每敲一个字就重建一片卡片会很卡，等停手 400ms 再算
                     if (otherAccountsBox != null) {
@@ -763,7 +951,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         pasteInput.setHintTextColor(Ui.HINT);
         pasteInput.setTextColor(Ui.TEXT);
         pasteInput.setTextSize(14f);
-        pasteInput.setBackground(Ui.slot(10, this));
+        pasteInput.setBackground(Ui.slot(12, this));
         pasteInput.setPadding(Ui.dp(this, 12), Ui.dp(this, 10),
                 Ui.dp(this, 12), Ui.dp(this, 10));
         pasteInput.setMinLines(4);
@@ -933,20 +1121,28 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
     /** CSV 有多条，问要不要一次全导进来 */
     private void askCsvImport(final java.util.List<String[]> rows) {
-        int dup = 0;
+        int dup = 0, trashDup = 0;
         com.kemi.vault.data.Vault v = App.get().getVault();
         if (v != null) {
             java.util.Set<String> seen = new java.util.HashSet<>();
             for (Entry e : v.entries()) seen.add(e.title + "\n" + e.username);
+            java.util.Set<String> trashKeys = new java.util.HashSet<>();
+            for (Entry e : v.trashEntries()) trashKeys.add(e.title + "\n" + e.username);
             for (String[] row : rows) {
-                if (seen.contains((row[0] == null ? "" : row[0].trim()) + "\n"
-                        + (row[2] == null ? "" : row[2].trim()))) dup++;
+                String key = (row[0] == null ? "" : row[0].trim()) + "\n"
+                        + (row[2] == null ? "" : row[2].trim());
+                if (seen.contains(key)) dup++;
+                else if (trashKeys.contains(key)) trashDup++;
             }
         }
         Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("这是一个批量清单")
             .setMessage("认出来 " + rows.size() + " 条账号。\n\n"
-                    + "新增 " + (rows.size() - dup) + " 条，跳过重复 " + dup + " 条。不会动你正在编辑的这条。")
+                    + "新增 " + (rows.size() - dup) + " 条，跳过重复 " + dup + " 条。"
+                    + (trashDup > 0
+                        ? "其中 " + trashDup + " 条在回收站有同名条目，导入会新建、不会自动恢复回收站那条。"
+                        : "")
+                    + "不会动你正在编辑的这条。")
             .setNegativeButton("取消", null)
             .setPositiveButton("全部导入", (d, w) -> doCsvImport(rows))
             .create());
@@ -958,51 +1154,60 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             toast("库已锁定，先解锁");
             return;
         }
-        int ok = 0, skippedDup = 0;
+        // B-1：分类门控开时灌入 SP 定义，门控关时以库内分类为准；
+        // 组装走核心 csvRowToEntry（分类按名落位/新建、置顶、包名、多网址）
+        FieldStore.reconcileCategories(this, vault);
+        // 星语 N5：导入前拍快照，落盘失败把内存退回去，
+        // 免得条目留在内存里、下次保存静默持久化且重试被查重挡
+        final com.kemi.vault.data.Vault.StateSnapshot beforeImport =
+                vault.snapshotState();
+        int ok = 0, skippedDup = 0, trashDup = 0;
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (Entry e : vault.entries()) seen.add(e.title + "\n" + e.username);
+        java.util.Set<String> trashKeys = new java.util.HashSet<>();
+        for (Entry e : vault.trashEntries()) trashKeys.add(e.title + "\n" + e.username);
         for (String[] row : rows) {
-            String title = row[0] == null ? "" : row[0].trim();
-            String url = row[1] == null ? "" : row[1].trim();
-            String user = row[2] == null ? "" : row[2].trim();
-            String pass = row[3] == null ? "" : row[3]; // F15 密码不 trim
-            String note = row.length > 4 && row[4] != null ? row[4].trim() : "";
-            String totp = row.length > 5 && row[5] != null ? row[5].trim() : "";
-            if (title.isEmpty() && user.isEmpty()) continue;
-            String key = (title.isEmpty() ? url : title) + "\n" + user;
+            com.kemi.vault.data.Entry e =
+                    com.kemi.vault.util.PasteParser.csvRowToEntry(row, vault);
+            if (e == null) continue;
+            String key = e.title + "\n" + e.username;
             if (!seen.add(key)) { skippedDup++; continue; }
-
-            com.kemi.vault.data.Entry e = new com.kemi.vault.data.Entry();
-            e.type = com.kemi.vault.data.Entry.TYPE_LOGIN;
-            e.title = title.isEmpty() ? url : title;
-            if (!url.isEmpty()) e.urls.add(url);
-            e.username = user;
-            e.password = pass;
-            e.notes = note;
-            if (!totp.isEmpty()) {
-                Totp.OtpAuth p = Totp.parseOtpAuth(totp);
-                if (p != null) {
-                    e.totpSecret = p.secret; e.totpAlgo = p.algo;
-                    e.totpDigits = p.digits; e.totpPeriod = p.period;
-                } else if (Totp.isValidSecret(totp)) {
-                    e.totpSecret = totp.replace(" ", "");
-                }
-            }
+            if (trashKeys.contains(key)) trashDup++;
             vault.save(e);
             ok++;
         }
+        // CSV 可能新建了分类，写回本机缓存再落盘
+        FieldStore.syncFromVault(this, vault);
 
         final int okCount = ok;
+        final int dupCount = skippedDup;
+        final int trashDupCount = trashDup;
+        final com.kemi.vault.data.Vault.StateSnapshot afterImport =
+                vault.snapshotState();
         com.kemi.vault.data.VaultSaver.saveAsync(this, vault,
             new com.kemi.vault.data.VaultSaver.Done() {
                 @Override public void onSaved() {
                     // 不 finish：用户可能正在编辑一条还没保存，
                     // 导入完就退出等于把手头这条没保存的输入丢了。
-                    // 留在编辑页，跟确认弹窗里「不会动正在编辑的这条」的说法一致。
-                    toast("导进 " + okCount + " 条，接着填你这条就行");
+                    toast("导进 " + okCount + " 条"
+                            + (dupCount > 0 ? "，跳过重复 " + dupCount + " 条" : "")
+                            + (trashDupCount > 0
+                                ? "，" + trashDupCount + " 条在回收站有同名（未自动恢复）"
+                                : "")
+                            + "，接着填你这条就行");
                 }
                 @Override public void onError(String msg) {
-                    toast("保存失败：" + msg);
+                    com.kemi.vault.data.Vault cur =
+                            com.kemi.vault.App.get().getVault();
+                    boolean rolledBack = cur != null && cur
+                            .restoreStateIfUnchanged(
+                                    beforeImport, afterImport);
+                    if (rolledBack) {
+                        FieldStore.syncFromVault(EditActivity.this, cur);
+                        toast("导入没存上，已退回导入前。检查存储空间后重新导入");
+                    } else {
+                        toast("导入没存上，导入内容还留在内存里，请尽快再保存一次");
+                    }
                 }
             });
     }
@@ -1281,7 +1486,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
         final EditText input = Ui.input(this, hint);
         input.setEnabled(false);
-        input.setAlpha(0.4f);
+        input.setAlpha(0.4f); Motion.noteAlpha(input, 0.4f);
         row.addView(input, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -1316,7 +1521,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
     private void applyOptionalState(android.widget.CheckBox box, EditText input, TextView label, String title) {
         boolean on = box.isChecked();
         input.setEnabled(on);
-        input.setAlpha(on ? 1f : 0.4f);
+        input.setAlpha(on ? 1f : 0.4f); Motion.noteAlpha(input, on ? 1f : 0.4f);
         label.setText(on ? title : title + "（未启用）");
         label.setTextColor(on ? Ui.TEXT_ON_BG : Ui.TEXT_ON_BG_DIM);
         // X03：取消勾选保留值，保存时才按未勾选存空，手滑不丢
@@ -1737,8 +1942,19 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             return;
         }
 
+        // 包名输入框里有没点「添加」的，先按添加规则校验并入列表；
+        // 非法就停在这里提示，不丢输入、也不静默丢包名
+        if (!addPackageFromInput()) return;
+
         editing.title = title;
         editing.type = type;
+        editing.categoryId = fieldId;
+        if (!editing.setPackageNames(packages)) {
+            packageInput.setError("包名格式不对，检查一下");
+            packageInput.requestFocus();
+            scrollToView(packageInput);
+            return;
+        }
 
         // 网址：去掉空行
         editing.urls.clear();
@@ -1924,7 +2140,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
     private void setSaving(boolean saving) {
         if (saveBtn == null) return;
         saveBtn.setEnabled(!saving);
-        saveBtn.setAlpha(saving ? 0.45f : 1f);
+        saveBtn.setAlpha(saving ? 0.45f : 1f); Motion.noteAlpha(saveBtn, saving ? 0.45f : 1f);
         saveBtn.setText(saving ? "保存中…" : "保存");
     }
 
@@ -1946,21 +2162,25 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
     }
 
     private void confirmDelete() {
-        android.app.AlertDialog d = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
-            .setTitle("删除")
-            .setMessage("确定删除「" + editing.title + "」？删了就找不回来了。")
-            .setPositiveButton("删除", (d, w) -> {
+        // v3 软删进回收站；基线修复：lambda 参数不能与外层变量 d 同名
+        android.app.AlertDialog dlg = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
+            .setTitle("移入回收站")
+            .setMessage("把「" + editing.title + "」移入回收站？"
+                    + "30 天内可以在「回收站」里恢复。")
+            .setPositiveButton("移入回收站", (dd, w) -> {
+                Motion.haptic(scroll);
                 Vault vault = App.get().getVault();
                 if (vault != null) {
                     vault.delete(editing.id);
-                    // 以前这里落盘失败是静默吞掉的，现在走 VaultSaver 会报出来
                     com.kemi.vault.data.VaultSaver.saveAsync(this, vault,
                         new com.kemi.vault.data.VaultSaver.Done() {
                             @Override public void onSaved() {
+                                Toast.makeText(EditActivity.this,
+                                        "已移入回收站", Toast.LENGTH_SHORT).show();
                                 finish();
                             }
                             @Override public void onError(String msg) {
-                                Toast.makeText(EditActivity.this, "删除后保存失败：" + msg,
+                                Toast.makeText(EditActivity.this, "移入回收站后保存失败：" + msg,
                                         Toast.LENGTH_LONG).show();
                                 finish();
                             }
@@ -1971,7 +2191,5 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             })
             .setNegativeButton("取消", null)
             .create());
-        android.widget.Button pos = d.getButton(AlertDialog.BUTTON_POSITIVE);
-        if (pos != null) pos.setTextColor(Ui.DANGER);
     }
 }

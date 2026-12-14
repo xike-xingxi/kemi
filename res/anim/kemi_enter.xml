@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 新页进场：淡入 + 上移约 12dp 以内（1.2%p，高屏不超 16dp 口径），240ms ease-out（星语 §5.5） -->
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:interpolator="@android:anim/decelerate_interpolator">
+    <alpha android:fromAlpha="0.0" android:toAlpha="1.0" android:duration="240" />
+    <translate android:fromYDelta="1.2%p" android:toYDelta="0"
+        android:duration="240" />
+</set>

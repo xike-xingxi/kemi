@@ -25,6 +25,17 @@ import java.util.List;
  *
  * 字段定义本身存 SharedPreferences —— 它不是敏感数据，
  * 而且要在锁屏状态下也能读（列表页要按字段筛选）。
+ *
+ * 格式 v3 起定义同时进加密库（Vault.categories），随备份/二维码传递；
+ * SharedPreferences 降为本机缓存与老库迁移源（B-1）：
+ *   exportCategories()    SP -> Category 列表
+ *   reconcileCategories() 保存/导出/导入前统一入口：分类门控开时
+ *                         SP 灌入，门控关时反向刷 SP 缓存（B-3R 双标志）
+ *   syncIntoVault()       旧名保留，内部同 reconcile 门控
+ *   syncFromVault()       库内定义写回 SP 供 UI 显示
+ * 分类 CRUD 事实源是 Vault API（addCategory/renameCategory/
+ * removeCategory）+ syncFromVault + 保存。v3 库绝不许 SP 旧定义
+ * 盖库内新定义、SP 残留复活已删分类。
  */
 public final class FieldStore {
 
@@ -266,5 +277,103 @@ public final class FieldStore {
                 .putInt(KEY_NUM_PREFIX + id, next)
                 .apply();
         return next;
+    }
+
+    // ---------------- v3：与库内分类定义同步 ----------------
+
+    /** SP 全部定义导出为 Category 列表（含固定编号；内置编号固定） */
+    public static java.util.List<Category> exportCategories(Context c) {
+        java.util.List<Category> out = new ArrayList<>();
+        for (Field f : all(c)) {
+            int num = typeOfId(c, f.id);
+            out.add(new Category(f.id, f.name, f.builtin, num));
+        }
+        return out;
+    }
+
+    /**
+     * 保存/导出/导入前统一入口（B-1）：分类门控开着（打开
+     * v1/v2 老库、定义只在 SP，且未覆盖替换/未首次落盘）时
+     * 把 SP 定义灌入进库，之后刷回 SP 使缓存与库一致；门控
+     * 关时以库内定义为准，只把库内定义刷回 SP 缓存（SP 旧名
+     * 不盖新名、SP 残留不复活已删分类）。判定只看分类门控
+     * 标志，不看磁盘迁移标志（B-3R）。库已锁定跳过。
+     */
+    public static void reconcileCategories(Context c, Vault vault) {
+        if (c == null || vault == null || !vault.isUnlocked()) return;
+        if (vault.isCategoryImportPending()) {
+            vault.syncCategoriesFromStore(exportCategories(c));
+        }
+        syncFromVault(c, vault);
+    }
+
+    /**
+     * 旧名保留：内部走 reconcileCategories 同款门控，
+     * 不再无条件灌入（B-1）。新代码请用 reconcileCategories。
+     */
+    public static void syncIntoVault(Context c, Vault vault) {
+        reconcileCategories(c, vault);
+    }
+
+    /**
+     * 把库内定义写回 SP 供 UI 显示（解锁/导入后调用）。
+     * 跳过 builtin_note，尊重既有「摘掉笔记字段」迁移；
+     * nextNum 抬到不与库内编号冲突，避免新分类撞号串类。
+     */
+    public static void syncFromVault(Context c, Vault vault) {
+        if (c == null || vault == null || !vault.isUnlocked()) return;
+        ensureDefaults(c);
+        // 缓存已与库内一致就不写 SP：ensure/reconcile 在列表刷新
+        // 路径上会被频繁调用，无变化写盘纯属浪费
+        if (cacheMatchesVault(c, vault)) return;
+        SharedPreferences p = sp(c);
+        SharedPreferences.Editor e = p.edit();
+        StringBuilder order = new StringBuilder();
+        int maxNum = p.getInt(KEY_NEXT_NUM, 1000) - 1;
+        for (Category cat : vault.categories()) {
+            if (ID_NOTE.equals(cat.id)) continue;
+            if (order.length() > 0) order.append(',');
+            order.append(cat.id);
+            e.putString(KEY_NAME_PREFIX + cat.id, cat.name);
+            e.putBoolean(KEY_BUILTIN_PREFIX + cat.id, cat.builtin);
+            if (!cat.builtin) {
+                e.putInt(KEY_NUM_PREFIX + cat.id, cat.number);
+                if (cat.number > maxNum) maxNum = cat.number;
+            }
+        }
+        if (order.length() > 0) e.putString(KEY_ORDER, order.toString());
+        e.putInt(KEY_NEXT_NUM, Math.max(1000, maxNum + 1));
+        e.apply();
+        invalidate();
+    }
+
+    /** SP 缓存是否已与库内定义一致（顺序/名字/内置/编号/nextNum） */
+    private static boolean cacheMatchesVault(Context c, Vault vault) {
+        SharedPreferences p = sp(c);
+        java.util.List<Category> cats = new ArrayList<>();
+        for (Category cat : vault.categories()) {
+            if (!ID_NOTE.equals(cat.id)) cats.add(cat);
+        }
+        if (cats.isEmpty()) return false;
+        String[] order = p.getString(KEY_ORDER, "").split(",");
+        if (order.length != cats.size()) return false;
+        int maxNum = 999;
+        for (int i = 0; i < cats.size(); i++) {
+            Category cat = cats.get(i);
+            if (!cat.id.equals(order[i].trim())) return false;
+            if (!cat.name.equals(p.getString(KEY_NAME_PREFIX + cat.id, ""))) {
+                return false;
+            }
+            if (cat.builtin != p.getBoolean(KEY_BUILTIN_PREFIX + cat.id, false)) {
+                return false;
+            }
+            if (!cat.builtin) {
+                if (p.getInt(KEY_NUM_PREFIX + cat.id, -1) != cat.number) {
+                    return false;
+                }
+                if (cat.number > maxNum) maxNum = cat.number;
+            }
+        }
+        return p.getInt(KEY_NEXT_NUM, 1000) >= Math.max(1000, maxNum + 1);
     }
 }

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 返回退场：淡出 + 下移约 12dp，180ms（退出快于进入） -->
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:interpolator="@android:anim/decelerate_interpolator">
+    <alpha android:fromAlpha="1.0" android:toAlpha="0.0" android:duration="180" />
+    <translate android:fromYDelta="0" android:toYDelta="1.2%p"
+        android:duration="180" />
+</set>

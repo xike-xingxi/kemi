@@ -257,9 +257,55 @@ public final class BiometricVault {
     }
 
     /**
+     * 星语 B3：清理历史降级/来历不明的托管密钥。
+     *
+     * 以前「不绑认证」的历史密钥只在重新开启指纹
+     * （prepareCipher→getOrCreateKey）时才作废，日常解锁的
+     * prepareDecryptCipher 直接拿来解密——存量用户不重开指纹，
+     * 降级密钥+托管密文一直生效，绕过指纹就能解出主密码。
+     * 现在日常路径先过 BiometricKeyPolicy 判定（口径见该类），
+     * 该作废的删密钥+清密文，逼回主密码解锁、重开指纹时重建；
+     * 查实绑认证的、或记过建钥等级的正常密钥原样保留，
+     * 日常指纹解锁不受影响。
+     *
+     * 调用点：prepareDecryptCipher（用钥匙之前）、主密码/指纹
+     * 解锁成功之后（UnlockActivity 兜底清残留）。
+     *
+     * @return true 表示刚清掉了一份降级/失效托管，界面应提示
+     *         用户去设置里重新开启指纹
+     */
+    public static boolean purgeDegradedIfNeeded(Context ctx) {
+        try {
+            boolean hasBlob = prefs(ctx).contains(PREF_BLOB);
+            SecretKey key = getKey();
+            int action = BiometricKeyPolicy.decide(
+                    hasBlob, key != null,
+                    key == null ? null : keyRequiresAuth(key),
+                    prefs(ctx).contains(PREF_KEY_LEVEL));
+            if (action == BiometricKeyPolicy.KEEP) return false;
+            if (action == BiometricKeyPolicy.PURGE_KEY_AND_BLOB) {
+                android.util.Log.w("KemiBio",
+                        "发现不绑认证或来历不明的历史密钥，作废清理");
+                deleteKey();
+            }
+            prefs(ctx).edit().remove(PREF_BLOB)
+                    .remove(PREF_KEY_LEVEL).apply();
+            lastError = "指纹记录已失效，请在设置里重新开启指纹解锁";
+            return true;
+        } catch (Exception e) {
+            // 清理失败不许拖垮解锁本身；下次解锁/用钥匙时再清
+            android.util.Log.w("KemiBio", "清理降级密钥异常: "
+                    + e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    /**
      * 准备一个「等待认证」的解密器，用法同 prepareCipher。
+     * 用钥匙之前先清降级残留（B3）：降级密钥绝不许再解一次。
      */
     public static Cipher prepareDecryptCipher(Context ctx) throws Exception {
+        purgeDegradedIfNeeded(ctx);
         String b64 = prefs(ctx).getString(PREF_BLOB, null);
         if (b64 == null) return null;
         byte[] blob = Base64.decode(b64, Base64.NO_WRAP);
@@ -365,7 +411,8 @@ public final class BiometricVault {
      * 这把已存在的密钥到底要不要用户认证。
      * 老版本有一级兜底会建「不绑任何认证」的密钥且静默永久生效——
      * 用 KeyInfo 查出来，是这种降级密钥就不能留。
-     * 查不了（个别厂商实现）返回 null，调用方按「保留」处理。
+     * 查不了（个别厂商实现）返回 null，去留由
+     * BiometricKeyPolicy 按建钥等级记录判定，不再无条件保留。
      */
     private static Boolean keyRequiresAuth(SecretKey key) {
         try {
@@ -395,11 +442,17 @@ public final class BiometricVault {
     private static SecretKey getOrCreateKey(Context ctx) throws Exception {
         SecretKey existing = getKey();
         if (existing != null) {
-            Boolean needsAuth = keyRequiresAuth(existing);
-            if (needsAuth != null && !needsAuth) {
-                // 历史降级密钥（不绑认证）：删钥 + 清托管密文，逼用户重新开启。
-                // 继续留着等于指纹解锁只有壳、没有锁。
-                android.util.Log.w("KemiBio", "发现不绑认证的历史密钥，作废重建");
+            // 与日常解锁同一套判定（BiometricKeyPolicy）：查实
+            // 不绑认证、或查不到且没记过建钥等级（来历不明），
+            // 删钥+清密文后重建；继续留着等于指纹解锁只有壳、
+            // 没有锁。查不到但记过等级的是现有绑认证路径建的，
+            // 保留复用，不反复清。
+            int action = BiometricKeyPolicy.decide(
+                    prefs(ctx).contains(PREF_BLOB), true,
+                    keyRequiresAuth(existing),
+                    prefs(ctx).contains(PREF_KEY_LEVEL));
+            if (action == BiometricKeyPolicy.PURGE_KEY_AND_BLOB) {
+                android.util.Log.w("KemiBio", "发现不绑认证或来历不明的历史密钥，作废重建");
                 deleteKey();
                 prefs(ctx).edit().remove(PREF_BLOB).remove(PREF_KEY_LEVEL).apply();
             } else {

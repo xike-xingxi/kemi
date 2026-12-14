@@ -33,6 +33,7 @@ public class SettingsActivity extends BaseActivity {
 
     private static final int REQ_EXPORT = 1001;
     private static final int REQ_IMPORT = 1002;
+    private static final int REQ_EXPORT_CSV = 1003;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -60,7 +61,19 @@ public class SettingsActivity extends BaseActivity {
     private String lastSettingsFp = "";
     private ScrollView settingsScroll;
     private String settingsFingerprint() {
-        return Prefs.getWallpaper(this) + "|" + Prefs.getReauthMode(this) + "|"
+        // v3：回收站数量/分类定义变了也要重建（从回收站页返回计数要新）
+        String v3 = "";
+        Vault v = App.get().getVault();
+        if (v != null && v.isUnlocked()) {
+            StringBuilder sb = new StringBuilder();
+            sb.append(v.trashEntries().size()).append('|')
+                    .append(v.entries().size());
+            for (com.kemi.vault.data.Category c : v.categories()) {
+                sb.append('|').append(c.id).append('=').append(c.name);
+            }
+            v3 = sb.toString();
+        }
+        return v3 + "|" + Prefs.getWallpaper(this) + "|" + Prefs.getReauthMode(this) + "|"
             + Prefs.isClipboardClearEnabled(this) + "|" + Prefs.getClipboardClearSeconds(this) + "|"
             + com.kemi.vault.crypto.BiometricVault.isEnabled(this) + "|"
             + new com.kemi.vault.autofill.PendingSave(this).count() + "|"
@@ -214,6 +227,22 @@ public class SettingsActivity extends BaseActivity {
         addChoiceRow(data, "导出加密库", expSub, v -> exportVault());
         addDivider(data);
         addChoiceRow(data, "导入加密库", "从文件合并或覆盖", v -> importVault());
+        addDivider(data);
+        addChoiceRow(data, "导出 CSV（明文）", "给别的密码管理器导入用", v -> exportCsv());
+        addDivider(data);
+        Vault vault0 = App.get().getVault();
+        int trashN = vault0 == null || !vault0.isUnlocked()
+                ? 0 : vault0.trashEntries().size();
+        addChoiceRow(data, "回收站",
+            trashN > 0 ? trashN + " 条，30 天内可恢复" : "空，删除的条目保留 30 天",
+            v -> startActivity(new Intent(this, TrashActivity.class)));
+        TextView dataHint = Ui.text(this,
+            "回收站保留 30 天，超期自动彻底删除。彻底删除的条目导入旧备份"
+            + "不会复活（删除记录保留 365 天）。分类会随加密备份一起走，换手机不丢。",
+            12f, Ui.TEXT_DIM);
+        dataHint.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 8));
+        dataHint.setLineSpacing(0, 1.35f);
+        data.addView(dataHint);
         root.addView(data);
 
         root.addView(Ui.spacer(this, 20));
@@ -228,13 +257,12 @@ public class SettingsActivity extends BaseActivity {
 
         root.addView(Ui.spacer(this, 20));
 
-        // ---- 字段管理 ----
-        // 宝宝要的：在设置里能改字段名、删字段，改完所有记录同步。
-        // 记录里存的是字段 id 不是名字，所以改名天然同步 —— 不用遍历数据。
-        root.addView(sectionTitle("字段"));
+        // ---- 分类管理（v3：定义随加密库走）----
+        root.addView(sectionTitle("分类"));
 
         LinearLayout fieldCard = Ui.card(this);
-        addChoiceRow(fieldCard, "管理字段", "改名 / 删除", v -> showFieldManager());
+        addChoiceRow(fieldCard, "管理分类", "新建 / 改名 / 删除，随备份一起走",
+                v -> showFieldManager());
         root.addView(fieldCard);
 
         root.addView(Ui.spacer(this, 20));
@@ -369,9 +397,18 @@ public class SettingsActivity extends BaseActivity {
     }
 
     private TextView sectionTitle(String s) {
-        // 分区标题没有气泡托底，白字 + 加粗 + 阴影
+        // 分区标题进深玻璃 pill，白字不再裸压亮光晕
         TextView t = Ui.labelOnBg(this, s, 12f);
-        t.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 8));
+        t.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, 999,
+                Ui.GLASS_LINE_DARK, 1, this));
+        t.setPadding(Ui.dp(this, 12), Ui.dp(this, 6),
+                Ui.dp(this, 12), Ui.dp(this, 6));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Ui.dp(this, 14);
+        lp.bottomMargin = Ui.dp(this, 8);
+        t.setLayoutParams(lp);
         return t;
     }
 
@@ -524,25 +561,73 @@ public class SettingsActivity extends BaseActivity {
     }
 
     /**
-     * 字段管理：列出所有字段，可以改名或删除。
-     *
-     * 改名不用动记录（记录存 id）。
-     * 删除时会把该字段下的记录回退到「登录」，不会丢记录本身。
+     * 分类管理（v3）：定义在加密库里，随备份/二维码走。
+     * 增删改一律走 Vault 分类 API + syncFromVault 写回本机缓存 + 落盘；
+     * 只删 SP 的旧路子会让库内定义还在、同步回来又出现，已切换。
      */
-    private void showFieldManager() {
-        final java.util.List<com.kemi.vault.data.FieldStore.Field> fields =
-                com.kemi.vault.data.FieldStore.all(this);
+    private android.app.AlertDialog categoryManagerDialog;
+    private boolean reopenCategoryManager;
 
-        // 这里本来是个列表：点一项再弹一层「改名 / 删除」。
-        // 弹窗里套弹窗，点一个字段要两步才能问清楚它能干嘛，太绕。
-        // 改成跟首页一样：每一项右边直接挂「改」「删」两个小按钮，
-        // 一眼看全所有字段，一步就能动手。
+    private Vault vaultForCategories() {
+        Vault v = App.get().getVault();
+        if (v == null || !v.isUnlocked()) {
+            toast("库已锁定，先解锁再管分类");
+            return null;
+        }
+        Ui.ensureCategoriesInVault(this, v);
+        return v;
+    }
+
+    private java.util.List<com.kemi.vault.data.Category> visibleCategories(Vault v) {
+        java.util.List<com.kemi.vault.data.Category> out = new java.util.ArrayList<>();
+        for (com.kemi.vault.data.Category c : v.categories()) {
+            // 笔记分类沿用旧口径不进管理列表（老条目照样能看）
+            if (com.kemi.vault.data.Category.ID_NOTE.equals(c.id)) continue;
+            out.add(c);
+        }
+        return out;
+    }
+
+    /** 分类改动后：写回 SP 缓存 + 落盘 + 刷新本页 */
+    private void persistCategories(Vault v, String okMsg) {
+        com.kemi.vault.data.FieldStore.syncFromVault(this, v);
+        com.kemi.vault.data.VaultSaver.saveAsync(this, v,
+            new com.kemi.vault.data.VaultSaver.Done() {
+                @Override public void onSaved() { toast(okMsg); }
+                @Override public void onError(String msg) {
+                    toast("分类改了但没存上：" + msg);
+                }
+            });
+        lastSettingsFp = "";
+        refreshUi();
+        // 管理弹窗还开着的话重开一份，免得改名/删除后列表还是旧的
+        if (categoryManagerDialog != null && categoryManagerDialog.isShowing()) {
+            categoryManagerDialog.dismiss();
+            showFieldManager();
+        } else if (reopenCategoryManager) {
+            // 「新建」是管理弹窗的按钮，点它时管理弹窗已自动关掉，建完重开
+            reopenCategoryManager = false;
+            showFieldManager();
+        }
+    }
+
+    private void showFieldManager() {
+        Vault v = vaultForCategories();
+        if (v == null) return;
+        final java.util.List<com.kemi.vault.data.Category> fields =
+                visibleCategories(v);
+
         LinearLayout box = Ui.column(this);
         int pad = Ui.dp(this, 18);
         box.setPadding(pad, Ui.dp(this, 10), pad, Ui.dp(this, 6));
 
+        TextView tip = Ui.text(this, "分类会随加密备份一起走，换手机不丢。",
+                12f, Ui.TEXT_DIM);
+        tip.setPadding(0, 0, 0, Ui.dp(this, 8));
+        box.addView(tip);
+
         for (int i = 0; i < fields.size(); i++) {
-            final com.kemi.vault.data.FieldStore.Field f = fields.get(i);
+            final com.kemi.vault.data.Category f = fields.get(i);
 
             LinearLayout row = Ui.row(this);
             row.setGravity(Gravity.CENTER_VERTICAL);
@@ -558,21 +643,19 @@ public class SettingsActivity extends BaseActivity {
             row.addView(nameBox);
             row.addView(Ui.flexible(this));
 
-            // 「改」
             TextView ren = Ui.text(this, "改名", 13f, Ui.ACCENT);
-            ren.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); ren.setMinHeight(Ui.dp(this,48)); ren.setGravity(Gravity.CENTER); Ui.asButton(ren, "改名 " + f.name);
+            ren.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); ren.setMinHeight(Ui.dp(this,48)); ren.setMinWidth(Ui.dp(this,48)); ren.setGravity(Gravity.CENTER); Ui.asButton(ren, "改名 " + f.name);
             ren.setBackground(Ui.roundRectStroke(0x1FFFFFFF, 8, 0x40FFFFFF, 1, this));
             Ui.pressable(ren);
-            ren.setOnClickListener(v -> showRenameFieldDialog(f));
+            ren.setOnClickListener(x -> showRenameFieldDialog(f));
             row.addView(ren);
 
-            // 「删」——内置字段不给删，只留「改」
             if (!f.builtin) {
                 TextView del = Ui.text(this, "删除", 13f, Ui.DANGER);
-                del.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); del.setMinHeight(Ui.dp(this,48)); del.setGravity(Gravity.CENTER); Ui.asButton(del, "删除字段 " + f.name);
+                del.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); del.setMinHeight(Ui.dp(this,48)); del.setMinWidth(Ui.dp(this,48)); del.setGravity(Gravity.CENTER); Ui.asButton(del, "删除分类 " + f.name);
                 del.setBackground(Ui.roundRectStroke(0x1FFFF0F0, 8, 0x59D06060, 1, this));
                 Ui.pressable(del);
-                del.setOnClickListener(v -> confirmDeleteField(f));
+                del.setOnClickListener(x -> confirmDeleteField(f));
                 LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -582,7 +665,6 @@ public class SettingsActivity extends BaseActivity {
 
             box.addView(row);
 
-            // 行分隔线
             if (i < fields.size() - 1) {
                 View div = new View(this);
                 div.setBackgroundColor(Ui.DIVIDER);
@@ -591,44 +673,29 @@ public class SettingsActivity extends BaseActivity {
             }
         }
 
-        Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
-            .setTitle("管理字段")
+        categoryManagerDialog = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
+            .setTitle("管理分类")
             .setView(Ui.dialogScroll(this, box))
             .setPositiveButton("新建", (d, w) -> showAddFieldDialog())
             .setNegativeButton("关闭", null)
             .create());
     }
 
-    /** 某个字段可以做什么 */
-    private void showFieldActions(final com.kemi.vault.data.FieldStore.Field f) {
-        String[] actions = f.builtin
-                ? new String[]{"改名"}
-                : new String[]{"改名", "删除"};
-
-        Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
-            .setTitle(f.name)
-            .setItems(actions, (d, which) -> {
-                if (which == 0) showRenameFieldDialog(f);
-                else confirmDeleteField(f);
-            })
-            .setNegativeButton("取消", null)
-            .create());
-    }
-
-    private void showRenameFieldDialog(final com.kemi.vault.data.FieldStore.Field f) {
+    private void showRenameFieldDialog(final com.kemi.vault.data.Category f) {
         final EditText in = new EditText(this);
         Ui.disableAutofill(in);
         in.setText(f.name);
         in.setTextColor(Ui.TEXT);
         in.setTextSize(15f);
-        in.setBackground(Ui.slot(10, this));
+        in.setBackground(Ui.slot(12, this));
         int p = Ui.dp(this, 12);
         in.setPadding(p, Ui.dp(this, 10), p, Ui.dp(this, 10));
+        in.setContentDescription("分类新名字");
 
         LinearLayout box = Ui.column(this);
         int bp = Ui.dp(this, 18);
         box.setPadding(bp, Ui.dp(this, 8), bp, Ui.dp(this, 8));
-        TextView tip = Ui.text(this, "改名后，这个字段下的所有记录会自动跟着变。",
+        TextView tip = Ui.text(this, "改名后，这个分类下的所有记录会自动跟着变。",
                 12f, Ui.TEXT_DIM);
         tip.setPadding(0, 0, 0, Ui.dp(this, 10));
         box.addView(tip);
@@ -648,61 +715,71 @@ public class SettingsActivity extends BaseActivity {
                     in.setError("名字不能空"); in.requestFocus();
                     return false;
                 }
-                // 改名也要查重：FieldStore.rename 本身不查重，
-                // 不拦的话能改出两个同名字段，列表里根本分不清谁是谁
-                for (com.kemi.vault.data.FieldStore.Field other
-                        : com.kemi.vault.data.FieldStore.all(this)) {
-                    if (!other.id.equals(f.id) && other.name.equalsIgnoreCase(name)) {
-                        in.setError("这个名字已经有了"); in.requestFocus();
-                        return false;
-                    }
+                Vault v = vaultForCategories();
+                if (v == null) return false;
+                com.kemi.vault.data.Category clash = v.categoryByName(name);
+                if (clash != null && !clash.id.equals(f.id)) {
+                    in.setError("这个名字已经有了"); in.requestFocus();
+                    return false;
                 }
-                com.kemi.vault.data.FieldStore.rename(this, f.id, name);
-                refreshUi();
+                if (!v.renameCategory(f.id, name)) {
+                    in.setError("没改成，换个名字试试"); in.requestFocus();
+                    return false;
+                }
+                persistCategories(v, "已改名为「" + name + "」");
                 return true;
         });
     }
 
-    private void confirmDeleteField(final com.kemi.vault.data.FieldStore.Field f) {
-        int count = countEntriesInField(f.id);
+    private void confirmDeleteField(final com.kemi.vault.data.Category f) {
+        int count = countEntriesInField(f);
         android.app.AlertDialog d = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
-            .setTitle("删除字段「" + f.name + "」")
+            .setTitle("删除分类「" + f.name + "」")
             .setMessage(count > 0
-                    ? "这个字段下有 " + count + " 条记录。删掉字段后，"
+                    ? "这个分类下有 " + count + " 条记录。删掉分类后，"
                       + "这些记录不会被删，会变成「登录」。"
-                    : "这个字段下没有记录。")
+                    : "这个分类下没有记录。")
             .setNegativeButton("取消", null)
             .setPositiveButton("删除", (dd, w) -> {
-                com.kemi.vault.data.FieldStore.remove(this, f.id);
-                refreshUi();
+                Vault v = vaultForCategories();
+                if (v == null) return;
+                if (v.removeCategory(f.id)) {
+                    persistCategories(v, "已删除分类「" + f.name + "」");
+                } else {
+                    toast("这个分类删不掉（内置分类不能删）");
+                }
             })
             .create());
         android.widget.Button pos = d.getButton(AlertDialog.BUTTON_POSITIVE);
         if (pos != null) pos.setTextColor(Ui.DANGER);
     }
 
-    /** 数一下某个字段下有多少记录 */
-    private int countEntriesInField(String fieldId) {
-        com.kemi.vault.data.Vault v = com.kemi.vault.App.get().getVault();
-        if (v == null) return 0;
+    /** 数一下某个分类下有多少记录（含回收站，删分类它们一起回退登录） */
+    private int countEntriesInField(com.kemi.vault.data.Category f) {
+        Vault v = App.get().getVault();
+        if (v == null || !v.isUnlocked()) return 0;
         int n = 0;
-        for (com.kemi.vault.data.Entry e : v.entries()) {
-            String id = com.kemi.vault.data.FieldStore.idOfType(this, e.type);
-            if (fieldId.equals(id)) n++;
+        for (com.kemi.vault.data.Entry e : v.allEntries()) {
+            boolean inCat = f.id.equals(e.categoryId)
+                    || ((e.categoryId == null || e.categoryId.isEmpty())
+                        && e.type == f.number);
+            if (inCat) n++;
         }
         return n;
     }
 
     private void showAddFieldDialog() {
+        reopenCategoryManager = true;
         final EditText in = new EditText(this);
         Ui.disableAutofill(in);
         in.setHint("比如 API / 工作 / 私人");
         in.setHintTextColor(Ui.HINT);
         in.setTextColor(Ui.TEXT);
         in.setTextSize(15f);
-        in.setBackground(Ui.slot(10, this));
+        in.setBackground(Ui.slot(12, this));
         int p = Ui.dp(this, 12);
         in.setPadding(p, Ui.dp(this, 10), p, Ui.dp(this, 10));
+        in.setContentDescription("新分类名字");
 
         LinearLayout box = Ui.column(this);
         int bp = Ui.dp(this, 18);
@@ -711,7 +788,7 @@ public class SettingsActivity extends BaseActivity {
 
         in.requestFocus();
         android.app.AlertDialog addDlg = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
-            .setTitle("新建字段")
+            .setTitle("新建分类")
             .setView(Ui.dialogScroll(this, box))
             .setNegativeButton("取消", null)
             .setPositiveButton("建好", null)
@@ -722,21 +799,17 @@ public class SettingsActivity extends BaseActivity {
                     in.setError("名字不能空"); in.requestFocus();
                     return false;
                 }
-                // 重名要先查再建：FieldStore.add 重名时返回的是已有字段的 id（非 null），
-                // 以前拿 == null 判重名永远不成立，提示从来弹不出来，
-                // 用户建重名字段只会被静默切到已有字段、毫无反馈
-                for (com.kemi.vault.data.FieldStore.Field f
-                        : com.kemi.vault.data.FieldStore.all(this)) {
-                    if (f.name.equalsIgnoreCase(name)) {
-                        in.setError("这个名字已经有了"); in.requestFocus();
-                        return false;
-                    }
+                Vault v = vaultForCategories();
+                if (v == null) return false;
+                if (v.categoryByName(name) != null) {
+                    in.setError("这个名字已经有了"); in.requestFocus();
+                    return false;
                 }
-                if (com.kemi.vault.data.FieldStore.add(this, name) == null) {
+                if (v.addCategory(name) == null) {
                     in.setError("名字不能空"); in.requestFocus();
                     return false;
                 }
-                refreshUi();
+                persistCategories(v, "已新建分类「" + name + "」");
                 return true;
         });
     }
@@ -1067,7 +1140,7 @@ public class SettingsActivity extends BaseActivity {
         }
         Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("导出加密库？")
-            .setMessage("文件里有全部条目，靠主密码保护。主密码弱的话，先改强再导出。文件别发给不信任的人。")
+            .setMessage("文件里有全部条目（含回收站和分类），靠主密码保护。主密码弱的话，先改强再导出。文件别发给不信任的人。")
             .setNegativeButton("取消", null)
             .setPositiveButton("继续导出", (d, w) -> launchExport())
             .create());
@@ -1090,9 +1163,33 @@ public class SettingsActivity extends BaseActivity {
 
         Uri uri = data.getData();
 
-        if (req == REQ_EXPORT) {
+        if (req == REQ_EXPORT_CSV) {
             Vault v = App.get().getVault();
             if (v == null) return;
+            new Thread(() -> {
+                Exception err = null;
+                try {
+                    // B-1：分类门控开时灌入 SP 定义，门控关时以库内分类为准
+                    com.kemi.vault.data.FieldStore.reconcileCategories(this, v);
+                    String csv = com.kemi.vault.util.PasteParser.exportCsv(v);
+                    try (OutputStream os = getContentResolver().openOutputStream(uri)) {
+                        if (os == null) throw new Exception("打不开目标文件");
+                        os.write(csv.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                        os.flush();
+                    }
+                } catch (Exception e) { err = e; }
+                final Exception fe = err;
+                runOnUiThread(() -> Toast.makeText(this,
+                    fe == null
+                        ? "已导出 CSV。这是明文文件，用完请删除。"
+                        : "导出失败，换个位置再试",
+                    Toast.LENGTH_LONG).show());
+            }).start();
+        } else if (req == REQ_EXPORT) {
+            Vault v = App.get().getVault();
+            if (v == null) return;
+            // B-1：导出备份前对齐分类（迁移灌入/v3 库内为准），备份才带齐
+            com.kemi.vault.data.FieldStore.reconcileCategories(this, v);
             // P8：整库加密+写文件走后台，流 try-with-resources
             new Thread(() -> {
                 Exception err = null;
@@ -1121,6 +1218,36 @@ public class SettingsActivity extends BaseActivity {
         }
     }
 
+    // ---- 导出 CSV（明文，v3 新增入口）----
+    private void exportCsv() {
+        Vault v = App.get().getVault();
+        if (v == null) {
+            Toast.makeText(this, "库已锁定，先解锁再导出", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        android.app.AlertDialog d = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
+            .setTitle("导出 CSV（明文）？")
+            .setMessage("CSV 是明文文件，里面有全部密码、邮箱、手机和自定义字段"
+                    + "（不含回收站、删除记录和密码历史；TOTP 只带密钥，"
+                    + "不带算法/位数/周期）。完整迁移请用加密备份。"
+                    + "别经聊天软件发送，用完请删除。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("继续导出", (dd, w) -> launchExportCsv())
+            .create());
+        android.widget.Button pos = d.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (pos != null) pos.setTextColor(Ui.DANGER);
+    }
+
+    private void launchExportCsv() {
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("text/csv");
+        String stamp = new SimpleDateFormat("yyyyMMdd-HHmm", Locale.getDefault())
+                .format(new Date());
+        i.putExtra(Intent.EXTRA_TITLE, "可密导出-" + stamp + ".csv");
+        startActivityForResult(i, REQ_EXPORT_CSV);
+    }
+
     // ---- 导入 ----
     private void importVault() {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -1134,15 +1261,18 @@ public class SettingsActivity extends BaseActivity {
         Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("怎么导入")
             .setItems(new String[]{
-                "合并：保留现有条目，把新的加进来",
-                "覆盖：用导入的文件整个替换当前库"
+                "合并：保留现有条目，把新的加进来（分类/回收站/删除记录一起合并）",
+                "覆盖：用导入的文件整个替换当前库（含分类和回收站）"
             }, (d, which) -> {
                 if (which == 1) {
                     Vault cur = App.get().getVault();
                     int curN = cur == null ? 0 : cur.entries().size();
+                    int trashN = cur == null ? 0 : cur.trashEntries().size();
                     android.app.AlertDialog cd = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
                         .setTitle("覆盖当前库？")
-                        .setMessage("当前 " + curN + " 条会被导入文件整个替换，找不回来。建议先导出一份当前库再覆盖。")
+                        .setMessage("当前 " + curN + " 条"
+                                + (trashN > 0 ? "（另有回收站 " + trashN + " 条）" : "")
+                                + "会被导入文件整个替换（含分类和回收站），找不回来。建议先导出一份当前库再覆盖。")
                         .setNegativeButton("取消", null)
                         .setNeutralButton("先导出当前库", (dd, w) -> exportVault())
                         .setPositiveButton("确定覆盖", (dd, w) -> doImport(uri, true))
@@ -1185,6 +1315,15 @@ public class SettingsActivity extends BaseActivity {
                     String okMsg = null;
                     Exception err = null;
                     boolean wrongPw = false;
+                    // 星语 N5：导入先改内存后落盘，落盘失败必须
+                    // 把内存退回导入前，否则下次任意保存会把
+                    // 「导入失败」静默持久化。快照在改内存前拍，
+                    // 导入后快照作回滚守卫（见 Vault 注释）。
+                    Vault.StateSnapshot beforeImport = null;
+                    Vault.StateSnapshot afterImport = null;
+                    Vault importTarget = null;
+                    boolean saveFailed = false;
+                    boolean rolledBack = false;
                     try {
                         byte[] bytes = VaultStore.readAll(
                             getContentResolver().openInputStream(uri));
@@ -1195,47 +1334,90 @@ public class SettingsActivity extends BaseActivity {
                             throw new Exception("当前库已锁定");
                         }
 
+                        // B-1/B-2：导入前对齐本地分类——分类门控开时把 SP
+                        // 定义灌入当前库（覆盖旧备份时靠它保留本地
+                        // 分类），v3 库以库内定义为准刷缓存
+                        com.kemi.vault.data.FieldStore.reconcileCategories(this, cur);
+                        importTarget = cur;
+                        beforeImport = cur.snapshotState();
                         if (replace) {
-                            // 覆盖：用导入的条目替换
-                            java.util.List<com.kemi.vault.data.Entry> copy =
-                                new java.util.ArrayList<>();
-                            for (com.kemi.vault.data.Entry e : incoming.entries()) {
-                                copy.add(e.copy());
-                            }
-                            cur.replaceAll(copy); // F8 保留原 updatedAt
-                            okMsg = "已覆盖，共 " + copy.size() + " 条";
+                            // 覆盖整库：条目+分类+墓碑+回收站一起换
+                            cur.replaceWithVault(incoming);
+                            okMsg = "已覆盖，共 " + cur.entries().size() + " 条"
+                                    + (cur.trashEntries().isEmpty() ? ""
+                                        : "，回收站 " + cur.trashEntries().size() + " 条")
+                                    + "，分类 " + cur.categories().size() + " 个"
+                                    + (incoming.loadedFormatVersion() < 3
+                                        ? "\n旧备份不带分类定义，已保留本机分类"
+                                        : "");
                         } else {
-                            java.util.List<com.kemi.vault.data.Entry> list =
-                                new java.util.ArrayList<>();
-                            for (com.kemi.vault.data.Entry e : incoming.entries()) {
-                                list.add(e.copy());
-                            }
-                            Vault.MergeResult mr = cur.merge(list);
+                            // 合并整库：分类冲突另存重映射、墓碑防复活，
+                            // describe 已含删除/回收站/分类计数
+                            Vault.MergeResult mr = cur.mergeVault(incoming);
                             okMsg = mr.describe();
                             if (!mr.skippedTitles.isEmpty()) {
-                                // 手写拼接：现成的 join 方法是 API 26，minSdk 24 会崩（B-2）
                                 StringBuilder skipped = new StringBuilder();
                                 for (String t : mr.skippedTitles) {
                                     if (skipped.length() > 0) skipped.append("、");
                                     skipped.append(t);
                                 }
-                                okMsg += "\n\n跳过的是本机更新的：" + skipped;
+                                okMsg += "\n\n跳过的是本机更新或已删除的："
+                                        + skipped;
                             }
                         }
+                        okMsg += "\n\n彻底删除的条目导入旧备份不会复活"
+                                + "（删除记录保留 365 天）。";
+                        // 导入后的分类写回本机缓存，再落盘（B-1：
+                        // 保存时 reconcile 对 v3 只刷缓存不灌 SP）
+                        com.kemi.vault.data.FieldStore.syncFromVault(this, cur);
+                        afterImport = cur.snapshotState();
 
-                        com.kemi.vault.data.VaultSaver.save(this, cur);
+                        try {
+                            com.kemi.vault.data.VaultSaver.save(this, cur);
+                        } catch (Exception saveErr) {
+                            // 落盘失败单独标记：文案要说清是没存上，
+                            // 不能再误报「文件损坏」，更不能报成功
+                            saveFailed = true;
+                            throw saveErr;
+                        }
                     } catch (Vault.WrongPasswordException e) {
                         wrongPw = true;
                     } catch (Exception e) {
                         err = e;
+                        // 快照之后失败（合并中途或落盘）都按
+                        // 「没导入成」处理并尝试回滚
+                        if (beforeImport != null) saveFailed = true;
+                        if (saveFailed && importTarget != null) {
+                            if (afterImport == null) {
+                                try {
+                                    afterImport = importTarget.snapshotState();
+                                } catch (Exception ignored) {
+                                }
+                            }
+                            rolledBack = importTarget
+                                    .restoreStateIfUnchanged(
+                                            beforeImport, afterImport);
+                            if (rolledBack) {
+                                // 分类缓存一并退回导入前
+                                com.kemi.vault.data.FieldStore
+                                        .syncFromVault(this, importTarget);
+                            }
+                        }
                     }
 
                     final String fOk = okMsg;
                     final Exception fErr = err;
                     final boolean fWrong = wrongPw;
+                    final boolean fSaveFailed = saveFailed;
+                    final boolean fRolledBack = rolledBack;
                     runOnUiThread(() -> {
                         if (fWrong) {
                             Toast.makeText(this, "那个库文件的密码不对",
+                                    Toast.LENGTH_LONG).show();
+                        } else if (fSaveFailed) {
+                            Toast.makeText(this, fRolledBack
+                                    ? "导入没存上，已退回导入前的库。检查存储空间后重新导入"
+                                    : "导入没存上，导入内容还留在内存里，请尽快再保存一次（比如随便改一条再保存）",
                                     Toast.LENGTH_LONG).show();
                         } else if (fErr != null) {
                             String m = fErr.getMessage();

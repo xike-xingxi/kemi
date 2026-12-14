@@ -38,6 +38,9 @@ public class UnlockActivity extends BaseActivity {
     private boolean isCreating;
     private static int cachedAvatarRes = -1;
     private TextView backupButton;
+    private android.widget.ImageView avatarView;
+    private LinearLayout pwCard;
+    private boolean celebrating = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -120,18 +123,26 @@ public class UnlockActivity extends BaseActivity {
         avatar.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
         avatar.setBackground(Ui.cardStardust(this));
         avatar.setClipToOutline(true);
+        avatarView = avatar;
         LinearLayout.LayoutParams iconLp =
                 new LinearLayout.LayoutParams(iconSize, iconSize);
-        iconLp.topMargin = Ui.dp(this, 16);
         iconLp.gravity = Gravity.CENTER_HORIZONTAL;
-        root.addView(avatar, iconLp);
+
+        // 头像+标题+副标题进深玻璃面板（滚动区内只染色不模糊），
+        // 白字/次级字不再裸压顶部亮光晕
+        LinearLayout headBox = Ui.column(this);
+        headBox.setGravity(Gravity.CENTER_HORIZONTAL);
+        int hp = Ui.dp(this, 20);
+        headBox.setPadding(hp, hp, hp, hp);
+        headBox.addView(avatar, iconLp);
 
         TextView title = Ui.labelOnBg(this, "可密", 30f);
         title.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tLp.topMargin = Ui.dp(this, 18);
-        root.addView(title, tLp);
+        tLp.topMargin = Ui.dp(this, 14);
+        tLp.gravity = Gravity.CENTER_HORIZONTAL;
+        headBox.addView(title, tLp);
 
         TextView subtitle = Ui.text(this,
                 isCreating ? "第一次使用，先给你的保险库设一个主密码" : "输入主密码解锁",
@@ -139,12 +150,17 @@ public class UnlockActivity extends BaseActivity {
         subtitle.setTypeface(subtitle.getTypeface(), android.graphics.Typeface.BOLD);
         subtitle.setGravity(Gravity.CENTER);
         subtitle.setPadding(0, Ui.dp(this, 8), 0, 0);
-        root.addView(subtitle);
+        headBox.addView(subtitle);
+        root.addView(Ui.glassPanel(this, headBox, false, false),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        root.addView(Ui.spacer(this, 36));
+        root.addView(Ui.spacer(this, 24));
 
         // 主密码输入
         LinearLayout card = Ui.card(this);
+        pwCard = card;
         card.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -265,7 +281,9 @@ public class UnlockActivity extends BaseActivity {
             fingerprintButton = Ui.text(this, bioLabel(), 15f,
                     com.kemi.vault.ui.Ui.TEXT_ON_BG);
             fingerprintButton.setGravity(Gravity.CENTER);
-            fingerprintButton.setPadding(0, Ui.dp(this, 22), 0, Ui.dp(this, 6)); fingerprintButton.setMinHeight(Ui.dp(this,48)); Ui.asButton(fingerprintButton, bioLabel());
+            fingerprintButton.setBackground(new GlassDrawable(this,
+                    Ui.BTN_GLASS_TOP, Ui.BTN_GLASS_BOTTOM, Ui.GLASS_LINE_DARK, 16));
+            fingerprintButton.setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 14)); fingerprintButton.setMinHeight(Ui.dp(this,48)); Ui.asButton(fingerprintButton, bioLabel());
             Ui.pressable(fingerprintButton);
             fingerprintButton.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -273,10 +291,16 @@ public class UnlockActivity extends BaseActivity {
                     startFingerprintUnlock();
                 }
             });
-            root.addView(fingerprintButton);
+            LinearLayout.LayoutParams fpLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            fpLp.topMargin = Ui.dp(this, 12);
+            root.addView(fingerprintButton, fpLp);
         }
 
         setContentView(scroll);
+        // 锁库/冷启动进解锁页只淡入（不位移，防窥屏联想）
+        Motion.enter(scroll, Motion.LOCK_FADE_MS, 0);
         Ui.applySystemBarInsets(scroll);
         Ui.useLightSystemBarIcons(this);
     }
@@ -367,7 +391,7 @@ public class UnlockActivity extends BaseActivity {
     private void createVault(char[] pw) {
         // PBKDF2 31 万次在主线程跑会卡 0.5~1 秒，和 openVault 一样走后台线程
         actionButton.setText("正在创建…");
-        actionButton.setEnabled(false); actionButton.setAlpha(0.45f); if (fingerprintButton != null) fingerprintButton.setEnabled(false);
+        actionButton.setEnabled(false); actionButton.setAlpha(0.45f); Motion.noteAlpha(actionButton, 0.45f); if (fingerprintButton != null) fingerprintButton.setEnabled(false);
 
         new Thread(() -> {
             Exception err = null;
@@ -375,6 +399,7 @@ public class UnlockActivity extends BaseActivity {
                 Vault v = Vault.create(pw.clone());
                 byte[] bytes = v.toFileBytes();
                 VaultStore.write(this, bytes);
+                com.kemi.vault.data.FieldStore.syncFromVault(this, v);
                 App.get().setVault(v);
             } catch (Exception e) {
                 err = e;
@@ -385,13 +410,13 @@ public class UnlockActivity extends BaseActivity {
             final Exception finalErr = err;
             runOnUiThread(() -> {
                 actionButton.setText("创建保险库");
-                actionButton.setEnabled(true); actionButton.setAlpha(1f); if (fingerprintButton != null) fingerprintButton.setEnabled(true);
+                actionButton.setEnabled(true); actionButton.setAlpha(1f); Motion.noteAlpha(actionButton, 1f); if (fingerprintButton != null) fingerprintButton.setEnabled(true);
                 if (finalErr == null) {
                     // 创建库这里**不再自动托管给指纹**。
                     // 原因：托管必须先过指纹认证（密钥要求），
                     // 刚设完密码就弹一个指纹框太唐突，也容易让人懵。
                     // 需要的话去 设置 → 安全 → 指纹解锁 里开，那边有完整说明。
-                    goToMain();
+                    goToMainCelebrating();
                 } else {
                     showError("创建失败，存储空间可能不够，腾点地方再试。");
                 }
@@ -401,11 +426,12 @@ public class UnlockActivity extends BaseActivity {
 
     private void openVault(char[] pw) {
         actionButton.setText("正在解锁…");
-        actionButton.setEnabled(false); actionButton.setAlpha(0.45f); if (fingerprintButton != null) fingerprintButton.setEnabled(false);
+        actionButton.setEnabled(false); actionButton.setAlpha(0.45f); Motion.noteAlpha(actionButton, 0.45f); if (fingerprintButton != null) fingerprintButton.setEnabled(false);
 
         new Thread(() -> {
             Exception err = null;
             boolean recovered = false;
+            boolean bioPurged = false;
             try {
                 byte[] bytes = VaultStore.read(UnlockActivity.this);
                 if (bytes == null) {
@@ -425,9 +451,29 @@ public class UnlockActivity extends BaseActivity {
                     if (bak == null) throw parseErr;
                     v = Vault.open(bak, pw);
                     recovered = true;
-                    try { VaultStore.write(UnlockActivity.this, v.toFileBytes(), true); } catch (Exception ignored) {}
+                    // 恢复写回前对齐分类；写回的是 v3，若 .bak 还是
+                    // v2，写回成功后把 .bak 刷新为 v3（B-3），免得
+                    // 降级旧版再打开 v2 .bak 静默回滚
+                    com.kemi.vault.data.FieldStore.reconcileCategories(this, v);
+                    try {
+                        // B-3/B-3R：写回 v3 + 磁盘迁移待刷新时同步
+                        // 刷新 .bak（判定收口 VaultStore，刷新失败
+                        // 保留标志下次保存重试）
+                        VaultStore.writeVaultFile(UnlockActivity.this,
+                                v.toFileBytes(), true, v);
+                    } catch (Exception ignored) {}
                 }
+                // B-1：解锁即对齐分类——v3 库内定义刷回 SP 缓存
+                // （换入别机 v3 库时 SP 旧名不再有机会盖回去），
+                // 老库分类门控开着，把 SP 定义灌入内存待首次保存落盘。
+                // 放在解析 try 之外，免得缓存对齐失败误触发 .bak 回退
+                com.kemi.vault.data.FieldStore.reconcileCategories(this, v);
                 App.get().setVault(v);
+                // 星语 B3：解锁成功后清历史降级托管密钥残留。
+                // 主密码解锁是主要清理时机；指纹解锁刚用过的
+                // 正常密钥判定为保留，不受影响。
+                bioPurged = com.kemi.vault.crypto.BiometricVault
+                        .purgeDegradedIfNeeded(UnlockActivity.this);
             } catch (Vault.WrongPasswordException e) {
                 err = e;
             } catch (Exception e) {
@@ -438,17 +484,23 @@ public class UnlockActivity extends BaseActivity {
 
             final Exception finalErr = err;
             final boolean finalRecovered = recovered;
+            final boolean finalBioPurged = bioPurged;
             runOnUiThread(() -> {
                 actionButton.setText("解锁");
-                actionButton.setEnabled(true); actionButton.setAlpha(1f); if (fingerprintButton != null) fingerprintButton.setEnabled(true);
+                actionButton.setEnabled(true); actionButton.setAlpha(1f); Motion.noteAlpha(actionButton, 1f); if (fingerprintButton != null) fingerprintButton.setEnabled(true);
                 if (finalErr == null) {
                     Prefs.resetUnlockFails(UnlockActivity.this);
+                    if (finalBioPurged) {
+                        android.widget.Toast.makeText(UnlockActivity.this,
+                                "旧的指纹记录不安全，已清除。需要的话在设置里重新开启指纹解锁",
+                                android.widget.Toast.LENGTH_LONG).show();
+                    }
                     if (finalRecovered) {
                         android.widget.Toast.makeText(UnlockActivity.this,
                                 "主库文件损坏，已用上次的备份打开",
                                 android.widget.Toast.LENGTH_LONG).show();
                     }
-                    goToMain();
+                    goToMainCelebrating();
                 } else if (finalErr instanceof Vault.WrongPasswordException) {
                     Prefs.recordUnlockFail(UnlockActivity.this);
                     int left = Prefs.unlockWaitSeconds(UnlockActivity.this);
@@ -527,7 +579,10 @@ public class UnlockActivity extends BaseActivity {
                 byte[] bak = VaultStore.readBackup(this);
                 if (bak == null) throw new Exception("no-bak");
                 Vault v = Vault.open(bak, pw.toCharArray());
-                VaultStore.write(this, v.toFileBytes(), true);
+                com.kemi.vault.data.FieldStore.reconcileCategories(this, v);
+                // B-3/B-3R：写回 v3 + 磁盘迁移待刷新时同步刷新
+                // .bak（判定收口 VaultStore，失败保留标志重试）
+                VaultStore.writeVaultFile(this, v.toFileBytes(), true, v);
                 App.get().setVault(v);
             } catch (Exception e) { err = e; }
             final Exception fe = err;
@@ -536,7 +591,7 @@ public class UnlockActivity extends BaseActivity {
                 if (fe == null) {
                     Prefs.resetUnlockFails(this);
                     android.widget.Toast.makeText(this, "已用上次备份恢复，这是上一版的数据", android.widget.Toast.LENGTH_LONG).show();
-                    goToMain();
+                    goToMainCelebrating();
                 } else if (fe instanceof Vault.WrongPasswordException) {
                     showError("备份也打不开：密码不对，或者备份是改密之前的旧密码。");
                 } else {
@@ -549,6 +604,18 @@ public class UnlockActivity extends BaseActivity {
     private void showError(String msg) {
         errorView.setText(msg);
         errorView.setVisibility(View.VISIBLE);
+        // 失败只摇输入卡 6dp×2（240ms），不红闪全屏；减动效不摇
+        Motion.shake(pwCard);
+    }
+
+    /** 验密成功：头像 scale 0.96→1（280ms）+ 轻触觉，再进主页；
+     *  减动效/低端机不延迟直接进 */
+    private void goToMainCelebrating() {
+        if (celebrating) return;
+        celebrating = true;
+        Motion.haptic(avatarView);
+        if (actionButton != null) actionButton.setEnabled(false);
+        Motion.unlockSuccess(avatarView, this::goToMain);
     }
 
     private void goToMain() {

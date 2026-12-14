@@ -115,10 +115,36 @@ export KSPASS
 # B7：旧产物先改名，失败不冒充新包
 if [ -f "$OUT_DIR/可密.apk" ]; then mv "$OUT_DIR/可密.apk" "$OUT_DIR/可密.apk.prev"; fi
 
-# B17：出包前跑纯 JVM 单测（KEMI_SKIP_TESTS=1 可跳）
-if [ "${KEMI_SKIP_TESTS:-}" != "1" ] && [ -f run_tests.sh ]; then
+# B17：出包前跑单测。星语 D2 补修：Pending 组因缺依赖被跳过时
+# 默认拦下出包（旧版跳过 41 项还照常签名），确需跳过须显式
+# KEMI_ALLOW_SKIP_TESTS=1 放行并打印醒目警告。KEMI_SKIP_TESTS=1
+# 是旧的全跳开关，保留但同样醒目警告，不许静默。
+if [ "${KEMI_SKIP_TESTS:-}" = "1" ]; then
+  echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+  echo "!! 警告：KEMI_SKIP_TESTS=1，本次出包完全没跑单元测试  !!"
+  echo "!! 这个包未经测试验证，确认要发再继续                  !!"
+  echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+elif [ -f run_tests.sh ]; then
   echo "=== 0/7 单元测试 ==="
-  bash run_tests.sh
+  if [ "${KEMI_ALLOW_SKIP_TESTS:-}" = "1" ]; then
+    echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+    echo "!! 警告：KEMI_ALLOW_SKIP_TESTS=1，允许缺依赖时跳过    !!"
+    echo "!! 部分测试（Pending 组）。被跳过的项数见下方汇总，    !!"
+    echo "!! 这个包不是全量验证过的，确认要发再继续              !!"
+    echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+    bash run_tests.sh
+  else
+    if ! KEMI_REQUIRE_FULL_TESTS=1 bash run_tests.sh; then
+      echo "!! 单元测试没跑全或有失败，出包拦下（见上方汇总）。"
+      echo "   两条路："
+      echo "   A. 补齐依赖后重跑：org.json jar 放 toolchain/org.json.jar"
+      echo "      （或 ORG_JSON_JAR=路径）、android.jar 放"
+      echo "      toolchain/android-35/android.jar（或 ANDROID_JAR=路径）"
+      echo "   B. 确需跳过被缺依赖挡住的测试："
+      echo "      KEMI_ALLOW_SKIP_TESTS=1 bash build.sh"
+      exit 1
+    fi
+  fi
 fi
 
 echo "=== 1/7 清理 ==="

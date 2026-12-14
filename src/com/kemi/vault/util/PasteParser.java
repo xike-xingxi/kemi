@@ -720,7 +720,13 @@ public final class PasteParser {
      * 中文版可能是：
      *     名称,网址,用户名,密码,备注
      *
-     * 返回每条一行 [title, url, username, password, note, totp]（F15：含 Bitwarden login_totp 列）。
+     * 返回每条一行 [title, url, username, password, note, totp,
+     * category, pinned, packageNames, email, phone, customFields]
+     * （F15 含 TOTP 列；v3 扩分类名/置顶/包名列，补修再扩邮箱/
+     * 手机/自定义字段列，旧列下标不变）。pinned 为 "1" 或 ""，
+     * packageNames 为 ";" 分隔，customFields 为转义的
+     * 「键\t值」逐行文本（见 encodeCustomFields）。
+     * CSV 只带分类名不带定义，见 exportCsv。
      */
     public static List<String[]> parseCsv(String raw) {
         List<String[]> out = new ArrayList<>();
@@ -742,6 +748,12 @@ public final class PasteParser {
                 else if (h.equals("password") || h.equals("密码") || h.equals("login_password")) col.put("pass", i);
                 else if (h.equals("note") || h.equals("notes") || h.equals("备注") || h.equals("field_notes")) col.put("note", i);
                 else if (h.equals("login_totp") || h.equals("totp") || h.equals("动态验证码")) col.put("totp", i);
+                else if (h.equals("category") || h.equals("folder") || h.equals("分类") || h.equals("字段")) col.put("category", i);
+                else if (h.equals("pinned") || h.equals("favorite") || h.equals("favourite") || h.equals("置顶") || h.equals("收藏")) col.put("pinned", i);
+                else if (h.equals("package_names") || h.equals("packages") || h.equals("package") || h.equals("包名") || h.equals("应用包名")) col.put("packages", i);
+                else if (h.equals("email") || h.equals("邮箱") || h.equals("login_email")) col.put("email", i);
+                else if (h.equals("phone") || h.equals("mobile") || h.equals("手机") || h.equals("手机号") || h.equals("电话")) col.put("phone", i);
+                else if (h.equals("custom_fields") || h.equals("custom") || h.equals("自定义字段")) col.put("custom", i);
             }
             // 认出表头了才跳过第一行
             if (col.size() >= 2) start = 1;
@@ -765,13 +777,25 @@ public final class PasteParser {
             String pass = getRaw(row, col.get("pass")); // F15：密码首尾空格不 trim
             String note = get(row, col.get("note"));
             String totp = get(row, col.get("totp"));
-            // 全空的跳过
-            if (title.isEmpty() && url.isEmpty() && user.isEmpty() && pass.isEmpty()) continue;
+            String category = get(row, col.get("category"));
+            String pinnedRaw = get(row, col.get("pinned")).toLowerCase(Locale.ROOT);
+            String pinned = (pinnedRaw.equals("1") || pinnedRaw.equals("true")
+                    || pinnedRaw.equals("yes") || pinnedRaw.equals("是")
+                    || pinnedRaw.equals("置顶")) ? "1" : "";
+            String packages = get(row, col.get("packages"));
+            String email = get(row, col.get("email"));
+            String phone = get(row, col.get("phone"));
+            String custom = getRaw(row, col.get("custom"));
+            // 全空的跳过（只有备注/邮箱/手机/自定义字段的笔记类也保留）
+            if (title.isEmpty() && url.isEmpty() && user.isEmpty() && pass.isEmpty()
+                    && note.isEmpty() && email.isEmpty() && phone.isEmpty()
+                    && custom.trim().isEmpty()) continue;
             // 没名字的话用域名顶
             if (title.isEmpty() && !url.isEmpty()) {
                 title = DomainUtil.rootDomain(url);
             }
-            out.add(new String[]{title, url, user, pass, note, totp});
+            out.add(new String[]{title, url, user, pass, note, totp, category, pinned,
+                    packages, email, phone, custom});
         }
         return out;
     }
@@ -786,6 +810,221 @@ public final class PasteParser {
         if (idx == null || idx < 0 || idx >= row.size()) return "";
         String v = row.get(idx);
         return v == null ? "" : v.trim();
+    }
+
+    /**
+     * 导出 CSV（明文交换格式，v3 新增核心 API）。
+     *
+     * 规则：只导出未删条目（回收站不导出）；墓碑不导出；
+     * 分类只带名字不带定义；pinned/package_names/email/phone/
+     * custom_fields 带列（邮箱/手机/自定义字段往返不丢）；
+     * 多网址 ";" 拼接；TOTP 只带密钥（algo/digits/period 无列约定，不带）；
+     * 密码历史不带。以上不带项 UI 导出警告与 README 须明说，
+     * 别让用户拿 CSV 当完整迁移。
+     * 这是明文，含全部密码——UI 导出前必须警告（文案见 V3-DESIGN/报告）。
+     *
+     * @param categoryNameById 分类 id -> 名字，可空（空则用内置名，
+     *        未知 categoryId 写「未分类」不留空，保住语义；
+     *        导入时「未分类」为保留名，落登录不新建分类）
+     */
+    public static String exportCsv(List<com.kemi.vault.data.Entry> entries,
+                                   Map<String, String> categoryNameById) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("name,url,username,password,note,totp,category,pinned,package_names,email,phone,custom_fields\n");
+        if (entries == null) return sb.toString();
+        for (com.kemi.vault.data.Entry e : entries) {
+            if (e == null || e.isDeleted()) continue;
+            String category = "";
+            if (categoryNameById != null && e.categoryId != null) {
+                String n = categoryNameById.get(e.categoryId);
+                if (n != null) category = n;
+            }
+            if (category.isEmpty() && e.categoryId != null
+                    && !e.categoryId.isEmpty()) {
+                category = com.kemi.vault.data.Category.builtinDefaultName(e.categoryId);
+            }
+            if (category.isEmpty()) {
+                if (e.categoryId == null || e.categoryId.isEmpty()) {
+                    // 无 id 才按 type 认内置类（与显示层口径一致）
+                    category = com.kemi.vault.data.Category.builtinDefaultName(
+                            com.kemi.vault.data.Category.builtinId(e.type));
+                }
+                // 未知 categoryId 不按 type 撞本地分类，写「未分类」
+                if (category.isEmpty()) category = "未分类";
+            }
+            StringBuilder urls = new StringBuilder();
+            if (e.urls != null) {
+                for (String u : e.urls) {
+                    if (u == null || u.isEmpty()) continue;
+                    if (urls.length() > 0) urls.append(';');
+                    urls.append(u);
+                }
+            }
+            StringBuilder pkgs = new StringBuilder();
+            for (String pkg : com.kemi.vault.data.Entry.sanitizePackageNames(e.packageNames)) {
+                if (pkgs.length() > 0) pkgs.append(';');
+                pkgs.append(pkg);
+            }
+            sb.append(csvCell(e.title)).append(',')
+                    .append(csvCell(urls.toString())).append(',')
+                    .append(csvCell(e.username)).append(',')
+                    .append(csvCell(e.password)).append(',')
+                    .append(csvCell(e.notes)).append(',')
+                    .append(csvCell(e.totpSecret)).append(',')
+                    .append(csvCell(category)).append(',')
+                    .append(e.pinned ? "1" : "").append(',')
+                    .append(csvCell(pkgs.toString())).append(',')
+                    .append(csvCell(e.email)).append(',')
+                    .append(csvCell(e.phone)).append(',')
+                    .append(csvCell(encodeCustomFields(e.custom))).append('\n');
+        }
+        return sb.toString();
+    }
+
+    /** 导出 CSV（分类名从库内定义取） */
+    public static String exportCsv(com.kemi.vault.data.Vault vault) {
+        if (vault == null) return exportCsv(null, null);
+        Map<String, String> names = new LinkedHashMap<>();
+        for (com.kemi.vault.data.Category c : vault.categories()) {
+            names.put(c.id, c.name);
+        }
+        return exportCsv(vault.entries(), names);
+    }
+
+    private static String csvCell(String v) {
+        String s = v == null ? "" : v;
+        if (s.contains(",") || s.contains("\"") || s.contains("\n") || s.contains("\r")) {
+            return "\"" + s.replace("\"", "\"\"") + "\"";
+        }
+        return s;
+    }
+
+    /**
+     * 自定义字段编码进一个 CSV 单元格：「键\t值」逐行，
+     * 键/值里的反斜杠、制表符、换行、回车转义，任意文本往返不丢。
+     */
+    static String encodeCustomFields(java.util.Map<String, String> custom) {
+        if (custom == null || custom.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        for (java.util.Map.Entry<String, String> en : custom.entrySet()) {
+            if (en.getKey() == null || en.getKey().isEmpty()) continue;
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(escapeCustomPart(en.getKey())).append('\t')
+                    .append(escapeCustomPart(en.getValue()));
+        }
+        return sb.toString();
+    }
+
+    private static String escapeCustomPart(String v) {
+        if (v == null) return "";
+        return v.replace("\\", "\\\\").replace("\t", "\\t")
+                .replace("\n", "\\n").replace("\r", "\\r");
+    }
+
+    /** encodeCustomFields 的逆操作；格式不对的行跳过，不丢整条 */
+    static java.util.Map<String, String> decodeCustomFields(String raw) {
+        java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
+        if (raw == null || raw.trim().isEmpty()) return out;
+        for (String line : raw.split("\n", -1)) {
+            int tab = line.indexOf('\t');
+            if (tab <= 0) continue;
+            String k = unescapeCustomPart(line.substring(0, tab));
+            String v = unescapeCustomPart(line.substring(tab + 1));
+            if (!k.isEmpty()) out.put(k, v);
+        }
+        return out;
+    }
+
+    private static String unescapeCustomPart(String v) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < v.length(); i++) {
+            char c = v.charAt(i);
+            if (c == '\\' && i + 1 < v.length()) {
+                char n = v.charAt(++i);
+                if (n == 't') sb.append('\t');
+                else if (n == 'n') sb.append('\n');
+                else if (n == 'r') sb.append('\r');
+                else sb.append(n);
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    /**
+     * CSV 一行组装成条目（parseCsv 的 12 列格式，旧 6/9 列也兼容）。
+     * 分类按名落位：库内有同名用之，没有则新建分类（CSV 不带定义）；
+     * vault 为空时分类名无法落位、其余字段照常。导入条目均为未删。
+     * 调用方负责查重与 vault.save + 落盘。
+     */
+    public static com.kemi.vault.data.Entry csvRowToEntry(
+            String[] row, com.kemi.vault.data.Vault vault) {
+        if (row == null || row.length == 0) return null;
+        String title = cell(row, 0).trim();
+        String url = cell(row, 1).trim();
+        String user = cell(row, 2).trim();
+        String pass = cell(row, 3); // 密码首尾空格不 trim（F15）
+        String note = cell(row, 4).trim();
+        String totp = cell(row, 5).trim();
+        String category = cell(row, 6).trim();
+        boolean pinned = "1".equals(cell(row, 7).trim());
+        String packages = cell(row, 8).trim();
+        String email = cell(row, 9).trim();
+        String phone = cell(row, 10).trim();
+        String custom = cell(row, 11);
+        if (title.isEmpty() && user.isEmpty() && url.isEmpty()
+                && email.isEmpty() && phone.isEmpty() && note.isEmpty()
+                && custom.trim().isEmpty()) return null;
+
+        com.kemi.vault.data.Entry e = new com.kemi.vault.data.Entry();
+        e.type = com.kemi.vault.data.Entry.TYPE_LOGIN;
+        e.categoryId = com.kemi.vault.data.Category.ID_LOGIN;
+        e.title = title.isEmpty() ? url : title;
+        for (String u : url.split(";")) {
+            String t = u.trim();
+            if (!t.isEmpty()) e.urls.add(t);
+        }
+        e.username = user;
+        e.email = email;
+        e.phone = phone;
+        e.custom.putAll(decodeCustomFields(custom));
+        e.password = pass;
+        e.notes = note;
+        e.pinned = pinned;
+        if (!totp.isEmpty()) {
+            com.kemi.vault.crypto.Totp.OtpAuth parsed =
+                    com.kemi.vault.crypto.Totp.parseOtpAuth(totp);
+            if (parsed != null) {
+                e.totpSecret = parsed.secret;
+                e.totpAlgo = parsed.algo;
+                e.totpDigits = parsed.digits;
+                e.totpPeriod = parsed.period;
+            } else if (com.kemi.vault.crypto.Totp.isValidSecret(totp)) {
+                e.totpSecret = totp.replace(" ", "");
+            }
+        }
+        for (String pkg : packages.split("[;|\\s]+")) {
+            e.addPackage(pkg.trim());
+        }
+        if (!category.isEmpty() && vault != null) {
+            com.kemi.vault.data.Category c = vault.categoryByName(category);
+            // 「未分类」是导出未知分类的保留名：库内真有此分类才落位，
+            // 没有则不新建、落登录（与旧版空分类列口径一致）
+            if (c == null && !"未分类".equals(category)) {
+                c = vault.addCategory(category);
+            }
+            if (c != null) {
+                e.categoryId = c.id;
+                e.type = c.number;
+            }
+        }
+        return e;
+    }
+
+    private static String cell(String[] row, int idx) {
+        if (row == null || idx < 0 || idx >= row.length || row[idx] == null) return "";
+        return row[idx];
     }
 
     /** 切 CSV，处理引号包裹和 "" 转义 */

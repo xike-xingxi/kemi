@@ -23,6 +23,10 @@ import java.nio.charset.StandardCharsets;
  *   body       bodyLen 字节（AES-GCM 加密后的条目数据）
  *
  * 文件名建议使用 .kemivault 扩展名。
+ *
+ * 外层头版本恒为 1（布局未变）；内层条目格式在 data/VaultData，
+ * 当前 v3，读端兼容 v1/v2。旧版本打开 v3 库能解密但会在内层
+ * 版本处明确报错拒绝，不静默丢字段（降级口径见 README）。
  */
 public final class VaultFile {
 

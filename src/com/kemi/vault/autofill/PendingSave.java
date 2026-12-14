@@ -71,6 +71,42 @@ public class PendingSave {
         public String email;
         public String phone;
         public long capturedAt;
+        /** 原生 App 来源包名（v3）；浏览器来源为空，不记浏览器包名 */
+        public String packageName = "";
+
+        /**
+         * 确认保存时组装成条目：包名合法才写入 packageNames；
+         * url 只在是域名且不等于包名时才加，不再把包名补成 https 网址。
+         */
+        public com.kemi.vault.data.Entry toEntry(String entryTitle) {
+            com.kemi.vault.data.Entry e = new com.kemi.vault.data.Entry();
+            e.title = entryTitle == null || entryTitle.trim().isEmpty()
+                    ? nz(title) : entryTitle.trim();
+            e.type = com.kemi.vault.data.Entry.TYPE_LOGIN;
+            e.categoryId = com.kemi.vault.data.Category.ID_LOGIN;
+            e.username = nz(username);
+            e.email = nz(email);
+            e.phone = nz(phone);
+            e.password = nz(password);
+            String u = nz(url).trim();
+            if (!u.isEmpty() && !u.equals(nz(packageName).trim())) {
+                if (!u.startsWith("http://") && !u.startsWith("https://")
+                        && u.contains(".")) {
+                    u = "https://" + u;
+                }
+                e.urls.add(u);
+            }
+            if (com.kemi.vault.data.Entry.isValidPackageName(nz(packageName).trim())) {
+                e.addPackage(nz(packageName).trim());
+            }
+            return e;
+        }
+
+        /** 把包名并入已有条目（待确认更新已有条目时用），非法/重复不加 */
+        public boolean applyPackageTo(com.kemi.vault.data.Entry e) {
+            if (e == null) return false;
+            return e.addPackage(nz(packageName).trim());
+        }
 
         public Item() {
         }
@@ -140,6 +176,7 @@ public class PendingSave {
                 it.email = o.optString("e", "");
                 it.phone = o.optString("m", "");
                 it.capturedAt = o.optLong("at", 0);
+                it.packageName = o.optString("k", "");
                 out.add(it);
             }
         } catch (Exception e) {
@@ -157,6 +194,12 @@ public class PendingSave {
         if (item.url == null) item.url = "";
         if (item.email == null) item.email = "";
         if (item.phone == null) item.phone = "";
+        if (item.packageName == null) item.packageName = "";
+        if (!com.kemi.vault.data.Entry.isValidPackageName(item.packageName.trim())) {
+            item.packageName = "";
+        } else {
+            item.packageName = item.packageName.trim();
+        }
 
         // 全空没意义
         if (item.password.isEmpty() && item.username.isEmpty()
@@ -171,7 +214,9 @@ public class PendingSave {
             if (eq(x.title, item.title)
                     && eq(x.username, item.username)
                     && eq(x.password, item.password)
-                    && eq(x.email, item.email)) {
+                    && eq(x.email, item.email)
+                    && eq(x.url, item.url)
+                    && eq(x.packageName, item.packageName)) {
                 return;
             }
         }
@@ -240,10 +285,18 @@ public class PendingSave {
 
     // ---------------- 序列化（纯 Java，单测直接测这层） ----------------
 
-    /** 条目列表 -> 字节：count + 每项 6 个 writeUTF + capturedAt */
+    /**
+     * 暂存序列化版本标记：负数与旧格式的 count（>=0）不会撞。
+     * v2 = MARKER + count + 每项 7 个 writeUTF（含 packageName）+ capturedAt；
+     * 旧格式 = count + 每项 6 个 writeUTF + capturedAt，读端兼容。
+     */
+    private static final int FORMAT_MARKER_V2 = -20261214;
+
+    /** 条目列表 -> 字节（v2，带 packageName） */
     public static byte[] itemsToBytes(List<Item> list) throws Exception {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(bos);
+        out.writeInt(FORMAT_MARKER_V2);
         out.writeInt(list.size());
         for (Item it : list) {
             out.writeUTF(nz(it.title));
@@ -252,17 +305,20 @@ public class PendingSave {
             out.writeUTF(nz(it.password));
             out.writeUTF(nz(it.email));
             out.writeUTF(nz(it.phone));
+            out.writeUTF(nz(it.packageName));
             out.writeLong(it.capturedAt);
         }
         out.flush();
         return bos.toByteArray();
     }
 
-    /** 字节 -> 条目列表，itemsToBytes 的逆操作 */
+    /** 字节 -> 条目列表，兼容旧格式（无 packageName，读为 ""） */
     public static List<Item> itemsFromBytes(byte[] data) throws Exception {
         List<Item> out = new ArrayList<>();
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(data));
-        int count = in.readInt();
+        int first = in.readInt();
+        boolean v2 = first == FORMAT_MARKER_V2;
+        int count = v2 ? in.readInt() : first;
         if (count < 0 || count > 1000) throw new IllegalArgumentException("暂存条数异常");
         for (int i = 0; i < count; i++) {
             Item it = new Item();
@@ -272,6 +328,7 @@ public class PendingSave {
             it.password = in.readUTF();
             it.email = in.readUTF();
             it.phone = in.readUTF();
+            it.packageName = v2 ? in.readUTF() : "";
             it.capturedAt = in.readLong();
             out.add(it);
         }

@@ -49,6 +49,65 @@ public class PendingTest {
         check("坏 JSON 返回 null", QrPayload.decode("KEMI1:{坏掉}") == null);
         check("无前缀返回 null", QrPayload.decode("hello") == null);
 
+        System.out.println("== 二维码 v3 字段 ==");
+        Entry v3 = new Entry();
+        v3.title = "游戏账号";
+        v3.username = "player1";
+        v3.password = "pw-v3";
+        v3.pinned = true;
+        v3.type = 1000;
+        v3.categoryId = "f_game";
+        v3.addPackage("com.game.app");
+        v3.createdAt = 1111L;
+        v3.updatedAt = 2222L;
+        com.kemi.vault.data.Category game =
+                new com.kemi.vault.data.Category("f_game", "游戏", false, 1000);
+        String p3 = QrPayload.encode(v3, game);
+        QrPayload.Decoded d3 = QrPayload.decodeFull(p3);
+        check("v3 解码有条目与分类", d3 != null && d3.entry != null && d3.category != null);
+        if (d3 != null && d3.entry != null) {
+            check("v3 置顶往返", d3.entry.pinned);
+            check("v3 包名往返", d3.entry.matchesPackage("com.game.app"));
+            check("v3 自定义type不钳制", d3.entry.type == 1000);
+            check("v3 categoryId往返", "f_game".equals(d3.entry.categoryId));
+            check("v3 id/时间往返", v3.id.equals(d3.entry.id)
+                    && d3.entry.createdAt == 1111L && d3.entry.updatedAt == 2222L);
+            check("v3 分类定义往返", d3.category != null
+                    && "游戏".equals(d3.category.name) && d3.category.number == 1000);
+        }
+        Entry trashed = new Entry();
+        trashed.title = "已删条目";
+        trashed.username = "u";
+        trashed.deletedAt = 3333L;
+        trashed.updatedAt = 3333L;
+        QrPayload.Decoded dt = QrPayload.decodeFull(QrPayload.encode(trashed));
+        check("v3 软删与墓碑往返", dt != null && dt.entry != null
+                && dt.entry.deletedAt == 3333L
+                && dt.tombstone != null && dt.tombstone.deletedAt == 3333L
+                && trashed.id.equals(dt.tombstone.id));
+        // 建议10：纯备注/TOTP/手机/自定义字段条目也能传
+        Entry noteOnly = new Entry();
+        noteOnly.title = "";
+        noteOnly.notes = "只有备注的笔记";
+        Entry noteBack = QrPayload.decode(QrPayload.encode(noteOnly));
+        check("QR纯备注条目可传", noteBack != null
+                && "只有备注的笔记".equals(noteBack.notes));
+        Entry totpOnly = new Entry();
+        totpOnly.totpSecret = "JBSWY3DPEHPK3PXP";
+        Entry totpBack = QrPayload.decode(QrPayload.encode(totpOnly));
+        check("QR纯TOTP条目可传", totpBack != null
+                && "JBSWY3DPEHPK3PXP".equals(totpBack.totpSecret));
+        Entry phoneOnly = new Entry();
+        phoneOnly.phone = "13800000000";
+        Entry phoneBack = QrPayload.decode(QrPayload.encode(phoneOnly));
+        check("QR纯手机条目可传", phoneBack != null
+                && "13800000000".equals(phoneBack.phone));
+
+        QrPayload.Decoded dz = QrPayload.decodeFull(QrPayload.encodeTombstone(
+                new com.kemi.vault.data.Tombstone("dead-id", 4444L)));
+        check("纯墓碑载荷", dz != null && dz.entry == null
+                && dz.tombstone != null && "dead-id".equals(dz.tombstone.id));
+
         System.out.println("== 网址补全规则 ==");
         // 模拟 PendingActivity 里的 normalizeUrl 逻辑
         check("裸域名补 https", "https://taobao.com".equals(norm("taobao.com")));

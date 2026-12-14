@@ -115,7 +115,15 @@ public class DetailActivity extends BaseActivity {
         buildUi();
         running = true;
         tickTotp();
+        if (animateRebuild && scroll != null) {
+            animateRebuild = false;
+            final ScrollView sc = scroll;
+            sc.post(() -> Motion.fadeIn(sc, Motion.CHIP_MS));
+        }
     }
+
+    /** 置顶/恢复切换后重建时播一次淡入 */
+    private boolean animateRebuild = false;
 
     /** 页根，onResume 里要重铺背景 */
     private ScrollView scroll;
@@ -146,24 +154,65 @@ public class DetailActivity extends BaseActivity {
             i.putExtra("entryId", entry.id);
             startActivity(i);
         });
-        String typeName0 = com.kemi.vault.data.FieldStore.displayName(this,
-                com.kemi.vault.data.FieldStore.idOfType(this, entry.type));
+        String typeName0 = categoryName();
         // U08：顶栏不再重复条目名，放分类名；大标题保留
         View titleBar = Ui.topBar(this, back, typeName0, edit);
         titleBar.setPadding(pad, Ui.dp(this, 16), pad, Ui.dp(this, 8));
 
         root.addView(Ui.spacer(this, 6));
 
-        // 标题
+        // 标题区进深玻璃面板：大标题/分类/置顶 pill 不再裸压亮光晕
+        // （白字含高光 6.14–6.43:1、次级字 5.35–5.59:1）
+        LinearLayout headBox = Ui.column(this);
+        int hp = Ui.dp(this, 16);
+        headBox.setPadding(hp, hp, hp, hp);
         TextView title = Ui.labelOnBg(this, entry.title.isEmpty() ? "(未命名)" : entry.title, 26f);
-        root.addView(title);
+        headBox.addView(title);
 
         // 直接显示字段名（用户自己起的名字，包括新建的 API 之类）
-        String typeName = com.kemi.vault.data.FieldStore.displayName(this,
-                com.kemi.vault.data.FieldStore.idOfType(this, entry.type));
+        String typeName = categoryName();
         TextView typeTv = Ui.text(this, typeName, 12f, Ui.TEXT_ON_BG_DIM);
         typeTv.setPadding(0, Ui.dp(this, 4), 0, 0);
-        root.addView(typeTv);
+        headBox.addView(typeTv);
+
+        // v3 置顶切换：标题下 pill，置顶的在列表里始终排前面
+        LinearLayout pinRow = Ui.row(this);
+        pinRow.setPadding(0, Ui.dp(this, 10), 0, 0);
+        TextView pinBtn = Ui.pill(this,
+                entry.pinned ? "📌 已置顶 · 点按取消" : "📌 置顶这条",
+                entry.pinned ? Ui.TEXT : Ui.TEXT_ON_BG,
+                entry.pinned ? 0xD9FFFFFF : Ui.CHIP_GLASS);
+        pinBtn.setContentDescription(entry.pinned
+                ? "已置顶，点按取消置顶" : "置顶这条，置顶后在列表里排前面");
+        Ui.pressable(pinBtn);
+        pinBtn.setOnClickListener(v -> togglePin());
+        pinRow.addView(pinBtn);
+        headBox.addView(pinRow);
+        root.addView(Ui.glassPanel(this, headBox, false, false));
+
+        // 在回收站里的条目（一般从回收站页恢复，这里兜底提示）
+        if (entry.isDeleted()) {
+            root.addView(Ui.spacer(this, 12));
+            LinearLayout trashCard = Ui.card(this);
+            trashCard.addView(Ui.text(this,
+                "这条在回收站里，30 天内可恢复，超期自动彻底删除。",
+                13f, Ui.WARN));
+            TextView restoreBtn = Ui.primaryButton(this, "恢复到列表");
+            Ui.pressable(restoreBtn);
+            restoreBtn.setOnClickListener(v -> {
+                Vault cur = App.get().getVault();
+                if (cur != null && cur.restoreFromTrash(entry.id)) {
+                    entry = cur.findById(entryId);
+                    persistOnly("已恢复到列表");
+                }
+            });
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            rLp.topMargin = Ui.dp(this, 10);
+            trashCard.addView(restoreBtn, rLp);
+            root.addView(trashCard);
+        }
 
         root.addView(Ui.spacer(this, 18));
         if (entry.username.isEmpty() && entry.email.isEmpty() && entry.password.isEmpty()
@@ -202,6 +251,44 @@ public class DetailActivity extends BaseActivity {
                 card.addView(urlRow);
             }
             card.addView(Ui.text(this, "点网址复制，点「打开」去浏览器", 12f, Ui.TEXT_DIM));
+            root.addView(card);
+            root.addView(Ui.spacer(this, 10));
+        }
+
+        // v3 关联的 App（包名）：原生 App 登录时靠它精确匹配自动填。
+        // 登录/自定义分类没关联也占一行提示去哪加；银行卡/笔记/身份不显示。
+        boolean pkgRelevant = entry.type != Entry.TYPE_CARD
+                && entry.type != Entry.TYPE_NOTE
+                && entry.type != Entry.TYPE_IDENTITY;
+        if (pkgRelevant || (entry.packageNames != null
+                && !entry.packageNames.isEmpty())) {
+            LinearLayout card = Ui.card(this);
+            card.addView(Ui.labelInCard(this, "关联的 App"));
+            if (entry.packageNames == null || entry.packageNames.isEmpty()) {
+                TextView none = Ui.text(this,
+                    "未关联 App。在「编辑」里加上包名后，打开那个 App 登录时可密能认出这条。",
+                    13f, Ui.TEXT_DIM);
+                none.setLineSpacing(0, 1.35f);
+                none.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
+                card.addView(none);
+            } else {
+                for (String pkg : entry.packageNames) {
+                    LinearLayout pkgRow = Ui.row(this);
+                    pkgRow.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
+                    TextView pv = Ui.text(this, pkg, 13f, Ui.TEXT);
+                    pv.setTypeface(android.graphics.Typeface.MONOSPACE);
+                    pv.setSingleLine(true);
+                    pv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    pkgRow.addView(pv, new LinearLayout.LayoutParams(
+                            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                    TextView cp = Ui.pill(this, "复制", Ui.ACCENT, 0x1A000000);
+                    cp.setContentDescription("复制包名 " + pkg);
+                    final String pkgCopy = pkg;
+                    cp.setOnClickListener(v -> { copy(pkgCopy, "包名"); Motion.copied(cp); });
+                    pkgRow.addView(cp);
+                    card.addView(pkgRow);
+                }
+            }
             root.addView(card);
             root.addView(Ui.spacer(this, 10));
         }
@@ -251,7 +338,7 @@ public class DetailActivity extends BaseActivity {
 
             TextView copyBtn = Ui.primaryButton(this, "复制密码");
             Ui.pressable(copyBtn);
-            copyBtn.setOnClickListener(v -> copy(entry.password, "密码"));
+            copyBtn.setOnClickListener(v -> { copy(entry.password, "密码"); Motion.copied(copyBtn); });
             card.addView(copyBtn, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -340,7 +427,7 @@ public class DetailActivity extends BaseActivity {
                 Ui.asButton(val, "复制" + key);
                 row.addView(val, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 TextView cp = Ui.pill(this, "复制", Ui.ACCENT, 0x1A000000);
-                cp.setOnClickListener(v -> copy(val0, key));
+                cp.setOnClickListener(v -> { copy(val0, key); Motion.copied(cp); });
                 row.addView(cp);
 
                 // QQ / 微信：多给一个「打开」按钮，省得自己去翻手机
@@ -392,7 +479,7 @@ public class DetailActivity extends BaseActivity {
                 Ui.asButton(show, "显示或隐藏旧密码");
                 row.addView(show);
                 TextView hcp = Ui.pill(this, "复制", Ui.ACCENT, 0x1A000000);
-                hcp.setOnClickListener(v -> copy(oldPw, "旧密码"));
+                hcp.setOnClickListener(v -> { copy(oldPw, "旧密码"); Motion.copied(hcp); });
                 row.addView(hcp);
                 TextView restore = Ui.pill(this, "恢复", Ui.ACCENT, 0x1A000000);
                 restore.setOnClickListener(v -> confirmRestoreHistory(oldPw));
@@ -448,6 +535,56 @@ public class DetailActivity extends BaseActivity {
         setContentView(outer);
         Ui.applySystemBarInsets(outer);
         Ui.useLightSystemBarIcons(this);
+    }
+
+    /** 分类名走库内定义（v3 随库）；未知 categoryId 显示未分类不串类 */
+    private String categoryName() {
+        Vault v = App.get().getVault();
+        if (v != null && v.isUnlocked()) {
+            Ui.ensureCategoriesInVault(this, v);
+            return v.categoryDisplayName(entry);
+        }
+        if (entry.categoryId != null && !entry.categoryId.isEmpty()) {
+            return com.kemi.vault.data.FieldStore.displayName(this, entry.categoryId);
+        }
+        return com.kemi.vault.data.FieldStore.displayName(this,
+                com.kemi.vault.data.FieldStore.idOfType(this, entry.type));
+    }
+
+    /** 置顶/取消置顶（核心刷 updatedAt），落盘后重建本页 */
+    private void togglePin() {
+        Vault v = App.get().getVault();
+        if (v == null) {
+            Toast.makeText(this, "库已锁定，先解锁", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!v.togglePinned(entry.id)) {
+            Toast.makeText(this, "没找到这条，再试一次", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Entry fresh = v.findById(entryId);
+        if (fresh != null) entry = fresh;
+        persistOnly(entry.pinned ? "已置顶，列表里排前面" : "已取消置顶");
+    }
+
+    /** 只落盘不 v.save（置顶/恢复已由核心改好，别再刷一遍） */
+    private void persistOnly(String okMsg) {
+        Vault v = App.get().getVault();
+        if (v == null) return;
+        animateRebuild = true;
+        com.kemi.vault.data.VaultSaver.saveAsync(this, v,
+            new com.kemi.vault.data.VaultSaver.Done() {
+                @Override public void onSaved() {
+                    Toast.makeText(DetailActivity.this, okMsg,
+                            Toast.LENGTH_SHORT).show();
+                    rebuild();
+                }
+                @Override public void onError(String msg) {
+                    Toast.makeText(DetailActivity.this, msg,
+                            Toast.LENGTH_LONG).show();
+                    rebuild();
+                }
+            });
     }
 
     private void renderPassword() {
@@ -530,7 +667,7 @@ public class DetailActivity extends BaseActivity {
         box.addView(v);
         row.addView(box, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView cp = Ui.pill(this, "复制", Ui.ACCENT, 0x1A000000);
-        cp.setOnClickListener(x -> copy(value, label));
+        cp.setOnClickListener(x -> { copy(value, label); Motion.copied(cp); });
         row.addView(cp);
 
         if (launchable && isLaunchable(label, value)) {
@@ -597,7 +734,7 @@ public class DetailActivity extends BaseActivity {
         TextView cp = Ui.text(this, "复制", 13f, Ui.ACCENT);
         cp.setPadding(Ui.dp(this, 10), Ui.dp(this, 4), 0, Ui.dp(this, 4));
         Ui.pressable(cp);
-        cp.setOnClickListener(v -> copy(value, label));
+        cp.setOnClickListener(v -> { copy(value, label); Motion.copied(cp); });
         head.addView(cp);
         card.addView(head);
 

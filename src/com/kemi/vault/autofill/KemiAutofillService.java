@@ -49,8 +49,10 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
                     .get(request.getFillContexts().size() - 1).getStructure();
 
             Vault vault = App.get().getVault();
-            // S2：离开超时到期按锁库处理，候选不再出现
-            boolean locked = vault == null || App.get().isReauthDue();
+            // S2：离开超时到期按锁库处理，候选不再出现；
+            // 闲置到期同样（分屏 pause 不 stop 时离开线不走，
+            // 只看离开线会漏，星语附带项）
+            boolean locked = vault == null || !App.get().canFillNow();
 
             // 本 APP 自己的页面一律不管。
             // 可密是密码管理器，新建/编辑页里全是密码框，
@@ -95,12 +97,16 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
                 return;
             }
 
-            String query = guessQuery(structure, fields);
+            // v3：域名与包名分开判定——有 webDomain 只认域名，
+            // 无 webDomain（原生 App）才按包名精确匹配，见 AutofillMatcher
+            String webDomain = webDomainOf(structure);
+            String query = webDomain != null && !webDomain.isEmpty() ? webDomain : actPkg;
 
             FillResponse.Builder resp = new FillResponse.Builder();
             int shown = 0;
             if (!locked) {
-                List<Entry> candidates = findCandidates(vault.entries(), query);
+                List<Entry> candidates = AutofillMatcher.findCandidates(
+                        vault.entries(), webDomain, actPkg);
                 for (Entry e : candidates) {
                     if (shown >= 8) break;
                     Dataset ds = buildAuthDataset(this, e, usernameId, passwordId, emailId, phoneId, query);
@@ -232,18 +238,14 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
         }
     }
 
-    /** 从页面里猜一个关键词，用来在库里找匹配的条目 */
-    private String guessQuery(AssistStructure structure, List<FieldInfo> fields) {
-        // 优先用 webDomain（浏览器里最准）
+    /** 页面 webDomain（浏览器里最准）；原生 App 没有，返回 null */
+    private String webDomainOf(AssistStructure structure) {
         for (int i = 0; i < structure.getWindowNodeCount(); i++) {
             AssistStructure.ViewNode root = structure.getWindowNodeAt(i).getRootViewNode();
             String domain = findWebDomain(root);
             if (domain != null && !domain.isEmpty()) return domain;
         }
-        // 退一步：用 activity 的包名
-        String pkg = structure.getActivityComponent() == null
-                ? "" : structure.getActivityComponent().getPackageName();
-        return pkg;
+        return null;
     }
 
     private String findWebDomain(AssistStructure.ViewNode node) {
@@ -258,28 +260,17 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
     }
 
     /**
-     * 在库里找匹配的条目。
-     *
-     * 匹配规则（1.7.5 收紧）：只认 DomainUtil.siteMatches 的**注册域等值**——
-     * 页面域名和条目网址各取 rootDomain 后相等才算命中。
-     * 以前是双向子串包含：库里存 bank.com，钓鱼页 evilbank.com 也能命中；
-     * 而且未命中的条目还会凑满 8 条塞进任何登录框，点错就把别家密码送出去。
-     * 现在未命中一律不进候选；query 是应用包名时条目里没有可比对的数据源，
-     * 同样不命中（宁可不填，不能错填）。
+     * 在库里找匹配的条目（委托 AutofillMatcher 纯函数核心）。
+     * query 只当域名用；包名匹配走三参版，域名/包名不混用，
+     * 防钓鱼域名与包名误填（规则见 AutofillMatcher 类注释）。
      */
-    /** 纯函数版候选筛选（T8 可测）：非银行卡/笔记都可填，含自定义分类（F9 小修） */
     static List<Entry> findCandidates(List<Entry> entries, String query) {
-        List<Entry> matched = new ArrayList<>();
-        if (query == null || query.isEmpty() || entries == null) return matched;
+        return AutofillMatcher.findCandidates(entries, query, null);
+    }
 
-        for (Entry e : entries) {
-            if (e.type == Entry.TYPE_CARD || e.type == Entry.TYPE_NOTE) continue;
-            if (com.kemi.vault.util.DomainUtil.siteMatches(query, e.urls)) {
-                matched.add(e);
-                if (matched.size() >= 8) break;
-            }
-        }
-        return matched;
+    /** 原生 App 包名精确匹配版候选 */
+    static List<Entry> findCandidates(List<Entry> entries, String webDomain, String packageName) {
+        return AutofillMatcher.findCandidates(entries, webDomain, packageName);
     }
 
     /** 卡片上显示的文字：标题 · 账号 */
@@ -340,10 +331,18 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
     /**
      * 把一条记录做成带真实值的填充 Dataset。
      * 只由 AutofillAuthActivity 在用户确认后调用（认证结果回传给系统）。
+     *
+     * 星语 B1 服务侧复查：组装真实值之前现查锁定状态，不只靠
+     * Activity 那边查过——确认框切后台超时回来、或调用方漏查，
+     * 这里都兜底返回 null，明文不出门。
      */
     public static Dataset buildFilledDataset(android.content.Context ctx, Entry e,
                                              AutofillId usernameId, AutofillId passwordId,
                                              AutofillId emailId, AutofillId phoneId) {
+        if (e == null || e.isDeleted()
+                || App.get() == null || !App.get().canFillNow()) {
+            return null;
+        }
         try {
             Dataset.Builder b = new Dataset.Builder();
 
@@ -450,20 +449,26 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
                 return;
             }
 
-            // 找到域或包名，作为标题和网址
-            String domain = guessQuery(structure, fields);
+            // 找到域或包名，作为标题；网址只记真域名，
+            // 原生 App 来源记包名（v3），浏览器来源不记浏览器包名
+            String domain = webDomainOf(structure);
             String pkg = structure.getActivityComponent() == null
                     ? "" : structure.getActivityComponent().getPackageName();
+            boolean nativeApp = domain == null || domain.isEmpty();
 
             PendingSave store = new PendingSave(this);
-            store.add(new PendingSave.Item(
-                    domain.isEmpty() ? pkg : domain,
-                    domain,
+            PendingSave.Item item = new PendingSave.Item(
+                    nativeApp ? pkg : domain,
+                    nativeApp ? "" : domain,
                     username,
                     password,
                     email,
                     phone,
-                    System.currentTimeMillis()));
+                    System.currentTimeMillis());
+            if (nativeApp && Entry.isValidPackageName(pkg)) {
+                item.packageName = pkg;
+            }
+            store.add(item);
 
             callback.onSuccess();
 

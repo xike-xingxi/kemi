@@ -44,6 +44,16 @@ public class App extends Application {
     private class LifecycleWatcher implements ActivityLifecycleCallbacks {
         @Override
         public void onActivityStarted(android.app.Activity activity) {
+            // 星语 B1 配套：从后台回到前台且还在宽限期内，离开
+            // 时刻就此作废——前台停留改由闲置线管。不清的话它
+            // 会一直积着：认证框在前台停一会儿点「填入」会被
+            // 旧离开时刻误判超时，隔很久切个页面也会被陈旧
+            // 时间戳突然锁掉。已到期的不清，留给各页 onResume
+            // 的 requireReauthIfNeeded/认证页复查去锁。
+            if (startedCount == 0 && backgroundedAt > 0 && !isReauthDue()) {
+                backgroundedAt = 0L;
+                lockedByBackground = false;
+            }
             startedCount++;
         }
 
@@ -92,9 +102,9 @@ public class App extends Application {
         }
 
         int delay = Prefs.reauthDelaySeconds(mode);
-        long elapsed = (System.currentTimeMillis() - backgroundedAt) / 1000L;
 
-        if (delay >= 0 && elapsed >= delay) {
+        if (com.kemi.vault.util.LockPolicy.isBackgroundDue(
+                delay, backgroundedAt, System.currentTimeMillis())) {
             lock();
             backgroundedAt = 0L;
             lockedByBackground = true;
@@ -106,11 +116,9 @@ public class App extends Application {
     /** S2：只判断是否到期、不锁库。Autofill/认证页先查它，到期按锁库处理 */
     public boolean isReauthDue() {
         if (vault == null) return false;
-        int mode = Prefs.getReauthMode(this);
-        int delay = Prefs.reauthDelaySeconds(mode);
-        if (delay < 0 || backgroundedAt <= 0) return false;
-        long elapsed = (System.currentTimeMillis() - backgroundedAt) / 1000L;
-        return elapsed >= delay;
+        int delay = Prefs.reauthDelaySeconds(Prefs.getReauthMode(this));
+        return com.kemi.vault.util.LockPolicy.isBackgroundDue(
+                delay, backgroundedAt, System.currentTimeMillis());
     }
 
     /** 前台闲置计时（S2）：页面有操作就 touch，闲置达档位自动锁 */
@@ -119,8 +127,21 @@ public class App extends Application {
     public boolean isIdleDue() {
         if (vault == null) return false;
         int delay = Prefs.reauthDelaySeconds(Prefs.getReauthMode(this));
-        if (delay <= 0) return false; // 每次离开/仅重启/从不：前台不闲置锁
-        return (System.currentTimeMillis() - lastActiveAt) / 1000L >= delay;
+        // 每次离开/仅重启/从不：前台不闲置锁（LockPolicy 内含）
+        return com.kemi.vault.util.LockPolicy.isIdleDue(
+                delay, lastActiveAt, System.currentTimeMillis());
+    }
+
+    /**
+     * 此刻能不能把明文交出去（星语 B1）：Autofill 认证页在
+     * onResume 与点「填入」时、服务侧组装回填 Dataset 前，
+     * 都必须现查这一句，不许用页面打开时的旧结论。
+     */
+    public boolean canFillNow() {
+        int delay = Prefs.reauthDelaySeconds(Prefs.getReauthMode(this));
+        return com.kemi.vault.util.LockPolicy.canFill(
+                hasVault(), delay, backgroundedAt, lastActiveAt,
+                System.currentTimeMillis());
     }
 
     /**

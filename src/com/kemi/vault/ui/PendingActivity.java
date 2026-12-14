@@ -85,11 +85,13 @@ public class PendingActivity extends BaseActivity {
         View top = Ui.topBar(this, back, "待确认", null);
         top.setPadding(pad, Ui.dp(this, 16), pad, Ui.dp(this, 8));
 
+        LinearLayout introCard = Ui.card(this);
         TextView intro = Ui.text(this,
             "下面这些是你在别的 APP 登录后自动抓到的。\n"
-            + "看一眼：对就存进可密，不对就丢掉。", 13f, Ui.TEXT_ON_BG_DIM);
+            + "看一眼：对就存进可密，不对就丢掉。", 13f, Ui.TEXT_DIM);
         intro.setLineSpacing(0, 1.35f);
-        root.addView(intro);
+        introCard.addView(intro);
+        root.addView(introCard);
 
         root.addView(Ui.spacer(this, 16));
 
@@ -156,6 +158,19 @@ public class PendingActivity extends BaseActivity {
         time.setPadding(0, Ui.dp(this, 3), 0, Ui.dp(this, 8));
         card.addView(time);
 
+        // 来源：原生 App 显示包名（存入后自动关联），浏览器显示网址
+        if (it.packageName != null && !it.packageName.trim().isEmpty()) {
+            card.addView(fieldRow("来源", it.packageName.trim()));
+            TextView pkgHint = Ui.text(this,
+                "存进可密后会关联这个 App，下次打开它登录能自动填。",
+                12f, Ui.TEXT_DIM);
+            pkgHint.setPadding(Ui.dp(this, 68), Ui.dp(this, 2), 0, Ui.dp(this, 6));
+            pkgHint.setLineSpacing(0, 1.3f);
+            card.addView(pkgHint);
+        } else if (it.url != null && !it.url.trim().isEmpty()) {
+            card.addView(fieldRow("来源", it.url.trim()));
+        }
+
         // 字段
         if (!it.username.isEmpty()) card.addView(fieldRow("账号", it.username));
         if (!it.email.isEmpty() && !it.email.equals(it.username)) {
@@ -208,7 +223,7 @@ public class PendingActivity extends BaseActivity {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
         TextView l = Ui.text(this, "密码", 13f, Ui.TEXT_DIM);
-        l.setMinWidth(Ui.dp(this, 44));
+        l.setMinWidth(Ui.dp(this, 68));
         row.addView(l);
         TextView v = Ui.text(this, "••••••", 14f, Ui.TEXT);
         v.setSingleLine(true);
@@ -232,7 +247,7 @@ public class PendingActivity extends BaseActivity {
         row.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
 
         TextView l = Ui.text(this, label, 13f, Ui.TEXT_DIM);
-        l.setMinWidth(Ui.dp(this, 44));
+        l.setMinWidth(Ui.dp(this, 68));
         row.addView(l);
 
         TextView v = Ui.text(this, value, 14f, Ui.TEXT);
@@ -285,16 +300,8 @@ public class PendingActivity extends BaseActivity {
                 return;
             }
 
-            Entry e = new Entry();
-            e.title = title;
-            e.type = Entry.TYPE_LOGIN;
-            e.username = nz(it.username);
-            e.email = nz(it.email);
-            e.phone = nz(it.phone);
-            e.password = nz(it.password);
-            if (it.url != null && !it.url.isEmpty()) {
-                e.urls.add(normalizeUrl(it.url));
-            }
+            // v3 核心组装：带包名落条目，包名不再被补成 https 网址
+            Entry e = it.toEntry(title);
             v.save(e);
             com.kemi.vault.data.VaultSaver.saveAsync(this, v,
                 new com.kemi.vault.data.VaultSaver.Done() {
@@ -321,7 +328,10 @@ public class PendingActivity extends BaseActivity {
             .setTitle("已经有这条了")
             .setMessage("可密里已经有一条「" + existing.title + "」，账号是 "
                 + (it.username.isEmpty() ? it.email : it.username) + "。\n\n"
-                + "要用这次抓到的新密码更新它吗？")
+                + "要用这次抓到的新密码更新它吗？"
+                + (it.packageName != null && !it.packageName.trim().isEmpty()
+                    ? "\n更新后会把这个 App（" + it.packageName.trim()
+                        + "）关联到这条上。" : ""))
             .setPositiveButton("更新密码", (d, w) -> {
                 if (!it.password.isEmpty()
                         && !it.password.equals(existing.password)) {
@@ -329,6 +339,8 @@ public class PendingActivity extends BaseActivity {
                 }
                 if (!it.email.isEmpty()) existing.email = it.email;
                 if (!it.phone.isEmpty()) existing.phone = it.phone;
+                // v3：来源包名并入已有条目，以后打开该 App 能自动填
+                final boolean pkgAdded = it.applyPackageTo(existing);
                 existing.updatedAt = System.currentTimeMillis();
                 v.save(existing);
                 com.kemi.vault.data.VaultSaver.saveAsync(this, v,
@@ -336,7 +348,8 @@ public class PendingActivity extends BaseActivity {
                         @Override public void onSaved() {
                             store.remove(it);
                             refresh();
-                            Toast.makeText(PendingActivity.this, "已更新",
+                            Toast.makeText(PendingActivity.this,
+                                    pkgAdded ? "已更新，并关联了这个 App" : "已更新",
                                     Toast.LENGTH_SHORT).show();
                         }
                         @Override public void onError(String msg) {
@@ -351,14 +364,7 @@ public class PendingActivity extends BaseActivity {
     }
 
     private void forceSaveNew(Vault v, PendingSave.Item it, String title) {
-        Entry e = new Entry();
-        e.title = title + "（2）";
-        e.type = Entry.TYPE_LOGIN;
-        e.username = nz(it.username);
-        e.email = nz(it.email);
-        e.phone = nz(it.phone);
-        e.password = nz(it.password);
-        if (it.url != null && !it.url.isEmpty()) e.urls.add(normalizeUrl(it.url));
+        Entry e = it.toEntry(title + "（2）");
         v.save(e);
         com.kemi.vault.data.VaultSaver.saveAsync(this, v,
             new com.kemi.vault.data.VaultSaver.Done() {
@@ -385,21 +391,12 @@ public class PendingActivity extends BaseActivity {
             String em = nz(e.email).toLowerCase(java.util.Locale.ROOT);
             boolean acct = (!u.isEmpty() && u.equals(eu)) || (!m.isEmpty() && m.equals(em));
             if (!acct) continue;
-            boolean site = com.kemi.vault.util.DomainUtil.siteMatches(it.url, e.urls)
-                    || (!nz(it.title).isEmpty() && nz(it.title).equalsIgnoreCase(nz(e.title)));
+            // v3 核心查重：域名注册域等值 / 包名精确全等 / 标题全等
+            boolean site = com.kemi.vault.autofill.AutofillMatcher.isSameSite(
+                    e, it.url, it.packageName, it.title);
             if (site) return e;
         }
         return null;
-    }
-
-    /** 抓到的 domain 可能没有协议头，补一个方便点开 */
-    private String normalizeUrl(String s) {
-        String t = s.trim();
-        if (t.isEmpty()) return t;
-        if (t.startsWith("http://") || t.startsWith("https://")) return t;
-        // 带点号像域名就补 https
-        if (t.contains(".")) return "https://" + t;
-        return t;
     }
 
     private static String nz(String s) {
