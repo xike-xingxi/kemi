@@ -100,7 +100,7 @@ public class DetailActivity extends BaseActivity {
         if (pwShown) {
             pwShown = false;
             renderPassword();
-            if (pwToggle != null) pwToggle.setText("显示");
+            if (pwToggle != null) { pwToggle.setText("阴"); pwToggle.setContentDescription("显示密码"); }
         }
         // 密码历史里点开的旧密码同理，以前只收主密码、漏了历史，
         // 切个后台回来旧密码还明文摊着
@@ -154,9 +154,18 @@ public class DetailActivity extends BaseActivity {
             i.putExtra("entryId", entry.id);
             startActivity(i);
         });
+        // C3-4：右侧「编辑 + ⋯」，⋯ 里放移入回收站
+        // （行内撤删除后，删除两步可达：⋯→移入回收站→确认门）
+        LinearLayout rightBox = Ui.row(this);
+        rightBox.addView(edit);
+        Ui.OverflowButton overflow = new Ui.OverflowButton(this);
+        Ui.pressable(overflow);
+        Ui.asButton(overflow, "更多操作");
+        overflow.setOnClickListener(v -> showDetailOverflow());
+        rightBox.addView(overflow);
         String typeName0 = categoryName();
         // U08：顶栏不再重复条目名，放分类名；大标题保留
-        View titleBar = Ui.topBar(this, back, typeName0, edit);
+        View titleBar = Ui.topBar(this, back, typeName0, rightBox);
         titleBar.setPadding(pad, Ui.dp(this, 16), pad, Ui.dp(this, 8));
 
         root.addView(Ui.spacer(this, 6));
@@ -333,13 +342,13 @@ public class DetailActivity extends BaseActivity {
             head.addView(lbl);
             head.addView(Ui.flexible(this));
 
-            pwToggle = Ui.text(this, "显示", 14f, Ui.accent(this));
+            pwToggle = Ui.text(this, "阴", 14f, Ui.accent(this));
             pwToggle.setPadding(Ui.dp(this, 10), Ui.dp(this, 4), 0, Ui.dp(this, 4)); pwToggle.setMinHeight(Ui.dp(this,48)); pwToggle.setMinWidth(Ui.dp(this,56)); pwToggle.setGravity(Gravity.CENTER); Ui.asButton(pwToggle, "显示密码");
             Ui.pressable(pwToggle);
             pwToggle.setOnClickListener(v -> {
                 pwShown = !pwShown;
                 renderPassword();
-                pwToggle.setText(pwShown ? "隐藏" : "显示");
+                pwToggle.setText(pwShown ? "阳" : "阴");
                 pwToggle.setContentDescription(pwShown ? "隐藏密码" : "显示密码");
                 pwToggle.announceForAccessibility(pwShown ? "密码已显示" : "密码已隐藏");
             });
@@ -629,6 +638,60 @@ public class DetailActivity extends BaseActivity {
         }
         return com.kemi.vault.data.FieldStore.displayName(this,
                 com.kemi.vault.data.FieldStore.idOfType(this, entry.type));
+    }
+
+    /** 详情 ⋯ 菜单（C3-4）：移入回收站 */
+    private void showDetailOverflow() {
+        Ui.showSecure(new android.app.AlertDialog.Builder(this,
+                Ui.dialogTheme(this))
+            .setTitle(entry.title.isEmpty() ? "(未命名)" : entry.title)
+            .setItems(new String[]{"移入回收站"}, (d, which) ->
+                    confirmDeleteFromDetail())
+            .create());
+    }
+
+    /**
+     * 详情页移入回收站：与列表长按同一确认门口径
+     * （派单未明说，按确认门一致性处理）；删后落盘、
+     * finish 回列表，列表刷新与 ⋯ 红点随 onResume 更新。
+     */
+    private void confirmDeleteFromDetail() {
+        String who = !entry.username.isEmpty() ? entry.username
+                : (!entry.email.isEmpty() ? entry.email
+                : (!entry.phone.isEmpty() ? entry.phone : ""));
+        String msg = "「" + (entry.title.isEmpty() ? "(未命名)"
+                : entry.title) + "」";
+        if (!who.isEmpty()) msg += " / " + who;
+        msg += "\n\n会移入回收站，30 天内可以在「回收站」里恢复。";
+        Ui.showSecure(new android.app.AlertDialog.Builder(this,
+                Ui.dialogTheme(this))
+            .setTitle("移入回收站？")
+            .setMessage(msg)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("移入回收站", (d, w) -> {
+                Vault v = App.get().getVault();
+                if (v == null || !v.delete(entry.id)) {
+                    Toast.makeText(this, "没移成，再试一次",
+                            Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                com.kemi.vault.data.VaultSaver.saveAsync(this, v,
+                    new com.kemi.vault.data.VaultSaver.Done() {
+                        @Override public void onSaved() {
+                            Toast.makeText(DetailActivity.this,
+                                    "已移入回收站",
+                                    Toast.LENGTH_SHORT).show();
+                            finish();
+                        }
+                        @Override public void onError(String m) {
+                            Toast.makeText(DetailActivity.this,
+                                    "移入回收站后保存失败：" + m,
+                                    Toast.LENGTH_LONG).show();
+                            finish();
+                        }
+                    });
+            })
+            .create());
     }
 
     /** 置顶/取消置顶（核心刷 updatedAt），落盘后重建本页 */

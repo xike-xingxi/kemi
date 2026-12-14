@@ -271,12 +271,12 @@ public class PendingActivity extends BaseActivity {
         v.setSingleLine(true);
         v.setEllipsize(android.text.TextUtils.TruncateAt.END);
         row.addView(v, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView toggle = Ui.pill(this, "显示", Ui.accent(this), 0x1A000000);
+        TextView toggle = Ui.pill(this, "阴", Ui.accent(this), 0x1A000000);
         boolean[] shown = {false};
         toggle.setOnClickListener(x -> {
             shown[0] = !shown[0];
             v.setText(shown[0] ? value : "••••••");
-            toggle.setText(shown[0] ? "隐藏" : "显示");
+            toggle.setText(shown[0] ? "阳" : "阴");
             toggle.setContentDescription(shown[0] ? "隐藏密码" : "显示密码");
         });
         row.addView(toggle);

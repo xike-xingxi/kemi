@@ -64,9 +64,17 @@ public class XingyuFixTest {
         check("B3 查不到且记过建钥等级保留",
                 BiometricKeyPolicy.decide(true, true, null, true)
                         == BiometricKeyPolicy.KEEP);
-        check("B3 查不到且来历不明作废",
+        // 1.8.7 B-1 宽容迁移：查不到+没记过等级（1.7.4 旧钥匙）
+        // 不再误清，暂留打来历未证标记，成功解密后补记
+        check("B1 查不到且没记过等级宽容暂留",
                 BiometricKeyPolicy.decide(true, true, null, false)
+                        == BiometricKeyPolicy.KEEP);
+        check("B1 查实不绑认证仍作废（不放宽）",
+                BiometricKeyPolicy.decide(true, true, Boolean.FALSE, false)
                         == BiometricKeyPolicy.PURGE_KEY_AND_BLOB);
+        check("B1 迁移补记后查不到保留",
+                BiometricKeyPolicy.decide(true, true, null, true)
+                        == BiometricKeyPolicy.KEEP);
         check("B3 密钥没了只清密文",
                 BiometricKeyPolicy.decide(true, false, null, false)
                         == BiometricKeyPolicy.PURGE_BLOB_ONLY);

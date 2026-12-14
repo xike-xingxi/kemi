@@ -86,7 +86,21 @@ public class UnlockActivity extends BaseActivity {
         // 同样应该立刻能扫脸；只在 onCreate 弹的话回来还得手点一次。
         // autoPrompted 挡住重复弹 —— onResume 会被反复调用，
         // 不拦着就弹个没完，用户想取消都取消不掉。
-        if (autoPrompted || promptInFlight) return;
+        armAutoPrompt();
+    }
+
+    /**
+     * 自动弹指纹 arm（B-9/B-10）：onResume 与窗口焦点
+     * 恢复共用。下拉通知栏/音量条不触发 onPause 但丢
+     * 焦点，停留超重试窗后收栏不触发 onResume——焦点
+     * 回来时靠 onWindowFocusChanged 再 arm 一次。
+     */
+    private void armAutoPrompt() {
+        if (autoPrompted || promptInFlight) {
+            android.util.Log.d("KemiBio", "自动弹守卫拦下 autoPrompted="
+                    + autoPrompted + " promptInFlight=" + promptInFlight);
+            return;
+        }
         if (isCreating) return;
         if (scroll == null) return;
         // API 24–27 无 BiometricPrompt：自动弹/按钮条件
@@ -97,6 +111,7 @@ public class UnlockActivity extends BaseActivity {
 
         autoPrompted = true;
         autoPromptRetries = 0;
+        android.util.Log.d("KemiBio", "自动弹 arm（260ms 后）");
         // 立刻弹会和入场动画撞一起，系统框常被盖掉，等布局画完再弹
         pendingAutoPrompt = new Runnable() {
             @Override public void run() {
@@ -111,6 +126,8 @@ public class UnlockActivity extends BaseActivity {
                 if (!hasWindowFocus()) {
                     if (autoPromptRetries < 10) {
                         autoPromptRetries++;
+                        android.util.Log.d("KemiBio",
+                                "无焦点重试 " + autoPromptRetries + "/10");
                         pendingAutoPrompt = this;
                         scroll.postDelayed(this, 300);
                         return;
@@ -119,8 +136,11 @@ public class UnlockActivity extends BaseActivity {
                     // 可能被盖掉还吃掉机会），复位标记等
                     // 下次 onResume 再试
                     autoPrompted = false;
+                    android.util.Log.d("KemiBio",
+                            "焦点重试耗尽，等焦点恢复再 arm");
                     return;
                 }
+                android.util.Log.d("KemiBio", "自动弹已弹");
                 startFingerprintUnlock();
             }
         };
@@ -140,6 +160,20 @@ public class UnlockActivity extends BaseActivity {
         // 框一关 onResume 立刻重弹，用户取消都取消不掉。
         if (!promptInFlight) {
             autoPrompted = false;
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // B-9：通知栏收起等焦点恢复路径再 arm（120ms 避
+        // 收栏动画，不立刻弹）；守卫条件与派单一致
+        if (hasFocus && resumedFlag && !autoPrompted && !promptInFlight
+                && pendingAutoPrompt == null && scroll != null) {
+            android.util.Log.d("KemiBio", "窗口焦点恢复，120ms 后再 arm");
+            scroll.postDelayed(() -> {
+                if (resumedFlag && hasWindowFocus()) armAutoPrompt();
+            }, 120);
         }
     }
 

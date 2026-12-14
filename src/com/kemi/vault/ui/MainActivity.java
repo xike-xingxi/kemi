@@ -47,7 +47,14 @@ public class MainActivity extends BaseActivity {
     /** 已展开的分组 key，列表刷新后保持展开状态（以前一刷新就塌回去） */
     private final java.util.Set<String> expandedGroups = new java.util.HashSet<>();
     private String filterCategoryId = null; // F1/v3 分类筛选（库内分类 id），null=全部
-    private TextView trashBtn;
+    /** 顶栏 ⋯ 钮（1.8.7 C1：回收站/导入收进弹层，红点标数量） */
+    private Ui.OverflowButton overflowBtn;
+    /** 分类行右端固定排序钮（1.8.7 C2-1，移出横滚区） */
+    private Ui.SortButton sortBtn;
+    /** 凹槽双页底栏（1.8.7 C4，与设置页共用组件） */
+    private NotchNavBar navBar;
+    private LinearLayout.LayoutParams emptyLpRef;
+    private android.widget.FrameLayout.LayoutParams undoLpRef;
     private LinearLayout chipsBox;
     private android.widget.HorizontalScrollView chipScroll;
     private android.widget.FrameLayout frameBox;
@@ -186,6 +193,16 @@ public class MainActivity extends BaseActivity {
             rebuildChips();
             refreshList();
         }
+        // 从设置页回来：底栏面团从右滑回左（共享进度出发，
+        // 连点反向不跳帧）；内容淡入 160ms。判据看共享
+        // 进度不看实例镜像（复核 B1）；无条件 syncTo(0)，
+        // 已到位时内部只清理落位，从详情等页回来不误播
+        if (navBar != null) {
+            if (navBar.needsSyncTo(0)) {
+                Motion.fadeIn(root, NavGeometry.REDUCED_FADE_MS);
+            }
+            navBar.syncTo(0);
+        }
         maybePromptPending();
     }
 
@@ -249,69 +266,48 @@ public class MainActivity extends BaseActivity {
         root = Ui.column(this);
         root.setBackground(com.kemi.vault.ui.Wallpaper.create(this, com.kemi.vault.ui.Wallpaper.current(this)));
 
-        // ---- 顶栏 ----
-        LinearLayout topBar = Ui.row(this);
+        // ---- 顶栏 + 搜索收成一块深玻璃大面板（1.8.7 C1-1）----
         int pad = Ui.dp(this, 18);
-        topBar.setPadding(pad, Ui.dp(this, 16), pad, Ui.dp(this, 8));
+        LinearLayout topColumn = Ui.column(this);
 
-        LinearLayout titleBox = Ui.column(this);
-        TextView title = Ui.labelOnBg(this, "可密", 24f);
-        TextView count = Ui.text(this, "", 12f, Ui.TEXT_ON_BG_DIM);
+        LinearLayout topBar = Ui.row(this);
+        topBar.setPadding(pad, Ui.dp(this, 14), pad, Ui.dp(this, 6));
+        TextView title = Ui.labelOnBg(this, "可密", 20f);
+        title.setSingleLine(true);
+        topBar.addView(title);
+        TextView count = Ui.text(this, "", 11f, 0xCCFFFFFF);
         count.setTypeface(count.getTypeface(), android.graphics.Typeface.BOLD);
+        count.setSingleLine(true);
+        count.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        count.setPadding(Ui.dp(this, 8), 0, 0, Ui.dp(this, 2));
+        // C1-2：count id 必须保住，refreshList 靠它取视图
         count.setId(android.R.id.text1);
-        titleBox.addView(title);
-        titleBox.addView(count);
-        topBar.addView(titleBox);
-
+        topBar.addView(count);
         topBar.addView(Ui.flexible(this));
 
-        // 回收站（v3）：带数量，删错了从这里恢复
-        trashBtn = Ui.text(this, "回收站", 14f, Ui.TEXT_ON_BG_DIM);
-        trashBtn.setTypeface(trashBtn.getTypeface(), android.graphics.Typeface.BOLD);
-        trashBtn.setPadding(Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 4), Ui.dp(this, 14));
-        trashBtn.setMinHeight(Ui.dp(this, 48));
-        trashBtn.setSingleLine(true); // 大字体下不折行（建议 9，真机待验）
-        Ui.asButton(trashBtn, "回收站");
-        Ui.pressable(trashBtn);
-        trashBtn.setOnClickListener(v -> startActivity(
-                new Intent(this, TrashActivity.class)));
-        topBar.addView(trashBtn);
+        // ⋯ 弹层只放回收站/导入（C1-4，设置已是底栏一级入口）
+        overflowBtn = new Ui.OverflowButton(this);
+        Ui.pressable(overflowBtn);
+        overflowBtn.setOnClickListener(v -> showOverflowMenu());
+        topBar.addView(overflowBtn);
         updateTrashBtn();
+        topColumn.addView(topBar);
 
-        // 导入一条：粘贴二维码扫出的 KEMI1: 文字（二维码传递的接收端）
-        TextView importBtn = Ui.text(this, "导入", 14f, Ui.TEXT_ON_BG_DIM);
-        importBtn.setTypeface(importBtn.getTypeface(), android.graphics.Typeface.BOLD);
-        importBtn.setPadding(Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 4), Ui.dp(this, 14));
-        importBtn.setMinHeight(Ui.dp(this, 48)); importBtn.setSingleLine(true);
-        Ui.asButton(importBtn, "导入一条记录");
-        Ui.pressable(importBtn);
-        importBtn.setOnClickListener(v -> showPasteImportDialog());
-        topBar.addView(importBtn);
-
-        // 设置
-        TextView settings = Ui.text(this, "设置", 14f, Ui.TEXT_ON_BG_DIM);
-        settings.setTypeface(settings.getTypeface(), android.graphics.Typeface.BOLD);
-        settings.setPadding(Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14));
-        settings.setMinHeight(Ui.dp(this, 48)); settings.setSingleLine(true);
-        Ui.asButton(settings, "设置");
-        Ui.pressable(settings);
-        settings.setOnClickListener(v -> startActivity(
-                new Intent(this, SettingsActivity.class)));
-        topBar.addView(settings);
-
-        // 顶栏进深玻璃浮动面板（模糊层+48%→40% 染色，白字五套 11.06–11.66:1）
-        android.widget.FrameLayout topPanel = Ui.glassPanel(this, topBar, false, true);
-        LinearLayout.LayoutParams topLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        topLp.setMargins(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 4));
-        root.addView(topPanel, topLp);
-
-        // ---- 搜索框 ----
+        // ---- 搜索：深玻璃胶囊（C1-3 高 40、白 9% 底、
+        // 白 16% 描边、placeholder 白 72%）----
         LinearLayout searchBox = Ui.row(this);
-        searchBox.setPadding(pad, Ui.dp(this, 4), pad, Ui.dp(this, 8));
+        searchBox.setPadding(pad, Ui.dp(this, 2), pad, Ui.dp(this, 14));
         searchInput = Ui.input(this, "搜索名称、账号、网址");
         searchInput.setContentDescription("搜索名称、账号、网址");
         searchInput.setSingleLine(true);
+        searchInput.setTextColor(0xFFFFFFFF);
+        searchInput.setHintTextColor(0xB8FFFFFF);
+        // 视觉胶囊高 40、触控高 48（InsetDrawable 上下各留 4）
+        searchInput.setBackground(new android.graphics.drawable.InsetDrawable(
+                Ui.roundRectStroke(0x17FFFFFF, Ui.R_PILL, 0x29FFFFFF, 1, this),
+                0, Ui.dp(this, 4), 0, Ui.dp(this, 4)));
+        searchInput.setMinHeight(Ui.dp(this, 48));
+        searchInput.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 8), 0);
         searchInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         searchInput.setOnEditorActionListener((v, actionId, ev) -> {
             android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager)
@@ -339,8 +335,8 @@ public class MainActivity extends BaseActivity {
             @Override public void afterTextChanged(Editable s) {}
         });
         searchBox.addView(searchInput, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        // 清空按钮：以前搜完想看全量只能一个字一个字删
+                0, Ui.dp(this, 48), 1f));
+        // 清空按钮：与胶囊同行（C1-3），触控 48dp
         searchClear = Ui.text(this, "×", 20f, Ui.TEXT_ON_BG_DIM);
         searchClear.setGravity(Gravity.CENTER);
         searchClear.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL,
@@ -350,24 +346,48 @@ public class MainActivity extends BaseActivity {
         Ui.pressable(searchClear);
         searchClear.setOnClickListener(v -> searchInput.setText(""));
         searchBox.addView(searchClear);
-        root.addView(searchBox);
+        topColumn.addView(searchBox);
 
-        // F1：分类 chips + 排序切换
+        android.widget.FrameLayout topPanel = Ui.glassPanel(this, topColumn, false, true);
+        LinearLayout.LayoutParams topLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        topLp.setMargins(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 4));
+        root.addView(topPanel, topLp);
+
+        // ---- 分类 chips + 排序钮固定右端（1.8.7 C2-1）----
+        LinearLayout chipRow = Ui.row(this);
+        chipRow.setPadding(pad, Ui.dp(this, 4), pad, Ui.dp(this, 4));
         chipScroll = new android.widget.HorizontalScrollView(this);
         chipScroll.setHorizontalScrollBarEnabled(false);
         chipsBox = Ui.row(this);
-        chipsBox.setPadding(pad, 0, pad, Ui.dp(this, 8));
+        chipsBox.setPadding(0, 0, Ui.dp(this, 4), 0);
         chipScroll.addView(chipsBox);
-        root.addView(chipScroll);
+        chipRow.addView(chipScroll, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        sortBtn = new Ui.SortButton(this);
+        Ui.pressable(sortBtn);
+        sortBtn.setOnClickListener(v -> {
+            Prefs.setSortMode(this, (Prefs.getSortMode(this) + 1) % 3);
+            lastFingerprint = "";
+            rebuildChips(); refreshList();
+            Motion.fadeIn(listContainer, Motion.CHIP_MS);
+        });
+        LinearLayout.LayoutParams sortLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        sortLp.leftMargin = Ui.dp(this, 12); // C2-3
+        chipRow.addView(sortBtn, sortLp);
+        root.addView(chipRow);
         rebuildChips();
 
-        // ---- 列表 ----
+        // ---- 列表（C5-1 底留白 122dp，随 inset 派生）----
         ScrollView scroll = new ScrollView(this);
         listScroll = scroll;
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         listContainer = Ui.column(this);
-        listContainer.setPadding(pad, 0, pad, Ui.dp(this, 112));
+        listContainer.setPadding(pad, 0, pad,
+                Ui.dp(this, NavGeometry.contentBottomPadDp(0)));
         scroll.addView(listContainer);
         root.addView(scroll);
 
@@ -379,27 +399,14 @@ public class MainActivity extends BaseActivity {
         emptyButton = emptyParts[2];
         LinearLayout.LayoutParams emptyLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        // B-1（1.8.6 独立复核打回）：空卡在 root 里排在
-        // weight=1 的滚动区之后、贴 root 底边，而底栏是
-        // FrameLayout 浮层压在上面——底边距 0 时卡片按钮
-        // 被底栏面板遮住。底边距给足 112dp，与
-        // listContainer 底 padding 同口径，整卡抬到底栏上方。
-        emptyLp.setMargins(pad, Ui.dp(this, 24), pad, Ui.dp(this, 112));
+        // C5-2：空卡底边距与列表同口径 122dp，整卡抬到
+        // 凹槽底栏（含＋钮凸出）上方，不被浮层压住
+        emptyLp.setMargins(pad, Ui.dp(this, 24), pad,
+                Ui.dp(this, NavGeometry.contentBottomPadDp(0)));
+        emptyLpRef = emptyLp;
         emptyView.setLayoutParams(emptyLp);
         emptyView.setVisibility(View.GONE);
         root.addView(emptyView);
-
-        // ---- 底部新增按钮 ----
-        LinearLayout bottomBar = Ui.row(this);
-        bottomBar.setPadding(pad, Ui.dp(this, 10), pad, Ui.dp(this, 18));
-        TextView addBtn = Ui.primaryButton(this, "＋  新增一条");
-        Ui.pressable(addBtn);
-        addBtn.setOnClickListener(v -> {
-            Intent i = new Intent(this, EditActivity.class);
-            startActivity(i);
-        });
-        bottomBar.addView(addBtn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // 用 FrameLayout 叠起来：列表占满，底栏压在上面
         android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
@@ -407,14 +414,40 @@ public class MainActivity extends BaseActivity {
         frame.addView(root, new android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // 底栏进深玻璃浮动面板（52%→46%，主操作拇指区不变）
-        android.widget.FrameLayout bottomPanel =
-                Ui.glassPanel(this, bottomBar, true, true);
-        android.widget.FrameLayout.LayoutParams barLp = new android.widget.FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        barLp.gravity = Gravity.BOTTOM;
-        barLp.setMargins(Ui.dp(this, 12), 0, Ui.dp(this, 12), Ui.dp(this, 10));
-        frame.addView(bottomPanel, barLp);
+        // ---- 凹槽双页底栏（1.8.7 C4，旧大按钮底栏删除）----
+        navBar = new NotchNavBar(this);
+        navBar.setListener(new NotchNavBar.Listener() {
+            @Override public void onSelect(int side) {
+                if (side == 1) {
+                    startActivity(new Intent(MainActivity.this,
+                            SettingsActivity.class));
+                    overridePendingTransition(0, 0);
+                }
+                // side==0 已在密码本页，不动作
+            }
+            @Override public void onPlus() {
+                startActivity(new Intent(MainActivity.this,
+                        EditActivity.class));
+            }
+        });
+        // C5 三处留白随系统栏 inset 同步（底座上移多少、
+        // 列表/空卡/撤销条等量上移，只改一处必压住）
+        navBar.setInsetListener(insetDp -> {
+            int padBottom = Ui.dp(this,
+                    NavGeometry.contentBottomPadDp(insetDp));
+            if (listContainer != null) {
+                listContainer.setPadding(pad, 0, pad, padBottom);
+            }
+            if (emptyLpRef != null && emptyView != null) {
+                emptyLpRef.bottomMargin = padBottom;
+                emptyView.setLayoutParams(emptyLpRef);
+            }
+            if (undoLpRef != null && undoBar != null) {
+                undoLpRef.bottomMargin = padBottom + Ui.dp(this, 4);
+                undoBar.setLayoutParams(undoLpRef);
+            }
+        });
+        frame.addView(navBar, NotchNavBar.layoutParams(this));
 
         undoBar = Ui.row(this);
         undoBar.setBackground(new GlassDrawable(this, Ui.UNDO_GLASS_TOP,
@@ -425,19 +458,19 @@ public class MainActivity extends BaseActivity {
         android.widget.FrameLayout.LayoutParams undoLp = new android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         undoLp.gravity = Gravity.BOTTOM;
-        undoLp.setMargins(pad, 0, pad, Ui.dp(this, 116));
+        // C5-3：126dp，比列表高 4dp，压不到＋钮
+        undoLp.setMargins(pad, 0, pad,
+                Ui.dp(this, NavGeometry.contentBottomPadDp(0) + 4));
+        undoLpRef = undoLp;
         frame.addView(undoBar, undoLp);
 
         setContentView(frame);
+        navBar.syncTo(0);
 
         // ---- 避开系统栏 ----
-        // 这个页面是两层叠的：root 铺满、底栏压在下面。
-        // 所以不能整体加内边距，得分开处理：
-        //   root 只管顶部（躲开状态栏）
-        //   bottomBar 只管底部（躲开导航栏）
-        // 否则底栏会被顶上去一截，列表下方又空一块。
+        // root 只管顶部（躲开状态栏）；底栏自己吃 inset
+        // 调底边距（C4-9），不给自绘 View 加 padding。
         Ui.applySystemBarInsets(root);
-        Ui.applySystemBarInsets(bottomBar);
         Ui.useLightSystemBarIcons(this);
     }
 
@@ -603,15 +636,35 @@ public class MainActivity extends BaseActivity {
                 });
     }
 
-    /** 顶栏回收站按钮带数量 */
+    /** 顶栏 ⋯ 红点带回收站数量（1.8.7 C1-5） */
     private void updateTrashBtn() {
         updateTrashBtn(vault == null ? 0 : vault.trashEntries().size());
     }
 
     private void updateTrashBtn(int n) {
-        if (trashBtn == null) return;
-        trashBtn.setText(n > 0 ? "回收站(" + n + ")" : "回收站");
-        trashBtn.setContentDescription(n > 0 ? "回收站，" + n + " 条" : "回收站，空");
+        if (overflowBtn == null) return;
+        overflowBtn.setDotCount(n);
+        Ui.asButton(overflowBtn, n > 0
+                ? "更多操作，回收站 " + n + " 条" : "更多操作");
+    }
+
+    /** ⋯ 弹层（C1-4/C1-6）：只放回收站、导入，走玻璃弹层 */
+    private void showOverflowMenu() {
+        int n = vault == null ? 0 : vault.trashEntries().size();
+        String[] items = {
+            n > 0 ? "回收站（" + n + " 条）" : "回收站",
+            "导入一条记录",
+        };
+        Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
+            .setTitle("更多操作")
+            .setItems(items, (d, which) -> {
+                if (which == 0) {
+                    startActivity(new Intent(this, TrashActivity.class));
+                } else {
+                    showPasteImportDialog();
+                }
+            })
+            .create());
     }
 
     private void rebuildChips() {
@@ -640,19 +693,13 @@ public class MainActivity extends BaseActivity {
                 addChip(cat.name, cat.id);
             }
         }
+        // 排序钮已移出横滚区固定右端（C2-1），这里只更新
+        // 它的读屏描述（当前模式），视图本身不重建不丢焦点
         String[] sortNames = {"排序：标题", "排序：最近修改", "排序：最近创建"};
-        TextView sort = Ui.pill(this, sortNames[Prefs.getSortMode(this) % 3], Ui.TEXT_ON_BG, Ui.CHIP_GLASS);
-        sort.setContentDescription(sortNames[Prefs.getSortMode(this) % 3] + "，点按切换；置顶的条目始终排前面");
-        sort.setOnClickListener(v -> {
-            Prefs.setSortMode(this, (Prefs.getSortMode(this) + 1) % 3);
-            lastFingerprint = "";
-            rebuildChips(); refreshList();
-            Motion.fadeIn(listContainer, Motion.CHIP_MS);
-        });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = Ui.dp(this, 12);
-        chipsBox.addView(sort, lp);
+        if (sortBtn != null) {
+            Ui.asButton(sortBtn, sortNames[Prefs.getSortMode(this) % 3]
+                    + "，点按切换；置顶的条目始终排前面");
+        }
         updateTrashBtn();
         if (chipScroll != null && chipX > 0) {
             chipScroll.post(() -> chipScroll.scrollTo(chipX, 0));
@@ -675,8 +722,29 @@ public class MainActivity extends BaseActivity {
     private void addChip(String name, String categoryId) {
         boolean sel = (filterCategoryId == null && categoryId == null)
                 || (filterCategoryId != null && filterCategoryId.equals(categoryId));
-        TextView chip = Ui.pill(this, (sel ? "✓ " : "") + name,
-                sel ? Ui.TEXT : Ui.TEXT_ON_BG, sel ? 0xD9FFFFFF : Ui.CHIP_GLASS);
+        // C2-2：视觉高 32dp、触控 48dp（InsetDrawable 上下
+        // 各留 8dp）；选中白 88% 底+白 55% 描边+加粗，去 ✓
+        // 前缀（选中双信号=白底+粗体，读屏靠 checkable 态）
+        TextView chip = Ui.text(this, name, 13f,
+                sel ? Ui.TEXT : Ui.TEXT_ON_BG);
+        if (sel) {
+            chip.setTypeface(chip.getTypeface(),
+                    android.graphics.Typeface.BOLD);
+        }
+        chip.setGravity(Gravity.CENTER);
+        chip.setSingleLine(true);
+        chip.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 14), 0);
+        chip.setMinHeight(Ui.dp(this, 48));
+        chip.setMinWidth(Ui.dp(this, 48));
+        android.graphics.drawable.InsetDrawable chipBg =
+                new android.graphics.drawable.InsetDrawable(
+                        Ui.roundRectStroke(
+                                sel ? 0xE0FFFFFF : Ui.CHIP_GLASS,
+                                Ui.R_PILL,
+                                sel ? 0x8CFFFFFF : 0x47FFFFFF, 1, this),
+                        0, Ui.dp(this, 8), 0, Ui.dp(this, 8));
+        chip.setBackground(chipBg);
+        Ui.pressable(chip);
         Ui.asCheckable(chip, name + (sel ? "，已选中" : ""), sel); // 星A2
         chip.setOnClickListener(v -> { filterCategoryId = categoryId; lastFingerprint = ""; resetScrollOnNextRefresh = true; rebuildChips(); refreshList(); Motion.fadeIn(listContainer, Motion.CHIP_MS); });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -880,11 +948,12 @@ public class MainActivity extends BaseActivity {
             if (!words.isEmpty() && !e.matchesWords(words)) continue;
             filtered.add(e);
         }
-        // X22 首次引导卡（可关闭，只出现一次）
-        if (!Prefs.isGuideShown(this) && q.isEmpty()) {
+        // X22 首次引导卡（可关闭，只出现一次）；
+        // C3-1：有数据时不再出现（空库时仍出现）
+        if (!Prefs.isGuideShown(this) && q.isEmpty() && all.isEmpty()) {
             LinearLayout guide = Ui.card(this);
             guide.addView(Ui.text(this, "第一次用？三步就顺手了", 15f, Ui.TEXT));
-            guide.addView(Ui.text(this, "1. 设置里开指纹解锁  2. 系统设置里开可密自动填充  3. 点下面「新增一条」存第一条", 13f, Ui.TEXT_DIM));
+            guide.addView(Ui.text(this, "1. 设置里开指纹解锁  2. 系统设置里开可密自动填充  3. 点底栏中间「＋」存第一条", 13f, Ui.TEXT_DIM));
             TextView ok = Ui.pill(this, "知道了", Ui.accent(this), 0x1A000000);
             ok.setOnClickListener(v -> { Prefs.setGuideShown(this); lastFingerprint = ""; refreshList(); });
             guide.addView(ok);
@@ -1074,7 +1143,7 @@ public class MainActivity extends BaseActivity {
         final Entry first = group.get(0);
 
         LinearLayout wrap = Ui.column(this);
-        wrap.setBackground(Ui.cardStardust(this));
+        wrap.setBackground(Ui.cardRow(this)); // C3-2 R_ROW
 
         // ---- 头部（可点，展开/收起）----
         LinearLayout head = Ui.row(this);
@@ -1182,20 +1251,15 @@ public class MainActivity extends BaseActivity {
             cp.setOnClickListener(v -> copyPassword(e, cp));
             rowBtns.addView(cp);
 
-            TextView d = Ui.text(this, "删除", 13f, Ui.DANGER);
-            d.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
-            d.setBackground(Ui.roundRectStroke(0x14F3DCDC, Ui.R_BADGE, 0xFFC98A8A, 1, this));
-            Ui.pressable(d); d.setMinHeight(Ui.dp(this,48)); d.setMinWidth(Ui.dp(this,48)); d.setGravity(Gravity.CENTER); Ui.asButton(d, "把「" + e.title + "」" + who + " 移入回收站"); // 星A1
-            d.setOnClickListener(v -> confirmDelete(e, group));
-            LinearLayout.LayoutParams dlp2 = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            dlp2.leftMargin = Ui.dp(this, 12);
-            rowBtns.addView(d, dlp2);
-
             line.addView(rowBtns);
 
-            // 点这一行进详情
+            // 点这一行进详情；长按三选（C3-3，行内撤删除后
+            // 删除走长按/详情 ⋯，确认门不变）
             line.setOnClickListener(v -> openEntry(e));
+            line.setOnLongClickListener(v -> {
+                showEntryLongPressMenu(e, group);
+                return true;
+            });
 
             body.addView(line);
 
@@ -1233,9 +1297,10 @@ public class MainActivity extends BaseActivity {
     private View buildRow(Entry e, String query) {
         LinearLayout row = Ui.row(this);
         row.setTag(e.id); // 撤销恢复淡入按 id 精确找行
-        row.setBackground(Ui.cardStardust(this));
-        int p = Ui.dp(this, 14);
-        row.setPadding(p, p, p, p);
+        row.setBackground(Ui.cardRow(this)); // C3-2 R_ROW=18
+        // C3-2 行高 ~64dp：上下 8 + 复制钮触控 48
+        row.setPadding(Ui.dp(this, 14), Ui.dp(this, 8),
+                Ui.dp(this, 14), Ui.dp(this, 8));
 
         // 左侧色标：显示字段名的第一个字，颜色按字段区分
         String fieldId = e.categoryId != null && !e.categoryId.isEmpty()
@@ -1279,26 +1344,19 @@ public class MainActivity extends BaseActivity {
         row.addView(mid, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // 右侧：复制 + 删除
+        // 右侧只留复制（C3-2 行内撤删除）；视觉高 36、
+        // 触控 48（InsetDrawable 上下各留 6）
         TextView copyBtn = Ui.text(this, "复制", 13f, Ui.accent(this));
-        copyBtn.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
-        copyBtn.setBackground(Ui.roundRectStroke(0x1FFFFFFF, Ui.R_BADGE, 0x40FFFFFF, 1, this));
+        copyBtn.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 14), 0);
+        copyBtn.setBackground(new android.graphics.drawable.InsetDrawable(
+                Ui.roundRectStroke(0x1FFFFFFF, Ui.R_BADGE, 0x40FFFFFF, 1, this),
+                0, Ui.dp(this, 6), 0, Ui.dp(this, 6)));
         Ui.pressable(copyBtn); copyBtn.setMinHeight(Ui.dp(this,48)); copyBtn.setMinWidth(Ui.dp(this,48)); copyBtn.setGravity(Gravity.CENTER); Ui.asButton(copyBtn, "复制「" + (e.title.isEmpty() ? "未命名" : e.title) + "」的密码"); // 星A1
         copyBtn.setOnClickListener(v -> copyPassword(e, copyBtn));
 
         LinearLayout btns = Ui.row(this);
         btns.setGravity(Gravity.CENTER_VERTICAL);
         btns.addView(copyBtn);
-
-        TextView delBtn = Ui.text(this, "删除", 13f, Ui.DANGER);
-        delBtn.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
-        delBtn.setBackground(Ui.roundRectStroke(0x14F3DCDC, Ui.R_BADGE, 0xFFC98A8A, 1, this));
-        Ui.pressable(delBtn); delBtn.setMinHeight(Ui.dp(this,48)); delBtn.setMinWidth(Ui.dp(this,48)); delBtn.setGravity(Gravity.CENTER); Ui.asButton(delBtn, "把「" + (e.title.isEmpty() ? "未命名" : e.title) + "」移入回收站"); // 星A1
-        delBtn.setOnClickListener(v -> confirmDelete(e, null));
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dlp.leftMargin = Ui.dp(this, 12);
-        btns.addView(delBtn, dlp);
 
         row.addView(btns);
 
@@ -1310,16 +1368,47 @@ public class MainActivity extends BaseActivity {
             i.putExtra("entryId", e.id);
             startActivity(i);
         });
-        // X04：长按复制账号
+        // C3-3：长按三选（复制密码/复制账号/移入回收站）
         row.setOnLongClickListener(v -> {
-            String who = !e.username.isEmpty() ? e.username : e.email;
-            if (who.isEmpty()) return false;
-            com.kemi.vault.util.ClipboardUtil.copy(this, "账号", who);
-            Toast.makeText(this, "已复制「" + e.title + "」的账号", Toast.LENGTH_SHORT).show();
+            showEntryLongPressMenu(e, null);
             return true;
         });
 
         return row;
+    }
+
+    /**
+     * 条目长按三选（1.8.7 C3-3）：复制密码 / 复制账号 /
+     * 移入回收站。移入回收站复用 confirmDelete 确认门；
+     * 弹层走 showSecure + setItems 玻璃风（C1-6 同套）。
+     */
+    private void showEntryLongPressMenu(final Entry e,
+                                        final List<Entry> group) {
+        String[] items = {"复制密码", "复制账号", "移入回收站"};
+        Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
+            .setTitle(e.title.isEmpty() ? "(未命名)" : e.title)
+            .setItems(items, (d, which) -> {
+                if (which == 0) {
+                    copyPassword(e, null);
+                } else if (which == 1) {
+                    copyAccount(e);
+                } else {
+                    confirmDelete(e, group);
+                }
+            })
+            .create());
+    }
+
+    /** 复制账号（长按三选；原 X04 长按直复制逻辑） */
+    private void copyAccount(Entry e) {
+        String who = !e.username.isEmpty() ? e.username : e.email;
+        if (who.isEmpty()) {
+            Toast.makeText(this, "这条没有账号", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        com.kemi.vault.util.ClipboardUtil.copy(this, "账号", who);
+        Toast.makeText(this, "已复制「" + e.title + "」的账号",
+                Toast.LENGTH_SHORT).show();
     }
 
     /**
@@ -1516,7 +1605,7 @@ public class MainActivity extends BaseActivity {
         // 统一走 ClipboardUtil：到期时比对内容，还是这份才清，
         // 不会误清用户后来复制的东西（以前这里注释这么写、代码却无条件清）
         com.kemi.vault.util.ClipboardUtil.copy(this, "密码", e.password);
-        Motion.copied(btn);
+        if (btn != null) Motion.copied(btn);
         String who = !e.username.isEmpty() ? e.username : e.email;
         String clearNote = Prefs.isClipboardClearEnabled(this)
                 ? "，" + Prefs.getClipboardClearSeconds(this) + " 秒后自动清空" : "";

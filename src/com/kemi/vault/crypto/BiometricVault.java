@@ -44,6 +44,26 @@ public final class BiometricVault {
     private static final String PREFS = "kemi_bio";
     private static final String PREF_BLOB = "blob";
 
+    /**
+     * 来历未证标记（1.8.7 B-2）：查不到 KeyInfo（keyRequiresAuth
+     * 返回 null）且没记过建钥等级的旧钥匙被宽容暂留时打上，
+     * 等一次成功解密证明后补记等级并清掉。诊断弹层可见。
+     */
+    public static final String PREF_BLOB_UNPROVEN = "blobUnproven";
+
+    /**
+     * 迁移补记等级（1.8.7 B-3）：5 不是真实建钥参数（真实四级
+     * 为 1~4），只是「旧钥匙经成功解密证明后补记」的标记值。
+     */
+    public static final int KEY_LEVEL_MIGRATED = 5;
+
+    /** 建钥等级的人话（诊断串用，5 显示「迁移补记」不裸奔） */
+    public static String describeKeyLevel(int lvl) {
+        if (lvl == KEY_LEVEL_MIGRATED) return "迁移补记";
+        if (lvl <= 0) return "未知";
+        return String.valueOf(lvl);
+    }
+
     /** 最后一次失败的原因，界面拿它显示 */
     private static String lastError = null;
 
@@ -130,6 +150,57 @@ public final class BiometricVault {
         }
     }
 
+    /**
+     * 诊断专用（1.8.7 B-8，入口＝设置页指纹行长按 3 秒）：
+     * 把底层判定涉及的真实值拼成多行字。1.8.6 曾当死代码删掉，
+     * 本批为钉死「keyRequiresAuth 返回 null 致误清」推断取回，
+     * 并补来历未证标记与 lastError。只读不改状态。
+     */
+    public static String diagnose(Context ctx) {
+        StringBuilder sb = new StringBuilder();
+        try {
+            sb.append("SDK=").append(Build.VERSION.SDK_INT);
+            sb.append("\n指纹硬件=").append(ctx.getPackageManager()
+                    .hasSystemFeature(android.content.pm.PackageManager.FEATURE_FINGERPRINT));
+            sb.append("\n人脸硬件=").append(ctx.getPackageManager()
+                    .hasSystemFeature(android.content.pm.PackageManager.FEATURE_FACE));
+            if (Build.VERSION.SDK_INT >= 29) {
+                android.hardware.biometrics.BiometricManager bm =
+                        ctx.getSystemService(android.hardware.biometrics.BiometricManager.class);
+                if (bm == null) {
+                    sb.append("\ncanAuthenticate: bm=null");
+                } else {
+                    sb.append("\ncanAuthenticate(strong)=").append(bm.canAuthenticate(
+                            android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG));
+                    sb.append("\ncanAuthenticate(weak)=").append(bm.canAuthenticate(
+                            android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK));
+                    sb.append("\ncanAuthenticate(deviceCred)=").append(bm.canAuthenticate(
+                            android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL));
+                }
+            } else {
+                sb.append("\ncanAuthenticate: (旧API)");
+            }
+            sb.append("\nprompt可用=").append(Build.VERSION.SDK_INT >= 28);
+            sb.append("\n已开启=").append(isEnabled(ctx));
+            int lvl = prefs(ctx).getInt(PREF_KEY_LEVEL, 0);
+            sb.append("\n建钥等级=").append(describeKeyLevel(lvl));
+            sb.append("\n来历未证=").append(
+                    prefs(ctx).getBoolean(PREF_BLOB_UNPROVEN, false));
+            KeyLookup look = lookupKey();
+            sb.append("\n钥匙状态=").append(look.state == BiometricKeyPolicy.KEY_EXISTS
+                    ? "在" : look.state == BiometricKeyPolicy.KEY_ABSENT
+                    ? "不在" : "查询出错");
+            if (look.key != null) {
+                Boolean need = keyRequiresAuth(look.key);
+                sb.append("\n密钥需认证=").append(need == null ? "查不到" : String.valueOf(need));
+            }
+            sb.append("\nlastError=").append(lastError == null ? "无" : lastError);
+        } catch (Exception e) {
+            sb.append("\n异常:").append(e.getClass().getSimpleName());
+        }
+        return sb.toString();
+    }
+
     /** 用户是不是开着这个功能（并且确实存了密文） */
     public static boolean isEnabled(Context ctx) {
         return prefs(ctx).contains(PREF_BLOB);
@@ -157,7 +228,8 @@ public final class BiometricVault {
     private static boolean clearBlob(Context ctx) {
         try {
             return prefs(ctx).edit()
-                    .remove(PREF_BLOB).remove(PREF_KEY_LEVEL).commit();
+                    .remove(PREF_BLOB).remove(PREF_KEY_LEVEL)
+                    .remove(PREF_BLOB_UNPROVEN).commit();
         } catch (Exception e) {
             android.util.Log.w("KemiBio",
                     "清托管密文异常: " + e.getClass().getSimpleName());
@@ -260,10 +332,20 @@ public final class BiometricVault {
         try {
             boolean hasBlob = prefs(ctx).contains(PREF_BLOB);
             KeyLookup look = lookupKey();
+            Boolean requiresAuth = look.key == null ? null
+                    : keyRequiresAuth(look.key);
+            boolean hasLevel = prefs(ctx).contains(PREF_KEY_LEVEL);
             int action = BiometricKeyPolicy.decide(
-                    hasBlob, look.state,
-                    look.key == null ? null : keyRequiresAuth(look.key),
-                    prefs(ctx).contains(PREF_KEY_LEVEL));
+                    hasBlob, look.state, requiresAuth, hasLevel);
+            // B-2：宽容分支（查不到认证属性+没记过等级）暂留的
+            // 旧钥匙打来历未证标记，等成功解密补记后清掉
+            if (action == BiometricKeyPolicy.KEEP && hasBlob
+                    && look.key != null && requiresAuth == null && !hasLevel
+                    && !prefs(ctx).getBoolean(PREF_BLOB_UNPROVEN, false)) {
+                prefs(ctx).edit().putBoolean(PREF_BLOB_UNPROVEN, true).apply();
+                android.util.Log.d("KemiBio",
+                        "旧钥匙来历未证暂留（查不到KeyInfo且无建钥等级），等成功解密补记");
+            }
             if (action == BiometricKeyPolicy.BLOCKED) {
                 lastError = "指纹记录暂时查不了，先用主密码解锁";
                 android.util.Log.w("KemiBio", "钥匙查询出错，本次拒绝指纹");
@@ -370,6 +452,29 @@ public final class BiometricVault {
             byte[] ct = Arrays.copyOfRange(blob, 12, blob.length);
 
             byte[] plain = c.doFinal(ct);
+            // B-5 可选硬化：补记前再查一次认证属性，查实不绑
+            // 认证（false）立刻作废、回主密码（fail-closed 只
+            // 落在查得到且确实不绑认证上；查不到不拦）
+            if (!prefs(ctx).contains(PREF_KEY_LEVEL)) {
+                KeyLookup look = lookupKey();
+                Boolean need = look.key == null ? null
+                        : keyRequiresAuth(look.key);
+                if (need != null && !need) {
+                    Arrays.fill(plain, (byte) 0);
+                    disable(ctx);
+                    lastError = "指纹记录已失效，请用主密码解锁后在设置里重新开启指纹解锁";
+                    android.util.Log.w("KemiBio",
+                            "补记前复查发现钥匙不绑认证，已作废回主密码");
+                    return null;
+                }
+                // B-3：doFinal 成功之后才补记迁移等级并清未证
+                // 标记；失败路径（catch）绝不补记
+                prefs(ctx).edit()
+                        .putInt(PREF_KEY_LEVEL, KEY_LEVEL_MIGRATED)
+                        .remove(PREF_BLOB_UNPROVEN).apply();
+                android.util.Log.d("KemiBio",
+                        "旧钥匙解密成功，已补记建钥等级=迁移补记");
+            }
             char[] pw = toChars(plain);
             Arrays.fill(plain, (byte) 0);
             lastError = null;
@@ -495,11 +600,20 @@ public final class BiometricVault {
             // 与日常解锁同一套三态判定：查实不绑认证、或查不到
             // 且没记过建钥等级（来历不明），清密文+删钥后重建；
             // 查不到但记过等级的是现有绑认证路径建的，保留复用。
+            Boolean requiresAuth = keyRequiresAuth(look.key);
+            boolean hasLevel = prefs(ctx).contains(PREF_KEY_LEVEL);
             int action = BiometricKeyPolicy.decide(
                     prefs(ctx).contains(PREF_BLOB), look.state,
-                    keyRequiresAuth(look.key),
-                    prefs(ctx).contains(PREF_KEY_LEVEL));
+                    requiresAuth, hasLevel);
             if (action == BiometricKeyPolicy.KEEP) {
+                // B-4：接受复用来历未证旧钥匙写新密文（别误清
+                // 健康指纹），日志留痕，等下次解密补记等级
+                if (requiresAuth == null && !hasLevel) {
+                    android.util.Log.d("KemiBio",
+                            "复用来历未证的旧钥匙，等下次解密补记等级");
+                    prefs(ctx).edit()
+                            .putBoolean(PREF_BLOB_UNPROVEN, true).apply();
+                }
                 lastError = null;
                 return look.key;
             }
@@ -553,7 +667,8 @@ public final class BiometricVault {
                     deleteKey();
                     throw new Exception("建出的钥匙不绑认证，已作废");
                 }
-                if (!prefs(ctx).edit().putInt(PREF_KEY_LEVEL, level).commit()) {
+                if (!prefs(ctx).edit().putInt(PREF_KEY_LEVEL, level)
+                        .remove(PREF_BLOB_UNPROVEN).commit()) {
                     deleteKey();
                     throw new Exception("建钥等级没记上，已作废新钥匙");
                 }

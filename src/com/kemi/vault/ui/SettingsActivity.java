@@ -62,6 +62,8 @@ public class SettingsActivity extends BaseActivity {
 
     private String lastSettingsFp = "";
     private ScrollView settingsScroll;
+    /** 底栏入场淡入只在首次 buildUi 播，重建（拨开关等）不重播 */
+    private boolean navEntered = false;
     /** 指纹计算时顺带算好的体检副标题，buildUi 复用不重算 */
     private String cachedHealthSummary = "解锁后查看";
     private String settingsFingerprint() {
@@ -113,7 +115,9 @@ public class SettingsActivity extends BaseActivity {
         settingsScroll = scroll;
         LinearLayout root = Ui.column(this);
         int pad = Ui.dp(this, 18);
-        root.setPadding(pad, Ui.dp(this, 4), pad, Ui.dp(this, 32));
+        // 底留白给凹槽底栏（含＋钮凸出）让位，与主界面 C5 同口径
+        root.setPadding(pad, Ui.dp(this, 4), pad,
+                Ui.dp(this, NavGeometry.contentBottomPadDp(0)));
         scroll.addView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -166,46 +170,12 @@ public class SettingsActivity extends BaseActivity {
         root.addView(sectionTitle("安全"));
 
         LinearLayout sec = Ui.card(this);
-        // 全库密码体检（F3）：安全区首行，副标题实时汇总，只读不改库
-        // 复用指纹阶段算好的摘要（buildUi 入口必先算/传
-        // 指纹，缓存与当前库状态对应），不再主线程重算
-        String healthSub = cachedHealthSummary;
-        addChoiceRow(sec, "密码体检", healthSub,
-            v -> startActivity(new android.content.Intent(
-                    this, HealthActivity.class)));
-        addDivider(sec);
-        addChoiceRow(sec, "验证时机",
-            Prefs.reauthModeName(this, Prefs.getReauthMode(this)),
-            v -> showReauthDialog());
-        addDivider(sec);
-        addSwitchRow(sec, "复制后自动清空剪贴板",
-            Prefs.isClipboardClearEnabled(this),
-            (v, checked) -> {
-                if (checked) {
-                    Prefs.setClipboardClearEnabled(this, true);
-                    buildUi();
-                } else {
-                    // 星N7：关掉安全设置要再验主密码，取消回弹
-                    requireMasterPassword("关闭剪贴板自动清空", () -> {
-                        Prefs.setClipboardClearEnabled(this, false);
-                        buildUi();
-                    }, this::buildUi);
-                }
-            });
-        addDivider(sec);
-        boolean clipOn = Prefs.isClipboardClearEnabled(this);
-        addChoiceRow(sec, "剪贴板清空延时",
-            clipOn ? Prefs.getClipboardClearSeconds(this) + " 秒" : "已关闭自动清空",
-            clipOn ? v -> showClipboardDelayDialog()
-                   : v -> toast("先打开上面的自动清空，才能改延时"));
-
         // 指纹解锁。**不再用任何判定挡着**：
         // 之前用 canAuthenticate==SUCCESS 当门槛，这台机器上一路返回不成功，
         // 结果整行开关直接消失，连试都试不了。
         // 现在开关永远显示，能不能用等点了才知道 —— 那一步会有明确提示。
-        addDivider(sec);
         boolean bioOn = com.kemi.vault.crypto.BiometricVault.isEnabled(this);
-        addSwitchRow(sec, bioName(), bioOn, (v, checked) -> {
+        LinearLayout bioRow = addSwitchRow(sec, bioName(), bioOn, (v, checked) -> {
             if (checked) {
                 enableBiometric();
             } else if (com.kemi.vault.crypto.BiometricVault.disable(this)) {
@@ -241,6 +211,72 @@ public class SettingsActivity extends BaseActivity {
         bioNote.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 8));
         bioNote.setLineSpacing(0, 1.35f);
         sec.addView(bioNote);
+        // B-7/B-8：指纹行长按 3 秒出诊断弹层（钉死旧钥匙
+        // 误清推断）。开关本体是子 View、先消费自己的触摸，
+        // 行监听只收到标签区触摸，不拦截开关点按；行自身
+        // 返回 true 是为了能收到 ACTION_UP 计时（返回 false
+        // 后续事件不再投递到本行，长按判定无从做起）。
+        bioRow.setContentDescription(bioName() + "，长按 3 秒查看诊断");
+        bioRow.setOnTouchListener(new View.OnTouchListener() {
+            private long downAt;
+            private float downX;
+            private float downY;
+            @Override public boolean onTouch(View v,
+                    android.view.MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case android.view.MotionEvent.ACTION_DOWN:
+                        downAt = e.getEventTime();
+                        downX = e.getX();
+                        downY = e.getY();
+                        return true;
+                    case android.view.MotionEvent.ACTION_UP:
+                        long held = e.getEventTime() - downAt;
+                        float moveDp = (float) Math.hypot(
+                                e.getX() - downX, e.getY() - downY)
+                                / getResources().getDisplayMetrics().density;
+                        if (held >= 3000 && moveDp < 8f) {
+                            showBioDiagnose();
+                        }
+                        return true;
+                    default:
+                        return true;
+                }
+            }
+        });
+        addDivider(sec);
+        // 全库密码体检（F3）：安全区第二行（1.8.7 B-6 指纹提到首行），副标题实时汇总，只读不改库
+        // 复用指纹阶段算好的摘要（buildUi 入口必先算/传
+        // 指纹，缓存与当前库状态对应），不再主线程重算
+        String healthSub = cachedHealthSummary;
+        addChoiceRow(sec, "密码体检", healthSub,
+            v -> startActivity(new android.content.Intent(
+                    this, HealthActivity.class)));
+        addDivider(sec);
+        addChoiceRow(sec, "验证时机",
+            Prefs.reauthModeName(this, Prefs.getReauthMode(this)),
+            v -> showReauthDialog());
+        addDivider(sec);
+        addSwitchRow(sec, "复制后自动清空剪贴板",
+            Prefs.isClipboardClearEnabled(this),
+            (v, checked) -> {
+                if (checked) {
+                    Prefs.setClipboardClearEnabled(this, true);
+                    buildUi();
+                } else {
+                    // 星N7：关掉安全设置要再验主密码，取消回弹
+                    requireMasterPassword("关闭剪贴板自动清空", () -> {
+                        Prefs.setClipboardClearEnabled(this, false);
+                        buildUi();
+                    }, this::buildUi);
+                }
+            });
+        addDivider(sec);
+        boolean clipOn = Prefs.isClipboardClearEnabled(this);
+        addChoiceRow(sec, "剪贴板清空延时",
+            clipOn ? Prefs.getClipboardClearSeconds(this) + " 秒" : "已关闭自动清空",
+            clipOn ? v -> showClipboardDelayDialog()
+                   : v -> toast("先打开上面的自动清空，才能改延时"));
+
 
         // 修改主密码属于「安全」，不是「数据」——
         // 它是换钥匙，跟导出导入那种搬运数据的动作不是一回事
@@ -367,7 +403,39 @@ public class SettingsActivity extends BaseActivity {
         outer = Ui.pinnedTop(this, topWrap, scroll);
         outer.setBackground(com.kemi.vault.ui.Wallpaper.create(this,
                 com.kemi.vault.ui.Wallpaper.current(this)));
-        setContentView(outer);
+        // 凹槽双页底栏（1.8.7 C4 方案①：独立 Activity 共用
+        // 组件，点密码本 finish 回主界面，面团动画在目标页播）
+        android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
+        frame.addView(outer, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        NotchNavBar navBar = new NotchNavBar(this);
+        navBar.setListener(new NotchNavBar.Listener() {
+            @Override public void onSelect(int side) {
+                if (side == 0) {
+                    finish();
+                    overridePendingTransition(0, 0);
+                }
+            }
+            @Override public void onPlus() {
+                startActivity(new Intent(SettingsActivity.this,
+                        EditActivity.class));
+            }
+        });
+        final LinearLayout rootRef = root;
+        navBar.setInsetListener(insetDp -> rootRef.setPadding(
+                pad, Ui.dp(this, 4), pad,
+                Ui.dp(this, NavGeometry.contentBottomPadDp(insetDp))));
+        frame.addView(navBar, NotchNavBar.layoutParams(this));
+        setContentView(frame);
+        // 入场淡入只认首次进页且共享进度还没到设置侧；
+        // buildUi 重建时共享进度已在 1（或动画中途由新
+        // 实例从当前帧续播），不再整页误播 160ms（B1 顺带）
+        if (!navEntered && navBar.needsSyncTo(1)) {
+            Motion.fadeIn(outer, NavGeometry.REDUCED_FADE_MS);
+        }
+        navEntered = true;
+        navBar.syncTo(1);
         Ui.applySystemBarInsets(outer);
         Ui.useLightSystemBarIcons(this);
         if (savedY > 0) scroll.post(() -> scroll.scrollTo(0, savedY));
@@ -960,7 +1028,8 @@ public class SettingsActivity extends BaseActivity {
         void onChanged(View v, boolean checked);
     }
 
-    private void addSwitchRow(LinearLayout parent, String label, boolean checked, OnSwitch cb) {
+    /** B-6：返回行容器（指纹行要挂长按诊断）；其它调用点忽略返回值 */
+    private LinearLayout addSwitchRow(LinearLayout parent, String label, boolean checked, OnSwitch cb) {
         LinearLayout row = Ui.row(this);
         row.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 10));
         row.setMinimumHeight(Ui.dp(this, 48));
@@ -991,6 +1060,32 @@ public class SettingsActivity extends BaseActivity {
         // 星I6：只有开关本体可点（48dp+），整行可点误触率高
         row.addView(sw);
         parent.addView(row);
+        return row;
+    }
+
+    /** B-8 诊断弹层：文本可长按复制，半屏内滚 */
+    private void showBioDiagnose() {
+        String diag = com.kemi.vault.crypto.BiometricVault.diagnose(this);
+        TextView tv = Ui.text(this, diag, 13f, Ui.TEXT);
+        tv.setTextIsSelectable(true);
+        tv.setLineSpacing(0, 1.4f);
+        int pad = Ui.dp(this, 20);
+        tv.setPadding(pad, pad, pad, pad);
+        Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
+            .setTitle("指纹诊断")
+            .setView(Ui.dialogScroll(this, tv))
+            .setPositiveButton("复制", (d, w) -> {
+                android.content.ClipboardManager cm =
+                        (android.content.ClipboardManager)
+                        getSystemService(CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(android.content.ClipData
+                            .newPlainText("指纹诊断", diag));
+                }
+                toast("诊断已复制");
+            })
+            .setNegativeButton("关闭", null)
+            .create());
     }
 
     // ---- 自动锁定 ----

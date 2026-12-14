@@ -425,7 +425,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         pwRow.addView(passwordInput, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView eye = Ui.text(this, "显示", 14f, Ui.TEXT_ON_BG);
+        TextView eye = Ui.text(this, "阴", 14f, Ui.TEXT_ON_BG);
         eye.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL, Ui.GLASS_LINE_DARK, 1, this));
         eye.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); eye.setMinHeight(Ui.dp(this,48)); eye.setMinWidth(Ui.dp(this,56)); eye.setGravity(Gravity.CENTER); Ui.asButton(eye, "显示密码");
         Ui.pressable(eye);
@@ -437,7 +437,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                 | (passwordVisible
                     ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
                     : InputType.TYPE_TEXT_VARIATION_PASSWORD));
-            eye.setText(passwordVisible ? "隐藏" : "显示");
+            eye.setText(passwordVisible ? "阳" : "阴");
             eye.setContentDescription(passwordVisible ? "隐藏密码" : "显示密码");
             passwordInput.setSelection(passwordInput.getText().length());
         });
@@ -490,7 +490,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                 | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         totpRow.addView(totpInput, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView totpEye = Ui.text(this, "显示", 14f, Ui.TEXT_ON_BG);
+        TextView totpEye = Ui.text(this, "阴", 14f, Ui.TEXT_ON_BG);
         totpEye.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL, Ui.GLASS_LINE_DARK, 1, this));
         totpEye.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
         totpEye.setMinHeight(Ui.dp(this, 48));
@@ -505,7 +505,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                 | (totpVisible[0]
                     ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
                     : InputType.TYPE_TEXT_VARIATION_PASSWORD));
-            totpEye.setText(totpVisible[0] ? "隐藏" : "显示");
+            totpEye.setText(totpVisible[0] ? "阳" : "阴");
             totpEye.setContentDescription(totpVisible[0]
                     ? "隐藏动态验证码密钥" : "显示动态验证码密钥");
             totpInput.setSelection(totpInput.getText().length());

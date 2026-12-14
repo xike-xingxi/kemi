@@ -18,8 +18,11 @@ package com.kemi.vault.crypto;
  *     本机记过建钥等级（keyLevel，现有代码建的四级全是绑认证
  *     的）说明这把钥匙出自绑认证的建钥路径，查不到只是查询
  *     能力缺失，保留，免得这类机器指纹被反复清掉用不了；
- *     没记过等级的来历不明（可能是降级兜底年代留下的），
- *     按不可信处理，作废重建。fail-closed 只落在来历不明上。
+ *     没记过等级的来历不明（1.8.7 B-1 宽容迁移：1.7.4 建的
+ *     钥匙本来就没有等级记录，旧口径把健康指纹误清、自动弹
+ *     消失）：暂留（KEEP），由 BiometricVault 打「来历未证」
+ *     标记，等一次成功解密证明后补记迁移等级。查实不绑认证
+ *     （false）仍一律作废，fail-closed 只落在查实上。
  *   - 密钥没了但托管密文还在：密文永远解不开，清掉，免得
  *     解锁页每次自动弹一个注定失败的指纹框。
  */
@@ -79,7 +82,10 @@ public final class BiometricKeyPolicy {
         if (requiresAuth != null) {
             return requiresAuth ? KEEP : PURGE_KEY_AND_BLOB;
         }
-        return hasRecordedLevel ? KEEP : PURGE_KEY_AND_BLOB;
+        // B-1：requiresAuth==null（查不到）无论记没记过等级都暂留；
+        // 没记过等级的属宽容分支，调用方打 blobUnproven 标记，
+        // 成功解密后补记 KEY_LEVEL_MIGRATED（见 BiometricVault）。
+        return KEEP;
     }
 
     /** 清理动作接缝（失败注入单测用，不引 Robolectric） */

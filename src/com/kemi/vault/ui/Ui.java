@@ -100,6 +100,8 @@ public final class Ui {
     // R_DIALOG 与 res/drawable/dialog_bg.xml 的 28dp 必须同步
     // （xml 引不了 Java 常量，改一处改两处）。
     public static final float R_CARD = 26f;
+    /** 条目行圆角（1.8.7 C3-2，行高收到 ~64dp 后不用 R_CARD） */
+    public static final float R_ROW = 18f;
     public static final float R_BAR = 30f;
     public static final float R_DIALOG = 28f;
     public static final float R_UNDO = 20f;
@@ -479,6 +481,135 @@ public final class Ui {
     /** 列表行卡：圆角统一 26（星语 V7 收敛 token：卡 26/栏 30） */
     public static Drawable cardStardust(Context c) {
         return bubble(R_CARD, c);
+    }
+
+    /** 条目行卡（1.8.7 C3-2）：R_ROW=18 浅玻璃 */
+    public static Drawable cardRow(Context c) {
+        return bubble(R_ROW, c);
+    }
+
+    /**
+     * 顶栏 ⋯ 圆钮（1.8.7 C1-2/C1-5）：视觉 42dp、触控 48dp，
+     * 回收站有货时右上标 8dp 红点。深玻璃圆底+白描边，
+     * 三点自绘（字形 ⋯ 在各 ROM 位置不一）。
+     */
+    public static final class OverflowButton extends View {
+        private int dotCount = 0;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        public OverflowButton(Context c) {
+            super(c);
+            setMinimumWidth(dp(c, 48));
+            setMinimumHeight(dp(c, 48));
+        }
+
+        public void setDotCount(int n) {
+            if (dotCount != n) {
+                dotCount = n;
+                invalidate();
+            }
+        }
+
+        public int getDotCount() {
+            return dotCount;
+        }
+
+        @Override
+        protected void onMeasure(int wSpec, int hSpec) {
+            int s = dp(getContext(), 48);
+            setMeasuredDimension(
+                    MeasureSpec.getMode(wSpec) == MeasureSpec.EXACTLY
+                            ? MeasureSpec.getSize(wSpec) : s,
+                    MeasureSpec.getMode(hSpec) == MeasureSpec.EXACTLY
+                            ? MeasureSpec.getSize(hSpec) : s);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            Context c = getContext();
+            float cx = getWidth() / 2f;
+            float cy = getHeight() / 2f;
+            float r = dp(c, 21);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0x2EFFFFFF);
+            canvas.drawCircle(cx, cy, r, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(c, 1));
+            paint.setColor(0x47FFFFFF);
+            canvas.drawCircle(cx, cy, r - dp(c, 0.5f), paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xFFFFFFFF);
+            float dotR = dp(c, 2.2f);
+            float gap = dp(c, 7);
+            canvas.drawCircle(cx - gap, cy, dotR, paint);
+            canvas.drawCircle(cx, cy, dotR, paint);
+            canvas.drawCircle(cx + gap, cy, dotR, paint);
+            if (dotCount > 0) {
+                paint.setColor(0xFFE5484D);
+                canvas.drawCircle(cx + r * 0.72f, cy - r * 0.72f,
+                        dp(c, 4), paint);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(dp(c, 1.5f));
+                paint.setColor(0xFFFFFFFF);
+                canvas.drawCircle(cx + r * 0.72f, cy - r * 0.72f,
+                        dp(c, 4), paint);
+            }
+        }
+    }
+
+    /**
+     * 排序圆图标钮（1.8.7 C2-1）：视觉 40dp、触控 48dp，
+     * 上下箭头自绘（⇅ 字形各 ROM 不一），深玻璃圆底。
+     */
+    public static final class SortButton extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        public SortButton(Context c) {
+            super(c);
+            setMinimumWidth(dp(c, 48));
+            setMinimumHeight(dp(c, 48));
+        }
+
+        @Override
+        protected void onMeasure(int wSpec, int hSpec) {
+            int s = dp(getContext(), 48);
+            setMeasuredDimension(
+                    MeasureSpec.getMode(wSpec) == MeasureSpec.EXACTLY
+                            ? MeasureSpec.getSize(wSpec) : s,
+                    MeasureSpec.getMode(hSpec) == MeasureSpec.EXACTLY
+                            ? MeasureSpec.getSize(hSpec) : s);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            Context c = getContext();
+            float cx = getWidth() / 2f;
+            float cy = getHeight() / 2f;
+            float r = dp(c, 20);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(CHIP_GLASS);
+            canvas.drawCircle(cx, cy, r, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(c, 1));
+            paint.setColor(0x47FFFFFF);
+            canvas.drawCircle(cx, cy, r - dp(c, 0.5f), paint);
+            paint.setColor(0xFFFFFFFF);
+            paint.setStrokeWidth(dp(c, 1.8f));
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            float dx = dp(c, 4.5f);
+            float dy = dp(c, 7);
+            float ah = dp(c, 3.5f);
+            // 左箭头向上、右箭头向下
+            canvas.drawLine(cx - dx, cy + dy, cx - dx, cy - dy, paint);
+            canvas.drawLine(cx - dx - ah, cy - dy + ah, cx - dx, cy - dy, paint);
+            canvas.drawLine(cx - dx + ah, cy - dy + ah, cx - dx, cy - dy, paint);
+            canvas.drawLine(cx + dx, cy - dy, cx + dx, cy + dy, paint);
+            canvas.drawLine(cx + dx - ah, cy + dy - ah, cx + dx, cy + dy, paint);
+            canvas.drawLine(cx + dx + ah, cy + dy - ah, cx + dx, cy + dy, paint);
+        }
     }
 
     /** 深玻璃面（顶栏档 48%→40%，压暗 B 后调回） */
@@ -919,7 +1050,7 @@ public final class Ui {
     }
 
     /**
-     * 密码输入框 + 右边的「显示/隐藏」按钮。
+     * 密码输入框 + 右边的「阴 / 阳」按钮（阴＝藏、阳＝露）。
      *
      * 这里记录一个**踩得很深的坑**，别再走回去：
      *
@@ -961,7 +1092,7 @@ public final class Ui {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         final TextView eye = new TextView(c);
-        eye.setText("显示");
+        eye.setText("阴");
         eye.setTextSize(13f);
         eye.setTextColor(accent(c));
         eye.setGravity(Gravity.CENTER);
@@ -987,7 +1118,7 @@ public final class Ui {
             public void onClick(View v) {
                 hidden[0] = !hidden[0];
                 applyPasswordType(e, hidden[0]);
-                eye.setText(hidden[0] ? "显示" : "隐藏");
+                eye.setText(hidden[0] ? "阴" : "阳");
                 eye.setContentDescription(hidden[0] ? "显示密码" : "隐藏密码");
                 eye.announceForAccessibility(hidden[0] ? "密码已隐藏" : "密码已显示");
                 // 换 inputType 会把光标挪到开头，挪回末尾
