@@ -240,15 +240,15 @@ public class UnlockActivity extends BaseActivity {
         // 撑满一屏成「手机框套手机框」。染色直接作 headBox
         // 背景、描边透明，高度由内容决定。
         LinearLayout headBox = Ui.column(this);
-        headBox.setBackground(new GlassDrawable(this,
-                Ui.UNLOCK_HEAD_TOP, Ui.UNLOCK_HEAD_BOTTOM,
-                0x00000000, Ui.R_CARD));
+        // 1.9.1：去掉头卡深玻璃染色（星稀真机：顶部深色还在）。
+        // 头像/标题直接落在壁纸上，标题改用深色字（1.7.4 同款）。
+        headBox.setBackground(null);
         headBox.setGravity(Gravity.CENTER_HORIZONTAL);
         int hp = Ui.dp(this, 20);
         headBox.setPadding(hp, hp, hp, hp);
         headBox.addView(avatar, iconLp);
 
-        TextView title = Ui.labelOnBg(this, "可密", Ui.T_DISPLAY);
+        TextView title = Ui.text(this, "可密", Ui.T_DISPLAY, Ui.TEXT);
         title.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -258,7 +258,7 @@ public class UnlockActivity extends BaseActivity {
 
         TextView subtitle = Ui.text(this,
                 isCreating ? "第一次使用，先给你的保险库设一个主密码" : "输入主密码解锁",
-                Ui.T_BODY, Ui.TEXT_ON_BG_DIM);
+                Ui.T_BODY, 0xCC1A1626);
         subtitle.setTypeface(subtitle.getTypeface(), android.graphics.Typeface.BOLD);
         subtitle.setGravity(Gravity.CENTER);
         subtitle.setLineSpacing(0, 1.3f);
@@ -441,14 +441,17 @@ public class UnlockActivity extends BaseActivity {
                 && com.kemi.vault.crypto.BiometricPromptHelper.isAvailable()
                 && com.kemi.vault.crypto.BiometricVault.isSupported(this)
                 && com.kemi.vault.crypto.BiometricVault.isEnabled(this)) {
-            fingerprintButton = Ui.text(this, bioLabel(), Ui.T_BUTTON,
+            // 1.9.1：改回 1.7.4 那种「解锁按钮下方一行无背景文字」，
+            // 不做按钮（星稀：指纹和密码还是之前的方式，文字唤起）。
+            fingerprintButton = Ui.text(this, bioLabel(), 15f,
                     com.kemi.vault.ui.Ui.TEXT_ON_BG);
             fingerprintButton.setGravity(Gravity.CENTER);
-            fingerprintButton.setBackground(new GlassDrawable(this,
-                    Ui.BTN_GLASS_TOP, Ui.BTN_GLASS_BOTTOM, Ui.GLASS_LINE_DARK, Ui.R_BTN));
             fingerprintButton.setTypeface(fingerprintButton.getTypeface(),
                     android.graphics.Typeface.BOLD);
-            fingerprintButton.setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 14)); fingerprintButton.setMinHeight(Ui.dp(this,54)); Ui.asButton(fingerprintButton, bioLabel());
+            fingerprintButton.setBackground(null);
+            fingerprintButton.setPadding(0, Ui.dp(this, 22), 0, Ui.dp(this, 6));
+            fingerprintButton.setMinHeight(Ui.dp(this, 48));
+            Ui.asButton(fingerprintButton, bioLabel());
             Ui.pressable(fingerprintButton);
             fingerprintButton.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -456,11 +459,7 @@ public class UnlockActivity extends BaseActivity {
                     startFingerprintUnlock();
                 }
             });
-            LinearLayout.LayoutParams fpLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
-            fpLp.topMargin = Ui.dp(this, 12);
-            root.addView(fingerprintButton, fpLp);
+            root.addView(fingerprintButton);
         }
 
         setContentView(scroll);
@@ -501,9 +500,8 @@ public class UnlockActivity extends BaseActivity {
         eye.setTextSize(13f);
         eye.setTextColor(0xE6FFFFFF);
         eye.setGravity(Gravity.CENTER);
-        eye.setBackground(Ui.roundRectStroke(0x26FFFFFF, Ui.R_SMALL,
-                0x40FFFFFF, 1, this));
-        eye.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6));
+        eye.setBackground(null);
+        eye.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
         eye.setMinHeight(Ui.dp(this, 48));
         eye.setMinWidth(Ui.dp(this, 56));
         Ui.asButton(eye, "显示密码");

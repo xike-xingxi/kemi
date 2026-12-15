@@ -131,9 +131,8 @@ public class SettingsActivity extends BaseActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // 顶栏：固定在滚动区外面
-        LinearLayout back = Ui.backButton(this);
-        back.setOnClickListener(v -> finish());
-        View topWrap = Ui.topBar(this, back, "设置", null);
+        // 1.9.1：设置是底部导航的独立 tab，顶栏不再放左上返回。
+        View topWrap = Ui.topBar(this, null, "设置", null);
         topWrap.setPadding(pad, Ui.dp(this, 16), pad, Ui.dp(this, 8));
 
         root.addView(Ui.spacer(this, 6));

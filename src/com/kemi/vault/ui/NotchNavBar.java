@@ -570,12 +570,8 @@ public final class NotchNavBar extends FrameLayout {
             canvas.translate(0, top);
             canvas.clipPath(barPath);
 
-            // 染色：白 22%（顶）→白 10%（底）竖向渐变（C4-5）
-            paint.setStyle(Paint.Style.FILL);
-            paint.setShader(new LinearGradient(0, 0, 0, barH,
-                    0x38FFFFFF, 0x1AFFFFFF, Shader.TileMode.CLAMP));
-            canvas.drawRect(0, 0, getWidth(), barH, paint);
-            paint.setShader(null);
+            // 1.9.1：去掉整条底座的白色渐变填充（星稀：导航栏下面像有
+            // 一条条形遮片），只留选中面团 + 图标文字。
 
             // 选中面团：静止用定稿弧段，中间帧用采样形变。
             // 填充主色玻璃渐变（五套壁纸合成白字对比度
@@ -604,16 +600,7 @@ public final class NotchNavBar extends FrameLayout {
 
             canvas.restoreToCount(save);
 
-            // 底座描边：白 56% 1dp 沿整条凹槽路径（Cap.BUTT）
-            save = canvas.save();
-            canvas.translate(0, top);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeCap(Paint.Cap.BUTT);
-            paint.setStrokeJoin(Paint.Join.ROUND);
-            paint.setStrokeWidth(density);
-            paint.setColor(0x8FFFFFFF);
-            canvas.drawPath(barPath, paint);
-            canvas.restoreToCount(save);
+            // 1.9.1：底座描边一并去掉（同一条「条形」观感）
 
             if (pressedSide >= 0) {
                 float pcx = NavGeometry.readableCenter(wDp, pressedSide)

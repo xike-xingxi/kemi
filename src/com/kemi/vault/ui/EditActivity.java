@@ -257,12 +257,8 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
         // ---- 顶栏 ----
         LinearLayout top = Ui.row(this);
-        TextView cancel = Ui.text(this, "取消", Ui.T_BUTTON, Ui.TEXT_ON_BG_DIM);
-        cancel.setPadding(0, Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14));
-        cancel.setMinHeight(Ui.dp(this, 48)); cancel.setMinWidth(Ui.dp(this, 48));
-        cancel.setGravity(Gravity.CENTER_VERTICAL);
-        Ui.asButton(cancel, "取消编辑");
-        Ui.pressable(cancel);
+        // 1.9.1：左上角「取消」改成设置页那种返回样式（图标 + 返回）
+        LinearLayout cancel = Ui.backButton(this);
         cancel.setOnClickListener(v -> onCancel());
         top.addView(cancel);
 

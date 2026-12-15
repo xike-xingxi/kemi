@@ -109,7 +109,8 @@ public final class Wallpaper {
      * Drawable 每次 draw 都能拿到当时的 bounds。
      */
     public static Drawable create(final Context c, final int kind) {
-        return create(c, kind, true);
+        // 1.9.1：默认不铺顶部 42% 黑色 scrim（星稀：顶部深色还在）。
+        return create(c, kind, false);
     }
 
     /**
