@@ -160,7 +160,7 @@ public class SettingsActivity extends BaseActivity {
                     ? "这个系统版本查不到当前选的是哪个自动填充服务，点上面去系统设置里确认选的是「可密」。"
                     : "点上面的开关，在系统列表里选「可密」并授权，之后登录别的 APP 就能一键填账号密码。"),
             Ui.T_LABEL, enabled ? Ui.TEXT_DIM : Ui.WARN);
-        afHint.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 8));
+        afHint.setPadding(Ui.dp(this, 15), Ui.dp(this, 6), 0, Ui.dp(this, 8));
         afHint.setLineSpacing(0, 1.35f);
         af.addView(afHint);
 
@@ -219,7 +219,7 @@ public class SettingsActivity extends BaseActivity {
         TextView bioNote = Ui.text(this,
             "开启后也可以用锁屏密码解锁。主密码别忘：换指纹录入后指纹会失效，那时只能输主密码。",
             Ui.T_LABEL, Ui.TEXT_DIM);
-        bioNote.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 8));
+        bioNote.setPadding(Ui.dp(this, 15), Ui.dp(this, 6), 0, Ui.dp(this, 8));
         bioNote.setLineSpacing(0, 1.35f);
         sec.addView(bioNote);
         // B-7/B-8：指纹行长按 3 秒出诊断弹层（钉死旧钥匙
@@ -326,7 +326,7 @@ public class SettingsActivity extends BaseActivity {
             + "不会复活（删除记录保留 365 天，覆盖导入也保留本机删除记录）。"
             + "分类会随加密备份一起走，换手机不丢。",
             Ui.T_LABEL, Ui.TEXT_DIM);
-        dataHint.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 8));
+        dataHint.setPadding(Ui.dp(this, 15), Ui.dp(this, 6), 0, Ui.dp(this, 8));
         dataHint.setLineSpacing(0, 1.35f);
         data.addView(dataHint);
         root.addView(data);
@@ -396,7 +396,7 @@ public class SettingsActivity extends BaseActivity {
             + "库文件里除了盐和迭代次数，其余全是密文。\n"
             + "主密码本身不落盘；开启指纹后，它以系统 Keystore 加密的密文托管在本机。",
             Ui.T_LABEL, Ui.TEXT_DIM);
-        cryptoInfo.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 6));
+        cryptoInfo.setPadding(Ui.dp(this, 15), Ui.dp(this, 10), 0, Ui.dp(this, 6));
         cryptoInfo.setLineSpacing(0, 1.35f);
         about.addView(cryptoInfo);
 
@@ -557,12 +557,10 @@ public class SettingsActivity extends BaseActivity {
     }
 
     private TextView sectionTitle(String s) {
-        // 分区标题进深玻璃 pill，白字不再裸压亮光晕
+        // 1.9.2：大项改名不加胶囊，裸白字+投影压壁纸，
+        // 与下方卡片里的圆点小项拉开主次
         TextView t = Ui.labelOnBg(this, s, Ui.T_LABEL);
-        t.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL,
-                Ui.GLASS_LINE_DARK, 1, this));
-        t.setPadding(Ui.dp(this, 12), Ui.dp(this, 6),
-                Ui.dp(this, 12), Ui.dp(this, 6));
+        t.setPadding(Ui.dp(this, 4), 0, 0, 0);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -570,6 +568,14 @@ public class SettingsActivity extends BaseActivity {
         lp.bottomMargin = Ui.dp(this, 8);
         t.setLayoutParams(lp);
         return t;
+    }
+
+    /** 小项左侧圆点：缩进内容，拉开与小项文字的主次 */
+    private View itemDot() {
+        View dot = Ui.dot(this, Ui.accent(this), 5);
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) dot.getLayoutParams();
+        lp.setMarginEnd(Ui.dp(this, 10));
+        return dot;
     }
 
     private void addDivider(LinearLayout parent) {
@@ -1046,6 +1052,7 @@ public class SettingsActivity extends BaseActivity {
         LinearLayout row = Ui.row(this);
         row.setPadding(0, Ui.dp(this, 13), 0, Ui.dp(this, 13));
         row.setMinimumHeight(Ui.dp(this, 48));
+        row.addView(itemDot());
 
         TextView l = Ui.text(this, label, Ui.T_BODY, Ui.TEXT);
         l.setMaxLines(2);
@@ -1078,6 +1085,7 @@ public class SettingsActivity extends BaseActivity {
         LinearLayout row = Ui.row(this);
         row.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 10));
         row.setMinimumHeight(Ui.dp(this, 48));
+        row.addView(itemDot());
         TextView switchLabel = Ui.text(this, label, Ui.T_BODY, Ui.TEXT);
         row.addView(switchLabel, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
