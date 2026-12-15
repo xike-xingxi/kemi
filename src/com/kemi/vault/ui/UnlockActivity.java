@@ -72,7 +72,7 @@ public class UnlockActivity extends BaseActivity {
         com.kemi.vault.util.ClipboardUtil.clearExpiredIfOurs(this);
         // 背景可能在设置里改过，回来重铺一次
         if (scroll != null) {
-            com.kemi.vault.ui.Wallpaper.applyCurrent(scroll, this);
+            com.kemi.vault.ui.Wallpaper.applyCurrent(scroll, this, false);
         }
         App.get().requireReauthIfNeeded();   // 本页就是解锁页，不用跳
         // 如果回来时库被自动锁了，刷新成解锁状态
@@ -96,18 +96,40 @@ public class UnlockActivity extends BaseActivity {
      * 回来时靠 onWindowFocusChanged 再 arm 一次。
      */
     private void armAutoPrompt() {
+        boolean supported = com.kemi.vault.crypto.BiometricVault.isSupported(this);
+        boolean blob = com.kemi.vault.crypto.BiometricVault.isEnabled(this);
+        android.util.Log.d("KemiBio", "armAutoPrompt 进入 isCreating=" + isCreating
+                + " supported=" + supported + " blob=" + blob);
         if (autoPrompted || promptInFlight) {
             android.util.Log.d("KemiBio", "自动弹守卫拦下 autoPrompted="
                     + autoPrompted + " promptInFlight=" + promptInFlight);
             return;
         }
-        if (isCreating) return;
-        if (scroll == null) return;
+        if (isCreating) {
+            android.util.Log.d("KemiBio", "自动弹跳过：建库模式无指纹");
+            return;
+        }
+        if (scroll == null) {
+            android.util.Log.d("KemiBio", "自动弹跳过：页面未就绪");
+            return;
+        }
         // API 24–27 无 BiometricPrompt：自动弹/按钮条件
         // 并入 isAvailable，不再只看硬件支持就弹注定失败的框
-        if (!com.kemi.vault.crypto.BiometricPromptHelper.isAvailable()) return;
-        if (!com.kemi.vault.crypto.BiometricVault.isSupported(this)) return;
-        if (!com.kemi.vault.crypto.BiometricVault.isEnabled(this)) return;
+        if (!com.kemi.vault.crypto.BiometricPromptHelper.isAvailable()) {
+            android.util.Log.d("KemiBio", "自动弹跳过：BiometricPrompt 不可用（API < 28）");
+            return;
+        }
+        if (!supported) {
+            android.util.Log.d("KemiBio", "自动弹跳过：设备无生物识别硬件/服务不可用");
+            return;
+        }
+        if (!blob) {
+            android.util.Log.d("KemiBio",
+                    "自动弹跳过：未开启生物识别，托管密文不存在（blobExists=false）");
+            android.util.Log.w("KemiBio",
+                    "托管密文已不存在（可能被旧版本清理），需到设置里重新开启");
+            return;
+        }
 
         autoPrompted = true;
         autoPromptRetries = 0;
@@ -182,7 +204,7 @@ public class UnlockActivity extends BaseActivity {
 
     private void buildUi() {
         this.scroll = new ScrollView(this);
-        scroll.setBackground(com.kemi.vault.ui.Wallpaper.create(this, com.kemi.vault.ui.Wallpaper.current(this)));
+        scroll.setBackground(com.kemi.vault.ui.Wallpaper.create(this, com.kemi.vault.ui.Wallpaper.current(this), false));
         scroll.setFillViewport(true);
 
         LinearLayout root = Ui.column(this);
@@ -219,7 +241,7 @@ public class UnlockActivity extends BaseActivity {
         // 背景、描边透明，高度由内容决定。
         LinearLayout headBox = Ui.column(this);
         headBox.setBackground(new GlassDrawable(this,
-                Ui.TOP_GLASS_TOP, Ui.TOP_GLASS_BOTTOM,
+                Ui.UNLOCK_HEAD_TOP, Ui.UNLOCK_HEAD_BOTTOM,
                 0x00000000, Ui.R_CARD));
         headBox.setGravity(Gravity.CENTER_HORIZONTAL);
         int hp = Ui.dp(this, 20);
@@ -249,33 +271,49 @@ public class UnlockActivity extends BaseActivity {
 
         root.addView(Ui.spacer(this, 24));
 
-        // 主密码输入
-        LinearLayout card = Ui.card(this);
+        // 主密码输入（1.9.0 方案 A：去掉外层浅卡与标签，只留一层
+        // 64/58 深玻璃输入行，52dp/R16；建库态两行直接竖排间距 12dp）
+        LinearLayout card = Ui.column(this);
         pwCard = card;
         card.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        card.addView(Ui.labelInCard(this, "主密码"));
         EditText[] pwOut = new EditText[1];
-        card.addView(Ui.passwordRow(this, "输入主密码", pwOut));
+        card.addView(darkPasswordRow("输入主密码", pwOut));
         pwInput = pwOut[0];
 
         if (isCreating) {
-            card.addView(Ui.labelInCard(this, "再输一次"));
             EditText[] cfOut = new EditText[1];
-            card.addView(Ui.passwordRow(this, "重复输入，确认没打错", cfOut));
+            LinearLayout second = darkPasswordRow("重复输入，确认没打错", cfOut);
+            LinearLayout.LayoutParams cfLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            cfLp.topMargin = Ui.dp(this, 12);
+            card.addView(second, cfLp);
             pwConfirm = cfOut[0];
+
+            // 建库态的文字是配浅卡用的深色，卡一去就压不住彩底：
+            // 警告/强弱统一换 ON_BG 亮版，并整块进一个 58/52 衬底
+            LinearLayout hintBlock = Ui.column(this);
+            hintBlock.setBackground(new GlassDrawable(this,
+                    Ui.UNLOCK_HEAD_TOP, Ui.UNLOCK_HEAD_BOTTOM, 0x00000000, Ui.R_BTN));
+            int hpIn = Ui.dp(this, 12);
+            hintBlock.setPadding(hpIn, Ui.dp(this, 8), hpIn, Ui.dp(this, 8));
+            LinearLayout.LayoutParams hbLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            hbLp.topMargin = Ui.dp(this, 12);
 
             TextView hint = Ui.text(this,
                 "这个密码是唯一的钥匙。忘了就真的打不开库里的东西，谁也帮不了——包括我。",
-                Ui.T_LABEL, Ui.WARN);
-            hint.setPadding(0, Ui.dp(this, 12), 0, 0);
-            hint.setLineSpacing(0, 1.25f);
-            card.addView(hint);
+                Ui.T_LABEL, Ui.WARN_ON_BG);
+            hint.setLineSpacing(0, 1.35f);
+            hintBlock.addView(hint);
 
-            strengthView = Ui.text(this, "", Ui.T_LABEL, Ui.TEXT_DIM);
+            strengthView = Ui.text(this, "", Ui.T_LABEL, Ui.TEXT_ON_BG_DIM);
             strengthView.setPadding(0, Ui.dp(this, 8), 0, 0);
-            card.addView(strengthView);
+            hintBlock.addView(strengthView);
+            card.addView(hintBlock, hbLp);
             android.text.TextWatcher confirmWatcher = new android.text.TextWatcher() {
                 @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
                 @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
@@ -284,7 +322,7 @@ public class UnlockActivity extends BaseActivity {
                     String a2 = pwConfirm == null ? "" : pwConfirm.getText().toString();
                     if (!a2.isEmpty()) {
                         strengthView.setText(a1.equals(a2) ? "两次输入一致 ✓" : "两次输入不一样，再对一下");
-                        strengthView.setTextColor(a1.equals(a2) ? Ui.OK : Ui.DANGER);
+                        strengthView.setTextColor(a1.equals(a2) ? Ui.OK_ON_BG : Ui.DANGER_ON_BG);
                     } else updateStrength(a1);
                 }
                 @Override public void afterTextChanged(android.text.Editable s) {}
@@ -370,6 +408,32 @@ public class UnlockActivity extends BaseActivity {
         root.addView(actionButton, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        // 1.9.0 ②：指纹托管密文不存在时，在解锁按钮下方 12dp 给一行提示。
+        // purge 时 clearBlob 把 blob/keyLevel 全删了，所以不许写死「已重置」；
+        // 靠 added 的 hadBio 标记分流（用户主动关会清 hadBio）。
+        boolean bioSupported = !isCreating
+                && com.kemi.vault.crypto.BiometricPromptHelper.isAvailable()
+                && com.kemi.vault.crypto.BiometricVault.isSupported(this);
+        if (bioSupported && !com.kemi.vault.crypto.BiometricVault.isEnabled(this)) {
+            boolean had = com.kemi.vault.crypto.BiometricVault.hadBio(this);
+            TextView bioHint = Ui.text(this,
+                (had ? "指纹解锁已重置" : "指纹解锁当前是关闭的")
+                + "\n先输主密码进来，再到「设置 · 安全」里"
+                + (had ? "重新开启" : "开启"),
+                12f, Ui.TEXT_ON_BG_DIM);
+            bioHint.setGravity(Gravity.CENTER);
+            bioHint.setLineSpacing(0, 1.35f);
+            bioHint.setBackground(new GlassDrawable(this,
+                    Ui.UNLOCK_HEAD_TOP, Ui.UNLOCK_HEAD_BOTTOM, 0x26FFFFFF, 12f));
+            int hpH = Ui.dp(this, 12), hpV = Ui.dp(this, 8);
+            bioHint.setPadding(hpH, hpV, hpH, hpV);
+            LinearLayout.LayoutParams bhLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            bhLp.topMargin = Ui.dp(this, 12);
+            root.addView(bioHint, bhLp);
+        }
+
         // ---- 指纹解锁入口 ----
         // 只在「已有库 + 设备支持 + 用户开启过」时才出现。
         // 创建库的时候当然没有，所以 isCreating 时一律不显示。
@@ -406,6 +470,67 @@ public class UnlockActivity extends BaseActivity {
         Ui.useLightSystemBarIcons(this);
     }
 
+    /** 解锁页专用的单层深玻璃输入行（1.9.0 方案 A），不外套浅卡 */
+    private LinearLayout darkPasswordRow(String hint, EditText[] out) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(new GlassDrawable(this,
+                Ui.UNLOCK_INPUT_TOP, Ui.UNLOCK_INPUT_BOTTOM,
+                Ui.GLASS_LINE_DARK, Ui.R_BTN));
+        row.setMinimumHeight(Ui.dp(this, 52));
+        row.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 8), 0);
+
+        final EditText e = new EditText(this);
+        e.setHint(hint);
+        e.setHintTextColor(0xB8FFFFFF);
+        e.setTextColor(0xFFFFFFFF);
+        e.setTextSize(15f);
+        e.setSingleLine(true);
+        e.setBackground(null);
+        e.setPadding(0, Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10));
+        e.setSaveEnabled(false);
+        Ui.disableAutofill(e);
+        e.setHighlightColor(0x33FFFFFF);
+        e.setPrivateImeOptions("nm");
+        row.addView(e, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final TextView eye = new TextView(this);
+        eye.setText("阴");
+        eye.setTextSize(13f);
+        eye.setTextColor(0xE6FFFFFF);
+        eye.setGravity(Gravity.CENTER);
+        eye.setBackground(Ui.roundRectStroke(0x26FFFFFF, Ui.R_SMALL,
+                0x40FFFFFF, 1, this));
+        eye.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6));
+        eye.setMinHeight(Ui.dp(this, 48));
+        eye.setMinWidth(Ui.dp(this, 56));
+        Ui.asButton(eye, "显示密码");
+        row.addView(eye);
+
+        final boolean[] hidden = {true};
+        setPwType(e, true);
+        eye.setOnClickListener(v -> {
+            hidden[0] = !hidden[0];
+            setPwType(e, hidden[0]);
+            eye.setText(hidden[0] ? "阴" : "阳");
+            eye.setContentDescription(hidden[0] ? "显示密码" : "隐藏密码");
+            eye.announceForAccessibility(hidden[0] ? "密码已隐藏" : "密码已显示");
+            android.text.Editable t = e.getText();
+            if (t instanceof android.text.Spannable) e.setSelection(t.length());
+        });
+        if (out != null && out.length > 0) out[0] = e;
+        return row;
+    }
+
+    private static void setPwType(EditText e, boolean hiddenPw) {
+        int base = android.text.InputType.TYPE_CLASS_TEXT;
+        e.setInputType(hiddenPw
+                ? base | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                : base | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+    }
+
     /**
      * 按钮文案按设备实际情况说。
      *
@@ -435,10 +560,10 @@ public class UnlockActivity extends BaseActivity {
         int score = com.kemi.vault.crypto.PasswordGenerator.strength(pw);
         String label;
         int color;
-        if (score < 30) { label = "弱"; color = Ui.DANGER; }
-        else if (score < 60) { label = "一般"; color = Ui.WARN; }
-        else if (score < 80) { label = "够用"; color = Ui.LINK; }
-        else { label = "强"; color = Ui.OK; }
+        if (score < 30) { label = "弱"; color = Ui.DANGER_ON_BG; }
+        else if (score < 60) { label = "一般"; color = Ui.WARN_ON_BG; }
+        else if (score < 80) { label = "够用"; color = Ui.INFO_ON_BG; }
+        else { label = "强"; color = Ui.OK_ON_BG; }
         strengthView.setText("强度：" + label + "  " + score + "/100");
         strengthView.setTextColor(color);
     }

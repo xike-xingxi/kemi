@@ -109,6 +109,16 @@ public final class Wallpaper {
      * Drawable 每次 draw 都能拿到当时的 bounds。
      */
     public static Drawable create(final Context c, final int kind) {
+        return create(c, kind, true);
+    }
+
+    /**
+     * withTopScrim=false 时不铺顶部压暗遮罩（解锁页专用：该页
+     * 顶部已有深玻璃头卡，再叠 42% 高的黑带就是一条横贯全屏的黑蒙版，
+     * 1.8.8 真机反馈。头卡同步加深到 58/52 保住对比度，见 Ui.UNLOCK_HEAD_*）。
+     */
+    public static Drawable create(final Context c, final int kind,
+                                  final boolean withTopScrim) {
         return new Drawable() {
             private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
             private Shader base;
@@ -166,6 +176,7 @@ public final class Wallpaper {
                 // 台账 §2）。一处绘制全页生效，不碰配色表；
                 // 下半屏与卡片区保留原亮度。玻璃层因此可调回
                 // 更透（Ui 顶栏 48%→40%、chip 42%）。
+                if (withTopScrim) {
                 if (scrim == null) {
                     scrim = new LinearGradient(0, 0, 0, h * 0.42f,
                             0xC7000000, 0x00000000, Shader.TileMode.CLAMP);
@@ -176,6 +187,7 @@ public final class Wallpaper {
                 canvas.drawRect(b.left, b.top, b.right,
                         b.top + h * 0.42f, paint);
                 paint.setShader(null);
+                }
             }
 
             @Override
@@ -201,6 +213,11 @@ public final class Wallpaper {
         v.setBackground(create(c, kind));
     }
 
+    public static void apply(View v, Context c, int kind, boolean withTopScrim) {
+        if (v == null) return;
+        v.setBackground(create(c, kind, withTopScrim));
+    }
+
     /** 当前选中的背景（从偏好读） */
     public static int current(Context c) {
         return com.kemi.vault.Prefs.getWallpaper(c);
@@ -209,5 +226,9 @@ public final class Wallpaper {
     /** 直接把当前背景铺上去 */
     public static void applyCurrent(View v, Context c) {
         apply(v, c, current(c));
+    }
+
+    public static void applyCurrent(View v, Context c, boolean withTopScrim) {
+        apply(v, c, current(c), withTopScrim);
     }
 }

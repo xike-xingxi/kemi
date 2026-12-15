@@ -43,6 +43,12 @@ public final class BiometricVault {
     private static final String KEY_ALIAS = "kemi_bio_key";
     private static final String PREFS = "kemi_bio";
     private static final String PREF_BLOB = "blob";
+    /**
+     * 这台机「开过生物识别」的标记（1.9.0）：只在用户主动关闭
+     * （disable）时清，clearBlob（被旧版本清理 purge）不清——
+     * 这样被清和从没开过就能分出来，解锁页提示分流用。
+     */
+    public static final String PREF_HAD_BIO = "hadBio";
 
     /**
      * 来历未证标记（1.8.7 B-2）：查不到 KeyInfo（keyRequiresAuth
@@ -206,6 +212,11 @@ public final class BiometricVault {
         return prefs(ctx).contains(PREF_BLOB);
     }
 
+    /** 这台机是否曾经开过生物识别（用户主动关会清掉） */
+    public static boolean hadBio(Context ctx) {
+        return prefs(ctx).getBoolean(PREF_HAD_BIO, false);
+    }
+
     /**
      * 关掉：先清密文 commit 验返回值，再删钥匙复查别名（星B3）。
      * @return true 才算真关掉；false 时界面不许宣称已关闭，
@@ -213,6 +224,9 @@ public final class BiometricVault {
      */
     public static boolean disable(Context ctx) {
         boolean cleared = clearBlob(ctx);
+        if (cleared) {
+            prefs(ctx).edit().remove(PREF_HAD_BIO).commit();
+        }
         boolean gone = deleteKey();
         if (!cleared || !gone) {
             lastError = "指纹托管没关干净，请在设置里再关一次";
@@ -300,7 +314,8 @@ public final class BiometricVault {
             // 不留「以为开好了、重启就没了」的假象；记不上就
             // 清掉内存态并报失败。
             SharedPreferences.Editor ed = prefs(ctx).edit()
-                    .putString(PREF_BLOB, Base64.encodeToString(blob, Base64.NO_WRAP));
+                    .putString(PREF_BLOB, Base64.encodeToString(blob, Base64.NO_WRAP))
+                    .putBoolean(PREF_HAD_BIO, true);
             int lvl = prefs(ctx).getInt(PREF_KEY_LEVEL, 0);
             if (lvl > 0) ed.putInt(PREF_KEY_LEVEL, lvl);
             if (!ed.commit()) {
