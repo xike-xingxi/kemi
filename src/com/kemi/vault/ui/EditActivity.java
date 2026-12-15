@@ -257,12 +257,11 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
         // ---- 顶栏 ----
         LinearLayout top = Ui.row(this);
-        TextView cancel = Ui.text(this, "取消", Ui.T_BUTTON, Ui.TEXT_ON_BG_DIM);
-        cancel.setPadding(0, Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14));
-        cancel.setMinHeight(Ui.dp(this, 48)); cancel.setMinWidth(Ui.dp(this, 48));
-        cancel.setGravity(Gravity.CENTER_VERTICAL);
-        Ui.asButton(cancel, "取消编辑");
-        Ui.pressable(cancel);
+        // 1.9.1 左上「取消」换「‹ 返回」样式（Ui.backButton）；
+        // 点按语义不变仍走 onCancel 脏检查，读屏保留
+        // 「取消编辑」语义描述，只换视觉。
+        LinearLayout cancel = Ui.backButton(this);
+        cancel.setContentDescription("取消编辑");
         cancel.setOnClickListener(v -> onCancel());
         top.addView(cancel);
 
@@ -420,16 +419,23 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         // ---- 密码 ----
         TextView pwLabel = Ui.label(this, "密码");
         root.addView(pwLabel);
+        // 1.9.1 阴/阳去框统一：整行共用浅色 slot 底，输入框
+        // 透明、eye 只留 accent 字进框内（同 Ui.passwordRow
+        // 形制，复算最低 7.04:1；裸白字压壁纸只有约 1.5:1
+        // 不可取）。触控区 56×48 不变。
         LinearLayout pwRow = Ui.row(this);
+        pwRow.setBackground(Ui.slot(Ui.R_INPUT, this));
+        pwRow.setMinimumHeight(Ui.dp(this, 48));
         passwordInput = Ui.input(this, "密码");
+        passwordInput.setBackground(null);
         Ui.bindLabel(pwLabel, passwordInput); // 星A4
         passwordInput.setInputType(InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         pwRow.addView(passwordInput, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView eye = Ui.text(this, "阴", Ui.T_BODY, Ui.TEXT_ON_BG);
-        eye.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL, Ui.GLASS_LINE_DARK, 1, this));
+        TextView eye = Ui.text(this, "阴", Ui.T_BODY, Ui.accent(this));
+        eye.setBackground(null);
         eye.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); eye.setMinHeight(Ui.dp(this,48)); eye.setMinWidth(Ui.dp(this,56)); eye.setGravity(Gravity.CENTER); Ui.asButton(eye, "显示密码");
         Ui.pressable(eye);
         eye.setOnClickListener(v -> {
@@ -487,14 +493,17 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         // 星N11：TOTP 密钥默认掩码 + 显示切换（仿密码框），
         // 不再明文摊在编辑页
         LinearLayout totpRow = Ui.row(this);
+        totpRow.setBackground(Ui.slot(Ui.R_INPUT, this));
+        totpRow.setMinimumHeight(Ui.dp(this, 48));
         totpInput = Ui.input(this, "Base32 密钥，比如 JBSWY3DPEHPK3PXP");
+        totpInput.setBackground(null);
         Ui.bindLabel(totpLabel, totpInput); // 星A4
         totpInput.setInputType(InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         totpRow.addView(totpInput, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView totpEye = Ui.text(this, "阴", Ui.T_BODY, Ui.TEXT_ON_BG);
-        totpEye.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL, Ui.GLASS_LINE_DARK, 1, this));
+        TextView totpEye = Ui.text(this, "阴", Ui.T_BODY, Ui.accent(this));
+        totpEye.setBackground(null);
         totpEye.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
         totpEye.setMinHeight(Ui.dp(this, 48));
         totpEye.setMinWidth(Ui.dp(this, 56));

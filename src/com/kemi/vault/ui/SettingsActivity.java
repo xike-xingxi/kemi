@@ -130,10 +130,10 @@ public class SettingsActivity extends BaseActivity {
         scroll.addView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // 顶栏：固定在滚动区外面
-        LinearLayout back = Ui.backButton(this);
-        back.setOnClickListener(v -> finish());
-        View topWrap = Ui.topBar(this, back, "设置", null);
+        // 顶栏：固定在滚动区外面。1.9.1 设置是一级 tab，
+        // 去掉左上「返回」只留居中标题，切页靠底栏；
+        // 系统返回键语义不动（onBackPressed 仍 finish）。
+        View topWrap = Ui.topBar(this, null, "设置", null);
         topWrap.setPadding(pad, Ui.dp(this, 16), pad, Ui.dp(this, 8));
 
         root.addView(Ui.spacer(this, 6));

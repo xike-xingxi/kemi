@@ -570,12 +570,11 @@ public final class NotchNavBar extends FrameLayout {
             canvas.translate(0, top);
             canvas.clipPath(barPath);
 
-            // 染色：白 22%（顶）→白 10%（底）竖向渐变（C4-5）
+            // 1.9.1 去底座白雾渐变（原白 22%→10% 整条填充，
+            // 真机读作两 tab 下方横向遮片）；底座只剩背后
+            // 模糊壁纸切片，选中面团保留。未选中图标 alpha
+            // 同步 68%→80% 保对比度（去雾后最低 4.92:1）。
             paint.setStyle(Paint.Style.FILL);
-            paint.setShader(new LinearGradient(0, 0, 0, barH,
-                    0x38FFFFFF, 0x1AFFFFFF, Shader.TileMode.CLAMP));
-            canvas.drawRect(0, 0, getWidth(), barH, paint);
-            paint.setShader(null);
 
             // 选中面团：静止用定稿弧段，中间帧用采样形变。
             // 填充主色玻璃渐变（五套壁纸合成白字对比度
@@ -604,16 +603,9 @@ public final class NotchNavBar extends FrameLayout {
 
             canvas.restoreToCount(save);
 
-            // 底座描边：白 56% 1dp 沿整条凹槽路径（Cap.BUTT）
-            save = canvas.save();
-            canvas.translate(0, top);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeCap(Paint.Cap.BUTT);
-            paint.setStrokeJoin(Paint.Join.ROUND);
-            paint.setStrokeWidth(density);
-            paint.setColor(0x8FFFFFFF);
-            canvas.drawPath(barPath, paint);
-            canvas.restoreToCount(save);
+            // 1.9.1 底座整条描边（原白 56% 沿凹槽路径）一并
+            // 去掉，与白雾同属遮片观感；选中块自身描边、
+            // 按压涟漪、＋钮内衬均保留不动。
 
             if (pressedSide >= 0) {
                 float pcx = NavGeometry.readableCenter(wDp, pressedSide)
@@ -652,7 +644,7 @@ public final class NotchNavBar extends FrameLayout {
                 float gap = 6f * density;
                 float groupW = iconSize + (labelW + gap) * labelAlpha;
                 float iconCx = centerX - groupW / 2f + iconSize / 2f;
-                int iconAlpha = (int) (255 * (0.68f + 0.32f * selectedness));
+                int iconAlpha = (int) (255 * (0.80f + 0.20f * selectedness));
                 drawIcon(canvas, side, iconCx, cy, iconSize, iconAlpha);
                 if (labelAlpha > 0.01f) {
                     textPaint.setAlpha((int) (255 * labelAlpha));

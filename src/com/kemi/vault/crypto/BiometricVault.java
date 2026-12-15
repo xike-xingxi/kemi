@@ -218,6 +218,18 @@ public final class BiometricVault {
     }
 
     /**
+     * 1.9.1 存量迁移：1.9.0 前已开指纹的用户 hadBio 从未
+     * 写过，blob 还在就补写 true——此后 blob 被 purge 时
+     * 解锁页引导行能分清「已重置」与「当前关闭」。已被
+     * purge 的存量无从追溯，不在此列。幂等，只写一次。
+     */
+    public static void migrateHadBio(Context ctx) {
+        if (isEnabled(ctx) && !hadBio(ctx)) {
+            prefs(ctx).edit().putBoolean(PREF_HAD_BIO, true).commit();
+        }
+    }
+
+    /**
      * 关掉：先清密文 commit 验返回值，再删钥匙复查别名（星B3）。
      * @return true 才算真关掉；false 时界面不许宣称已关闭，
      *         开关按 isEnabled 真实状态回弹。

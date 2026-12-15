@@ -326,7 +326,8 @@ public class MainActivity extends BaseActivity {
         searchInput.setContentDescription("搜索名称、账号、网址");
         searchInput.setSingleLine(true);
         searchInput.setTextColor(0xFFFFFFFF);
-        searchInput.setHintTextColor(0xB8FFFFFF);
+        // 1.9.1 scrim 减深后 hint 72%→90% 白保对比度（最低 4.64:1）
+        searchInput.setHintTextColor(0xE6FFFFFF);
         // 视觉胶囊高 40、触控高 48（InsetDrawable 上下各留 4）
         searchInput.setBackground(new android.graphics.drawable.InsetDrawable(
                 Ui.roundRectStroke(0x17FFFFFF, Ui.R_PILL, 0x29FFFFFF, 1, this),

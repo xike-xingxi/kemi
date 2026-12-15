@@ -114,8 +114,8 @@ public final class Wallpaper {
 
     /**
      * withTopScrim=false 时不铺顶部压暗遮罩（解锁页专用：该页
-     * 顶部已有深玻璃头卡，再叠 42% 高的黑带就是一条横贯全屏的黑蒙版，
-     * 1.8.8 真机反馈。头卡同步加深到 58/52 保住对比度，见 Ui.UNLOCK_HEAD_*）。
+     * 顶部已有深玻璃头卡，再叠遮罩就是横贯全屏的黑蒙版，
+     * 1.8.8 真机反馈。头卡 1.9.1 减深到 54/48，见 Ui.UNLOCK_HEAD_*）。
      */
     public static Drawable create(final Context c, final int kind,
                                   final boolean withTopScrim) {
@@ -168,18 +168,20 @@ public final class Wallpaper {
                 paint.setShader(glow);
                 canvas.drawRect(b, paint);
 
-                // 压暗方案 B（星语第二批，U03）：顶部渐变遮罩，
-                // 黑 alpha 0.78（屏顶）→ 0（屏高 42% 处）。光晕
-                // 中心正压标题区，无遮罩时白字最差 1.53–1.65:1；
-                // 叠遮罩后标题区白字 5.36–6.30:1、次级 90% 字
-                // 4.71–5.48:1，五套全过 4.5:1（独立复算口径同
-                // 台账 §2）。一处绘制全页生效，不碰配色表；
-                // 下半屏与卡片区保留原亮度。玻璃层因此可调回
-                // 更透（Ui 顶栏 48%→40%、chip 42%）。
+                // 压暗方案 B（星语第二批，U03；1.9.1 减深）：
+                // 顶部渐变遮罩黑 alpha 0.38（屏顶）→ 0（屏高
+                // 42% 处），原 0.78 真机读作横贯全屏的深色带。
+                // 逐面复算（390×844 五套逐点合成）：绑定面是
+                // 主页搜索 hint（同步 72%→90% 白）最低 4.64:1，
+                // chip 未选白字 5.08:1、次按钮次级字 4.94:1、
+                // 顶栏次级字约 5.9:1，五套全过 4.5:1；再浅
+                // （0.34）搜索 hint 森野 4.45:1 不过线，故取
+                // 0.38。顶/底栏 backdrop 切片同走本绘制，
+                // 与页背景同档无接缝。解锁页仍传 false。
                 if (withTopScrim) {
                 if (scrim == null) {
                     scrim = new LinearGradient(0, 0, 0, h * 0.42f,
-                            0xC7000000, 0x00000000, Shader.TileMode.CLAMP);
+                            0x61000000, 0x00000000, Shader.TileMode.CLAMP);
                 }
                 paint.setShader(scrim);
                 // 蒂P10：遮罩 42% 以下 alpha 恒 0，只画上

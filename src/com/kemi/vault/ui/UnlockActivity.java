@@ -126,8 +126,12 @@ public class UnlockActivity extends BaseActivity {
         if (!blob) {
             android.util.Log.d("KemiBio",
                     "自动弹跳过：未开启生物识别，托管密文不存在（blobExists=false）");
-            android.util.Log.w("KemiBio",
-                    "托管密文已不存在（可能被旧版本清理），需到设置里重新开启");
+            // 1.9.1：w 只在曾经开过（hadBio）时打，从没开过/
+            // 主动关掉的不再误报「被旧版本清理」。
+            if (com.kemi.vault.crypto.BiometricVault.hadBio(this)) {
+                android.util.Log.w("KemiBio",
+                        "托管密文已不存在（可能被旧版本清理），需到设置里重新开启");
+            }
             return;
         }
 
@@ -203,6 +207,9 @@ public class UnlockActivity extends BaseActivity {
     private ScrollView scroll;
 
     private void buildUi() {
+        // 1.9.1 hadBio 存量迁移：blob 还在但标记没写过的
+        // 存量用户补写，此后被 purge 引导文案能分对。
+        com.kemi.vault.crypto.BiometricVault.migrateHadBio(this);
         this.scroll = new ScrollView(this);
         scroll.setBackground(com.kemi.vault.ui.Wallpaper.create(this, com.kemi.vault.ui.Wallpaper.current(this), false));
         scroll.setFillViewport(true);
@@ -296,7 +303,7 @@ public class UnlockActivity extends BaseActivity {
             // 警告/强弱统一换 ON_BG 亮版，并整块进一个 58/52 衬底
             LinearLayout hintBlock = Ui.column(this);
             hintBlock.setBackground(new GlassDrawable(this,
-                    Ui.UNLOCK_HEAD_TOP, Ui.UNLOCK_HEAD_BOTTOM, 0x00000000, Ui.R_BTN));
+                    Ui.UNLOCK_PANEL_TOP, Ui.UNLOCK_PANEL_BOTTOM, 0x00000000, Ui.R_BTN));
             int hpIn = Ui.dp(this, 12);
             hintBlock.setPadding(hpIn, Ui.dp(this, 8), hpIn, Ui.dp(this, 8));
             LinearLayout.LayoutParams hbLp = new LinearLayout.LayoutParams(
@@ -424,7 +431,7 @@ public class UnlockActivity extends BaseActivity {
             bioHint.setGravity(Gravity.CENTER);
             bioHint.setLineSpacing(0, 1.35f);
             bioHint.setBackground(new GlassDrawable(this,
-                    Ui.UNLOCK_HEAD_TOP, Ui.UNLOCK_HEAD_BOTTOM, 0x26FFFFFF, 12f));
+                    Ui.UNLOCK_PANEL_TOP, Ui.UNLOCK_PANEL_BOTTOM, 0x26FFFFFF, 12f));
             int hpH = Ui.dp(this, 12), hpV = Ui.dp(this, 8);
             bioHint.setPadding(hpH, hpV, hpH, hpV);
             LinearLayout.LayoutParams bhLp = new LinearLayout.LayoutParams(
@@ -441,14 +448,22 @@ public class UnlockActivity extends BaseActivity {
                 && com.kemi.vault.crypto.BiometricPromptHelper.isAvailable()
                 && com.kemi.vault.crypto.BiometricVault.isSupported(this)
                 && com.kemi.vault.crypto.BiometricVault.isEnabled(this)) {
+            // 1.9.1 指纹入口改文字唤起：无背景一行字（老大
+            // 要回旧方式），48dp 触控、点击逻辑与出现条件
+            // 不变，与引导行仍互斥。裸白字压壁纸复算最低
+            // 2.54:1（森野光晕尾），靠加粗+深色投影保可读
+            // （同 labelOnBg 路线，投影加深一档）。
             fingerprintButton = Ui.text(this, bioLabel(), Ui.T_BUTTON,
                     com.kemi.vault.ui.Ui.TEXT_ON_BG);
             fingerprintButton.setGravity(Gravity.CENTER);
-            fingerprintButton.setBackground(new GlassDrawable(this,
-                    Ui.BTN_GLASS_TOP, Ui.BTN_GLASS_BOTTOM, Ui.GLASS_LINE_DARK, Ui.R_BTN));
+            fingerprintButton.setBackground(null);
             fingerprintButton.setTypeface(fingerprintButton.getTypeface(),
                     android.graphics.Typeface.BOLD);
-            fingerprintButton.setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 14)); fingerprintButton.setMinHeight(Ui.dp(this,54)); Ui.asButton(fingerprintButton, bioLabel());
+            fingerprintButton.setShadowLayer(Ui.dp(this, 2), 0,
+                    Ui.dp(this, 1), 0xB3000000);
+            fingerprintButton.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 12));
+            fingerprintButton.setMinHeight(Ui.dp(this, 48));
+            Ui.asButton(fingerprintButton, bioLabel());
             Ui.pressable(fingerprintButton);
             fingerprintButton.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -459,7 +474,7 @@ public class UnlockActivity extends BaseActivity {
             LinearLayout.LayoutParams fpLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
-            fpLp.topMargin = Ui.dp(this, 12);
+            fpLp.topMargin = Ui.dp(this, 8);
             root.addView(fingerprintButton, fpLp);
         }
 
@@ -499,10 +514,12 @@ public class UnlockActivity extends BaseActivity {
         final TextView eye = new TextView(this);
         eye.setText("阴");
         eye.setTextSize(13f);
-        eye.setTextColor(0xE6FFFFFF);
+        // 1.9.1 阴/阳去框 + 修 B1：纯白字、无填充/描边，
+        // 压输入行深玻璃复算最低 6.43:1（原 90% 白压
+        // 15% 白衬底森野 4.38:1 不过线）。
+        eye.setTextColor(0xFFFFFFFF);
         eye.setGravity(Gravity.CENTER);
-        eye.setBackground(Ui.roundRectStroke(0x26FFFFFF, Ui.R_SMALL,
-                0x40FFFFFF, 1, this));
+        eye.setBackground(null);
         eye.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6));
         eye.setMinHeight(Ui.dp(this, 48));
         eye.setMinWidth(Ui.dp(this, 56));
@@ -617,7 +634,7 @@ public class UnlockActivity extends BaseActivity {
     private void createVault(char[] pw) {
         // PBKDF2 31 万次在主线程跑会卡 0.5~1 秒，和 openVault 一样走后台线程
         actionButton.setText("正在创建…");
-        actionButton.setEnabled(false); actionButton.setAlpha(0.45f); Motion.noteAlpha(actionButton, 0.45f); if (fingerprintButton != null) fingerprintButton.setEnabled(false);
+        actionButton.setEnabled(false); actionButton.setAlpha(0.45f); Motion.noteAlpha(actionButton, 0.45f); if (fingerprintButton != null) { fingerprintButton.setEnabled(false); fingerprintButton.setAlpha(0.45f); }
 
         new Thread(() -> {
             Exception err = null;
@@ -636,7 +653,7 @@ public class UnlockActivity extends BaseActivity {
             final Exception finalErr = err;
             runOnUiThread(() -> {
                 actionButton.setText("创建保险库");
-                actionButton.setEnabled(true); actionButton.setAlpha(1f); Motion.noteAlpha(actionButton, 1f); if (fingerprintButton != null) fingerprintButton.setEnabled(true);
+                actionButton.setEnabled(true); actionButton.setAlpha(1f); Motion.noteAlpha(actionButton, 1f); if (fingerprintButton != null) { fingerprintButton.setEnabled(true); fingerprintButton.setAlpha(1f); }
                 if (finalErr == null) {
                     // 创建库这里**不再自动托管给指纹**。
                     // 原因：托管必须先过指纹认证（密钥要求），
@@ -652,7 +669,7 @@ public class UnlockActivity extends BaseActivity {
 
     private void openVault(char[] pw) {
         actionButton.setText("正在解锁…");
-        actionButton.setEnabled(false); actionButton.setAlpha(0.45f); Motion.noteAlpha(actionButton, 0.45f); if (fingerprintButton != null) fingerprintButton.setEnabled(false);
+        actionButton.setEnabled(false); actionButton.setAlpha(0.45f); Motion.noteAlpha(actionButton, 0.45f); if (fingerprintButton != null) { fingerprintButton.setEnabled(false); fingerprintButton.setAlpha(0.45f); }
 
         new Thread(() -> {
             Exception err = null;
@@ -728,7 +745,7 @@ public class UnlockActivity extends BaseActivity {
             final int finalBioOutcome = bioOutcome;
             runOnUiThread(() -> {
                 actionButton.setText("解锁");
-                actionButton.setEnabled(true); actionButton.setAlpha(1f); Motion.noteAlpha(actionButton, 1f); if (fingerprintButton != null) fingerprintButton.setEnabled(true);
+                actionButton.setEnabled(true); actionButton.setAlpha(1f); Motion.noteAlpha(actionButton, 1f); if (fingerprintButton != null) { fingerprintButton.setEnabled(true); fingerprintButton.setAlpha(1f); }
                 if (finalErr == null) {
                     Prefs.resetUnlockFails(UnlockActivity.this);
                     if (finalBioOutcome == com.kemi.vault.crypto

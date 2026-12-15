@@ -84,9 +84,15 @@ public final class Ui {
     public static final int BAR_GLASS_BOTTOM = 0x75120E22; // 底栏 46%
     public static final int CHIP_GLASS = 0x6B120E22;       // chip 未选 42%
     public static final int LABEL_GLASS = 0x94120E22;      // 字段名/提示衬底 58%（星V2/V5）
-    /** 解锁页头卡 58/52（1.9.0，菜菜裁定：该页去 scrim 后要靠这档保住副标题对比度） */
-    public static final int UNLOCK_HEAD_TOP = 0x94120E22;
-    public static final int UNLOCK_HEAD_BOTTOM = 0x85120E22;
+    /** 解锁页头卡 54/48（1.9.0 为 58/52；1.9.1 逐面复算减深：
+     * 副标题 90% 白最低 4.78:1（森野）、标题白字 5.28:1；
+     * 再浅 52/46 副标题 4.56:1，高屏光晕下移裕量不足不取） */
+    public static final int UNLOCK_HEAD_TOP = 0x8A120E22;
+    public static final int UNLOCK_HEAD_BOTTOM = 0x7A120E22;
+    /** 解锁页建库提示/指纹引导衬底保留 58/52（1.9.1 与头卡解耦：
+     * WARN_ON_BG 在此档最低 4.57:1，随头卡减深会跌破 4.5） */
+    public static final int UNLOCK_PANEL_TOP = 0x94120E22;
+    public static final int UNLOCK_PANEL_BOTTOM = 0x85120E22;
     /** 解锁页输入行 64/58（1.9.0，比头卡再深一档，读作凹进去的输入口） */
     public static final int UNLOCK_INPUT_TOP = 0xA3120E22;
     public static final int UNLOCK_INPUT_BOTTOM = 0x94120E22;
@@ -1414,9 +1420,9 @@ public final class Ui {
         eye.setTextSize(T_BODY_S);
         eye.setTextColor(accent(c));
         eye.setGravity(Gravity.CENTER);
-        // 之前铺的是深色兜底 SURFACE，压在白色气泡上变成一块黑，
-        // 里面的紫字完全看不见。改成淡淡的白纱 + 细描边，融进气泡。
-        eye.setBackground(roundRectStroke(0x33FFFFFF, R_SMALL, 0x40FFFFFF, 1, c));
+        // 1.9.1 阴/阳去框统一：不铺填充/描边，只留 accent 字
+        // 压浅色 slot（复算最低 7.04:1），触控区尺寸不变。
+        eye.setBackground(null);
         int ph = dp(c, 10), pv = dp(c, 6);
         eye.setPadding(ph, pv, ph, pv);
         eye.setMinHeight(dp(c, 48)); eye.setMinWidth(dp(c, 56)); // U05/A05
