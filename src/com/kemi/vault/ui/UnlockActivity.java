@@ -72,7 +72,7 @@ public class UnlockActivity extends BaseActivity {
         com.kemi.vault.util.ClipboardUtil.clearExpiredIfOurs(this);
         // 背景可能在设置里改过，回来重铺一次
         if (scroll != null) {
-            com.kemi.vault.ui.Wallpaper.applyCurrent(scroll, this, false);
+            com.kemi.vault.ui.Wallpaper.applyCurrent(scroll, this);
         }
         App.get().requireReauthIfNeeded();   // 本页就是解锁页，不用跳
         // 如果回来时库被自动锁了，刷新成解锁状态
@@ -211,7 +211,7 @@ public class UnlockActivity extends BaseActivity {
         // 存量用户补写，此后被 purge 引导文案能分对。
         com.kemi.vault.crypto.BiometricVault.migrateHadBio(this);
         this.scroll = new ScrollView(this);
-        scroll.setBackground(com.kemi.vault.ui.Wallpaper.create(this, com.kemi.vault.ui.Wallpaper.current(this), false));
+        scroll.setBackground(com.kemi.vault.ui.Wallpaper.create(this, com.kemi.vault.ui.Wallpaper.current(this)));
         scroll.setFillViewport(true);
 
         LinearLayout root = Ui.column(this);
@@ -263,9 +263,10 @@ public class UnlockActivity extends BaseActivity {
         tLp.gravity = Gravity.CENTER_HORIZONTAL;
         headBox.addView(title, tLp);
 
+        // 1.9.2 头卡 50/44，副标题改纯白保对比度（90% 白不够）
         TextView subtitle = Ui.text(this,
                 isCreating ? "第一次使用，先给你的保险库设一个主密码" : "输入主密码解锁",
-                Ui.T_BODY, Ui.TEXT_ON_BG_DIM);
+                Ui.T_BODY, Ui.TEXT_ON_BG);
         subtitle.setTypeface(subtitle.getTypeface(), android.graphics.Typeface.BOLD);
         subtitle.setGravity(Gravity.CENTER);
         subtitle.setLineSpacing(0, 1.3f);
@@ -482,7 +483,7 @@ public class UnlockActivity extends BaseActivity {
         // 锁库/冷启动进解锁页只淡入（不位移，防窥屏联想）
         Motion.enter(scroll, Motion.LOCK_FADE_MS, 0);
         Ui.applySystemBarInsets(scroll);
-        Ui.useLightSystemBarIcons(this);
+        Ui.applySystemBarIcons(this);
     }
 
     /** 解锁页专用的单层深玻璃输入行（1.9.0 方案 A），不外套浅卡 */

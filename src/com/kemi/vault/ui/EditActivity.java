@@ -256,19 +256,15 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // ---- 顶栏 ----
-        LinearLayout top = Ui.row(this);
-        // 1.9.1 左上「取消」换「‹ 返回」样式（Ui.backButton）；
+        // 1.9.1 左上「取消」换「‹ 返回」样式（Ui.backButton），
         // 点按语义不变仍走 onCancel 脏检查，读屏保留
-        // 「取消编辑」语义描述，只换视觉。
+        // 「取消编辑」语义描述。1.9.2 套 Ui.topBar 删手拼
+        // FrameLayout（标题单行省略/读屏遍历序统一）；
+        // 末尾 topWrap.setPadding(pad,16,pad,8) 必须保留，
+        // 删了顶栏面板矮 24dp、标题贴状态栏。
         LinearLayout cancel = Ui.backButton(this);
         cancel.setContentDescription("取消编辑");
         cancel.setOnClickListener(v -> onCancel());
-        top.addView(cancel);
-
-        // 保存挪到底部大按钮了，顶部只留「取消」和右边的「识别」。
-        // 中间用 flexible 把识别顶到最右 —— 标题由下面的叠层单独居中，
-        // 所以这里占掉的宽度不会把标题拉偏。
-        top.addView(Ui.flexible(this));
 
         TextView paste = Ui.text(this, "粘贴识别", Ui.T_BUTTON, Ui.TEXT_ON_BG_DIM);
         paste.setPadding(Ui.dp(this, 12), Ui.dp(this, 14), 0, Ui.dp(this, 14));
@@ -277,24 +273,9 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         Ui.asButton(paste, "粘贴识别");
         Ui.pressable(paste);
         paste.setOnClickListener(v -> showPasteDialog());
-        top.addView(paste);
 
-        // 真正的居中实现：外层 FrameLayout，底层是居中标题，
-        // 上层是左右按钮那一行。这样标题永远在屏幕正中，不会被
-        // 「取消」和「识别/保存」两边宽度差拉偏。
-        android.widget.FrameLayout topWrap = new android.widget.FrameLayout(this);
-
-        TextView titleLabel = Ui.labelOnBg(this, isNew ? "新增" : "编辑", Ui.T_PAGE_TITLE);
-        android.widget.FrameLayout.LayoutParams tlp =
-                new android.widget.FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        tlp.gravity = Gravity.CENTER;
-        topWrap.addView(titleLabel, tlp);
-
-        topWrap.addView(top, new android.widget.FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
+        View topWrap = Ui.topBar(this, cancel,
+                isNew ? "新增" : "编辑", paste);
 
         root.addView(Ui.spacer(this, 6));
 
@@ -620,7 +601,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         Ui.applySystemBarInsets(bottomBar);
         // scroll 不要再加一次 —— root 里已经让开状态栏了，
         // 再给 scroll 加会顶出双倍空白，这就是顶部空一块的原因
-        Ui.useLightSystemBarIcons(this);
+        Ui.applySystemBarIcons(this);
 
         // 星I5 IME 链：标题→账号→关联账号→密码→TOTP 逐个
         // NEXT 跳（nextFocusForward 指明去向，不靠系统猜）；

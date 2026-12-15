@@ -101,7 +101,7 @@ public class PendingActivity extends BaseActivity {
                 com.kemi.vault.ui.Wallpaper.current(this)));
         setContentView(outer);
         Ui.applySystemBarInsets(outer);
-        Ui.useLightSystemBarIcons(this);
+        Ui.applySystemBarIcons(this);
         listContainer = listBox;
         refresh();
     }
@@ -264,7 +264,17 @@ public class PendingActivity extends BaseActivity {
         v.setSingleLine(true);
         v.setEllipsize(android.text.TextUtils.TruncateAt.END);
         row.addView(v, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView toggle = Ui.pill(this, "阴", Ui.accent(this), 0x1A000000);
+        // 1.9.2 阴/阳去框统一：无填充/描边只留 accent 字
+        // （压浅卡过线），触控区 48dp 与显隐逻辑不变
+        TextView toggle = Ui.text(this, "阴", Ui.T_BODY_S, Ui.accent(this));
+        toggle.setGravity(Gravity.CENTER);
+        toggle.setBackground(null);
+        toggle.setPadding(Ui.dp(this, 14), Ui.dp(this, 10),
+                Ui.dp(this, 14), Ui.dp(this, 10));
+        toggle.setMinHeight(Ui.dp(this, 48));
+        toggle.setMinWidth(Ui.dp(this, 48));
+        Ui.pressable(toggle);
+        Ui.asButton(toggle, "显示密码");
         boolean[] shown = {false};
         toggle.setOnClickListener(x -> {
             shown[0] = !shown[0];

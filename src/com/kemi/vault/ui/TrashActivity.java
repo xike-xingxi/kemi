@@ -95,7 +95,7 @@ public class TrashActivity extends BaseActivity {
         outer.setBackground(Wallpaper.create(this, Wallpaper.current(this)));
         setContentView(outer);
         Ui.applySystemBarInsets(outer);
-        Ui.useLightSystemBarIcons(this);
+        Ui.applySystemBarIcons(this);
         refresh();
     }
 

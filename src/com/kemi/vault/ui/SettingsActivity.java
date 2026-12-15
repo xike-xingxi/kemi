@@ -461,7 +461,7 @@ public class SettingsActivity extends BaseActivity {
         navEntered = true;
         navBar.syncTo(1);
         Ui.applySystemBarInsets(outer);
-        Ui.useLightSystemBarIcons(this);
+        Ui.applySystemBarIcons(this);
         if (savedY > 0) scroll.post(() -> scroll.scrollTo(0, savedY));
     }
 

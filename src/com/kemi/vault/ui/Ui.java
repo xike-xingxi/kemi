@@ -62,8 +62,11 @@ public final class Ui {
     // ---- 液态玻璃（星语 §5.4 保守版，压暗 B 落地后调回更透）----
     //
     // 1.8.0 无压暗底时顶栏提到 66%→60% 扛对比度；第二批压暗 B
-    // （Wallpaper 顶部遮罩 0.78→0 @42% 屏高）落地后调回星语
-    // 原参数：顶栏 48%→40%、chip 未选 42%、次按钮 48%→42%。
+    // 落地后调回星语原参数。1.9.2 按菜菜裁定全 App 删除
+    // 顶部 scrim 代码路径，配套反向加深（合并案复算值）：
+    // 顶栏 62%→52%、chip 未选 50%、次按钮 54%→48%，
+    // 状态栏改深图标（导航栏保白）。以下旧复算数为压暗底
+    // 历史口径，1.9.2 数见提交信息/复核报告。
     // 独立复算（压暗底、含顶部高光、未模糊最亮点保守扫描，
     // REVIEW-183-B 逐点复算）：顶栏白字 11.06–11.66:1、
     // 次级 90% 字 9.31–9.79:1；chip 42% 全屏 5.62–6.89:1；
@@ -78,17 +81,18 @@ public final class Ui {
     // 次级 90% 6.99–8.05:1、亮色强度字最差（危险粉）
     // 4.80:1，五套全过。
     public static final int GLASS_DARK = 0xFF120E22;   // 深玻璃基色（深紫黑）
-    public static final int TOP_GLASS_TOP = 0x7A120E22;    // 顶栏 48%
-    public static final int TOP_GLASS_BOTTOM = 0x66120E22; // 顶栏 40%
+    public static final int TOP_GLASS_TOP = 0x9E120E22;    // 顶栏 62%（1.9.2 去 scrim 后加深）
+    public static final int TOP_GLASS_BOTTOM = 0x85120E22; // 顶栏 52%
     public static final int BAR_GLASS_TOP = 0x85120E22;    // 底栏 52%
     public static final int BAR_GLASS_BOTTOM = 0x75120E22; // 底栏 46%
-    public static final int CHIP_GLASS = 0x6B120E22;       // chip 未选 42%
+    public static final int CHIP_GLASS = 0x80120E22;       // chip 未选 50%（1.9.2 去 scrim 后加深）
     public static final int LABEL_GLASS = 0x94120E22;      // 字段名/提示衬底 58%（星V2/V5）
-    /** 解锁页头卡 54/48（1.9.0 为 58/52；1.9.1 逐面复算减深：
-     * 副标题 90% 白最低 4.78:1（森野）、标题白字 5.28:1；
-     * 再浅 52/46 副标题 4.56:1，高屏光晕下移裕量不足不取） */
-    public static final int UNLOCK_HEAD_TOP = 0x8A120E22;
-    public static final int UNLOCK_HEAD_BOTTOM = 0x7A120E22;
+    /** 解锁页头卡 50/44（1.9.2 合并案：菜菜 47/41 贴线，
+     * 复算标题真实落点 4.63:1、高屏跌破，取 50/44+副标
+     * 纯白，标题/副标五套最低约 5.0/5.1:1，仍浅于 1.9.1
+     * 的 54/48） */
+    public static final int UNLOCK_HEAD_TOP = 0x80120E22;
+    public static final int UNLOCK_HEAD_BOTTOM = 0x70120E22;
     /** 解锁页建库提示/指纹引导衬底保留 58/52（1.9.1 与头卡解耦：
      * WARN_ON_BG 在此档最低 4.57:1，随头卡减深会跌破 4.5） */
     public static final int UNLOCK_PANEL_TOP = 0x94120E22;
@@ -96,8 +100,8 @@ public final class Ui {
     /** 解锁页输入行 64/58（1.9.0，比头卡再深一档，读作凹进去的输入口） */
     public static final int UNLOCK_INPUT_TOP = 0xA3120E22;
     public static final int UNLOCK_INPUT_BOTTOM = 0x94120E22;
-    public static final int BTN_GLASS_TOP = 0x7A120E22;    // 次按钮 48%
-    public static final int BTN_GLASS_BOTTOM = 0x6B120E22; // 次按钮 42%
+    public static final int BTN_GLASS_TOP = 0x8A120E22;    // 次按钮 54%（1.9.2 去 scrim 后加深）
+    public static final int BTN_GLASS_BOTTOM = 0x7A120E22; // 次按钮 48%
     public static final int UNDO_GLASS_TOP = 0xCC120E22;   // 撤销条 80%（压浅卡也要过）
     public static final int UNDO_GLASS_BOTTOM = 0xC2120E22;// 撤销条 76%
     public static final int GLASS_LINE_DARK = 0x59FFFFFF;  // 深玻璃描边（白 35%）
@@ -895,7 +899,7 @@ public final class Ui {
         }
     }
 
-    /** 深玻璃面（顶栏档 48%→40%，压暗 B 后调回） */
+    /** 深玻璃面（顶栏档 62%→52%，1.9.2 去 scrim 后加深） */
     public static Drawable darkGlass(float radiusDp, Context c) {
         return new GlassDrawable(c, TOP_GLASS_TOP, TOP_GLASS_BOTTOM,
                 GLASS_LINE_DARK, radiusDp);
@@ -1497,8 +1501,8 @@ public final class Ui {
     /** 次要按钮（描边） */
     public static TextView secondaryButton(Context c, String label) {
         // 次按钮压在渐变背景上（星语 V2）：旧淡白纱白字亮区最差
-        // 1.36:1。现深玻璃 48%→42%（压暗 B 后调回）+ 白描边
-        // + 高光，白字含高光全屏 5.08–5.96:1，五套全过。
+        // 1.36:1。1.9.2 去 scrim 后深玻璃 54%→48% + 白描边
+        // + 高光（48/42 滚到顶部区复算 4.34:1 不过线，故加深）。
         TextView b = text(c, label, T_BUTTON, TEXT_ON_BG);
         b.setTypeface(b.getTypeface(), android.graphics.Typeface.BOLD);
         b.setGravity(Gravity.CENTER);
@@ -1731,11 +1735,14 @@ public final class Ui {
         "kemi_base_padding".hashCode();
 
     /**
-     * 状态栏图标用白字。
-     * 全面屏下状态栏透明，底下就是我们深色的页面底，
-     * 不加这个的话图标是黑的，根本看不见。
+     * 系统栏图标：状态栏深图标、导航栏白图标（1.9.2）。
+     * 全 App 去 scrim 后壁纸顶部是亮区，白图标只剩约
+     * 1.6:1，必须改深（复算 7.36:1 起）；壁纸底部仍是
+     * 深区，导航栏保持白图标（9.70:1）。上下异色，
+     * 不许一并改。styles.xml windowLightStatusBar=true
+     * 同步首帧口径。
      */
-    public static void useLightSystemBarIcons(android.app.Activity a) {
+    public static void applySystemBarIcons(android.app.Activity a) {
         if (a == null) return;
         try {
             if (android.os.Build.VERSION.SDK_INT >= 30) {
@@ -1744,15 +1751,20 @@ public final class Ui {
                 w.setNavigationBarColor(Color.TRANSPARENT);
                 android.view.WindowInsetsController c = w.getInsetsController();
                 if (c != null) {
-                    // false = 浅色图标（白色）用在我们深色背景上
-                    c.setSystemBarsAppearance(0,
+                    // 只置 LIGHT_STATUS_BARS：状态栏深图标；
+                    // LIGHT_NAVIGATION_BARS 清零：导航栏白图标
+                    c.setSystemBarsAppearance(
+                        android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
                         android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                         | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
                 }
             } else if (android.os.Build.VERSION.SDK_INT >= 23) {
                 View decor = a.getWindow().getDecorView();
                 int flags = decor.getSystemUiVisibility();
-                flags &= ~android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                flags |= android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                if (android.os.Build.VERSION.SDK_INT >= 26) {
+                    flags &= ~android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
                 decor.setSystemUiVisibility(flags);
             }
         } catch (Exception ignored) {

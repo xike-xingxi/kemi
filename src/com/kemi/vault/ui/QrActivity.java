@@ -250,7 +250,7 @@ public class QrActivity extends BaseActivity {
                 com.kemi.vault.ui.Wallpaper.current(this)));
         setContentView(outer);
         Ui.applySystemBarInsets(outer);
-        Ui.useLightSystemBarIcons(this);
+        Ui.applySystemBarIcons(this);
     }
 
     /** 把模块矩阵画成位图。每个模块用整数像素，画出来边缘才不会糊。 */

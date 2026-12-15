@@ -7,7 +7,7 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:colorAccent">#4A3BA8</item>
-        <item name="android:windowLightStatusBar">false</item><!-- 白图标压渐变，与 Ui 代码一致 -->
+        <item name="android:windowLightStatusBar">true</item><!-- 1.9.2 去 scrim 后状态栏深图标，与 Ui.applySystemBarIcons 一致；导航栏保白 -->
     </style>
     <!-- 对话框圆角。默认的 AlertDialog 是直角，很生硬，
          这里换成带圆角背景的自定义主题 -->

@@ -262,7 +262,7 @@ public class HealthActivity extends BaseActivity {
         Wallpaper.applyCurrent(outer, this);
         setContentView(outer);
         Ui.applySystemBarInsets(outer);
-        Ui.useLightSystemBarIcons(this);
+        Ui.applySystemBarIcons(this);
 
         // 动效第 10 项：首屏分环扫过 + 分组卡 stagger；
         // 刷新重建直接终值不重播（星M10/OFF 全关同口径）

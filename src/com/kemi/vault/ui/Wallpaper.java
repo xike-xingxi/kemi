@@ -108,22 +108,17 @@ public final class Wallpaper {
      * 光晕要按控件实际尺寸算位置 —— 高度一变就得重画，
      * Drawable 每次 draw 都能拿到当时的 bounds。
      */
-    public static Drawable create(final Context c, final int kind) {
-        return create(c, kind, true);
-    }
-
     /**
-     * withTopScrim=false 时不铺顶部压暗遮罩（解锁页专用：该页
-     * 顶部已有深玻璃头卡，再叠遮罩就是横贯全屏的黑蒙版，
-     * 1.8.8 真机反馈。头卡 1.9.1 减深到 54/48，见 Ui.UNLOCK_HEAD_*）。
+     * 1.9.2 全 App 删除顶部 scrim 代码路径（菜菜裁定）：
+     * 顶部不再叠压暗遮罩，壁纸亮区完整露出；可读性靠
+     * 配套加深的顶栏/chip/次按钮玻璃 + 状态栏深图标
+     * （见 Ui 常量与 applySystemBarIcons）。
      */
-    public static Drawable create(final Context c, final int kind,
-                                  final boolean withTopScrim) {
+    public static Drawable create(final Context c, final int kind) {
         return new Drawable() {
             private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
             private Shader base;
             private Shader glow;
-            private Shader scrim;
             /** 上一次画的高度。键盘弹出会改高度，变了就得重算渐变 */
             private int lastH = -1;
             private int lastW = -1;
@@ -140,7 +135,6 @@ public final class Wallpaper {
                 if (h != lastH || w != lastW) { // P10 缓存键含宽，旋转/分屏光晕不偏
                     base = null;
                     glow = null;
-                    scrim = null;
                     lastH = h;
                     lastW = w;
                 }
@@ -168,28 +162,6 @@ public final class Wallpaper {
                 paint.setShader(glow);
                 canvas.drawRect(b, paint);
 
-                // 压暗方案 B（星语第二批，U03；1.9.1 减深）：
-                // 顶部渐变遮罩黑 alpha 0.38（屏顶）→ 0（屏高
-                // 42% 处），原 0.78 真机读作横贯全屏的深色带。
-                // 逐面复算（390×844 五套逐点合成）：绑定面是
-                // 主页搜索 hint（同步 72%→90% 白）最低 4.64:1，
-                // chip 未选白字 5.08:1、次按钮次级字 4.94:1、
-                // 顶栏次级字约 5.9:1，五套全过 4.5:1；再浅
-                // （0.34）搜索 hint 森野 4.45:1 不过线，故取
-                // 0.38。顶/底栏 backdrop 切片同走本绘制，
-                // 与页背景同档无接缝。解锁页仍传 false。
-                if (withTopScrim) {
-                if (scrim == null) {
-                    scrim = new LinearGradient(0, 0, 0, h * 0.42f,
-                            0x61000000, 0x00000000, Shader.TileMode.CLAMP);
-                }
-                paint.setShader(scrim);
-                // 蒂P10：遮罩 42% 以下 alpha 恒 0，只画上
-                // 42% 区域，少一层全屏过度绘制，像素不变
-                canvas.drawRect(b.left, b.top, b.right,
-                        b.top + h * 0.42f, paint);
-                paint.setShader(null);
-                }
             }
 
             @Override
@@ -215,11 +187,6 @@ public final class Wallpaper {
         v.setBackground(create(c, kind));
     }
 
-    public static void apply(View v, Context c, int kind, boolean withTopScrim) {
-        if (v == null) return;
-        v.setBackground(create(c, kind, withTopScrim));
-    }
-
     /** 当前选中的背景（从偏好读） */
     public static int current(Context c) {
         return com.kemi.vault.Prefs.getWallpaper(c);
@@ -230,7 +197,4 @@ public final class Wallpaper {
         apply(v, c, current(c));
     }
 
-    public static void applyCurrent(View v, Context c, boolean withTopScrim) {
-        apply(v, c, current(c), withTopScrim);
-    }
 }

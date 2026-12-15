@@ -626,7 +626,7 @@ public class DetailActivity extends BaseActivity {
                 com.kemi.vault.ui.Wallpaper.current(this)));
         setContentView(outer);
         Ui.applySystemBarInsets(outer);
-        Ui.useLightSystemBarIcons(this);
+        Ui.applySystemBarIcons(this);
     }
 
     /** 分类名走库内定义（v3 随库）；未知 categoryId 显示未分类不串类 */

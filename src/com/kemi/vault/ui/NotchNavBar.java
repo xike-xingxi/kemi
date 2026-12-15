@@ -571,9 +571,9 @@ public final class NotchNavBar extends FrameLayout {
             canvas.clipPath(barPath);
 
             // 1.9.1 去底座白雾渐变（原白 22%→10% 整条填充，
-            // 真机读作两 tab 下方横向遮片）；底座只剩背后
-            // 模糊壁纸切片，选中面团保留。未选中图标 alpha
-            // 同步 68%→80% 保对比度（去雾后最低 4.92:1）。
+            // 真机读作两 tab 下方横向遮片）；1.9.2 按菜菜
+            // 裁定只删白雾 fill、恢复底座白描边（见下）。
+            // 未选中图标 alpha 80% 保留。
             paint.setStyle(Paint.Style.FILL);
 
             // 选中面团：静止用定稿弧段，中间帧用采样形变。
@@ -603,9 +603,17 @@ public final class NotchNavBar extends FrameLayout {
 
             canvas.restoreToCount(save);
 
-            // 1.9.1 底座整条描边（原白 56% 沿凹槽路径）一并
-            // 去掉，与白雾同属遮片观感；选中块自身描边、
-            // 按压涟漪、＋钮内衬均保留不动。
+            // 1.9.2 恢复底座白描边（白 56% 1dp 沿凹槽
+            // barPath）：描边是凹槽轮廓本体不是遮片，删它
+            // API<31 无模糊时底座无边界（菜菜裁定保留）。
+            // 只删白雾 fill；面团/600ms/＋钮内衬不动。
+            int save2 = canvas.save();
+            canvas.translate(0, top);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(density);
+            paint.setColor(0x8FFFFFFF);
+            canvas.drawPath(barPath, paint);
+            canvas.restoreToCount(save2);
 
             if (pressedSide >= 0) {
                 float pcx = NavGeometry.readableCenter(wDp, pressedSide)

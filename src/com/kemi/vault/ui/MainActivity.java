@@ -299,7 +299,7 @@ public class MainActivity extends BaseActivity {
         TextView title = Ui.labelOnBg(this, "可密", Ui.T_APP_TITLE);
         title.setSingleLine(true);
         topBar.addView(title);
-        TextView count = Ui.text(this, "", Ui.T_CAPTION, 0xCCFFFFFF);
+        TextView count = Ui.text(this, "", Ui.T_CAPTION, 0xE6FFFFFF); // 1.9.2 计数 80%→90% 白（去 scrim 配套）
         count.setTypeface(count.getTypeface(), android.graphics.Typeface.BOLD);
         count.setSingleLine(true);
         count.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -318,19 +318,19 @@ public class MainActivity extends BaseActivity {
         updateTrashBtn();
         topColumn.addView(topBar);
 
-        // ---- 搜索：深玻璃胶囊（C1-3 高 40、白 9% 底、
-        // 白 16% 描边、placeholder 白 72%）----
+        // ---- 搜索：深玻璃胶囊（C1-3 高 40；1.9.2 白纱
+        // 底 9%→5%、白 16% 描边、hint 纯白，去 scrim 配套）----
         LinearLayout searchBox = Ui.row(this);
         searchBox.setPadding(pad, Ui.dp(this, 2), pad, Ui.dp(this, 14));
         searchInput = Ui.input(this, "搜索名称、账号、网址");
         searchInput.setContentDescription("搜索名称、账号、网址");
         searchInput.setSingleLine(true);
         searchInput.setTextColor(0xFFFFFFFF);
-        // 1.9.1 scrim 减深后 hint 72%→90% 白保对比度（最低 4.64:1）
-        searchInput.setHintTextColor(0xE6FFFFFF);
+        // 1.9.2 hint 纯白（白纱 5% 叠顶栏 62/52 复算过线）
+        searchInput.setHintTextColor(0xFFFFFFFF);
         // 视觉胶囊高 40、触控高 48（InsetDrawable 上下各留 4）
         searchInput.setBackground(new android.graphics.drawable.InsetDrawable(
-                Ui.roundRectStroke(0x17FFFFFF, Ui.R_PILL, 0x29FFFFFF, 1, this),
+                Ui.roundRectStroke(0x0DFFFFFF, Ui.R_PILL, 0x29FFFFFF, 1, this),
                 0, Ui.dp(this, 4), 0, Ui.dp(this, 4)));
         searchInput.setMinHeight(Ui.dp(this, 48));
         searchInput.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 8), 0);
@@ -495,7 +495,7 @@ public class MainActivity extends BaseActivity {
         // root 只管顶部（躲开状态栏）；底栏自己吃 inset
         // 调底边距（C4-9），不给自绘 View 加 padding。
         Ui.applySystemBarInsets(root);
-        Ui.useLightSystemBarIcons(this);
+        Ui.applySystemBarIcons(this);
     }
 
     /**
