@@ -226,7 +226,7 @@ public class UnlockActivity extends BaseActivity {
         headBox.setPadding(hp, hp, hp, hp);
         headBox.addView(avatar, iconLp);
 
-        TextView title = Ui.labelOnBg(this, "可密", 30f);
+        TextView title = Ui.labelOnBg(this, "可密", Ui.T_DISPLAY);
         title.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -236,9 +236,10 @@ public class UnlockActivity extends BaseActivity {
 
         TextView subtitle = Ui.text(this,
                 isCreating ? "第一次使用，先给你的保险库设一个主密码" : "输入主密码解锁",
-                14f, Ui.TEXT_ON_BG_DIM);
+                Ui.T_BODY, Ui.TEXT_ON_BG_DIM);
         subtitle.setTypeface(subtitle.getTypeface(), android.graphics.Typeface.BOLD);
         subtitle.setGravity(Gravity.CENTER);
+        subtitle.setLineSpacing(0, 1.3f);
         subtitle.setPadding(0, Ui.dp(this, 8), 0, 0);
         headBox.addView(subtitle);
         root.addView(headBox,
@@ -267,12 +268,12 @@ public class UnlockActivity extends BaseActivity {
 
             TextView hint = Ui.text(this,
                 "这个密码是唯一的钥匙。忘了就真的打不开库里的东西，谁也帮不了——包括我。",
-                12f, Ui.WARN);
+                Ui.T_LABEL, Ui.WARN);
             hint.setPadding(0, Ui.dp(this, 12), 0, 0);
             hint.setLineSpacing(0, 1.25f);
             card.addView(hint);
 
-            strengthView = Ui.text(this, "", 12f, Ui.TEXT_DIM);
+            strengthView = Ui.text(this, "", Ui.T_LABEL, Ui.TEXT_DIM);
             strengthView.setPadding(0, Ui.dp(this, 8), 0, 0);
             card.addView(strengthView);
             android.text.TextWatcher confirmWatcher = new android.text.TextWatcher() {
@@ -321,13 +322,18 @@ public class UnlockActivity extends BaseActivity {
         root.addView(card);
 
         // 错误提示
-        errorView = Ui.text(this, "", 13f, Color.WHITE);
+        errorView = Ui.text(this, "", Ui.T_BODY_S, Color.WHITE);
         errorView.setTypeface(errorView.getTypeface(), android.graphics.Typeface.BOLD);
         errorView.setBackground(Ui.roundRect(0xCC6B0C0C, Ui.R_BADGE, this));
         errorView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         errorView.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+        errorView.setLineSpacing(0, 1.3f);
         errorView.setVisibility(View.GONE);
-        root.addView(errorView);
+        LinearLayout.LayoutParams errLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        errLp.topMargin = Ui.dp(this, Ui.SPACE_M);
+        root.addView(errorView, errLp);
         backupButton = Ui.secondaryButton(this, "用上次备份恢复");
         backupButton.setVisibility(View.GONE);
         backupButton.setOnClickListener(v -> recoverFromBackup());
@@ -353,6 +359,7 @@ public class UnlockActivity extends BaseActivity {
 
         // 主按钮
         actionButton = Ui.primaryButton(this, isCreating ? "创建保险库" : "解锁");
+        actionButton.setMinHeight(Ui.dp(this, 54)); // 主 CTA 高一档，拇指区好按
         Ui.pressable(actionButton);
         actionButton.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -370,12 +377,14 @@ public class UnlockActivity extends BaseActivity {
                 && com.kemi.vault.crypto.BiometricPromptHelper.isAvailable()
                 && com.kemi.vault.crypto.BiometricVault.isSupported(this)
                 && com.kemi.vault.crypto.BiometricVault.isEnabled(this)) {
-            fingerprintButton = Ui.text(this, bioLabel(), 15f,
+            fingerprintButton = Ui.text(this, bioLabel(), Ui.T_BUTTON,
                     com.kemi.vault.ui.Ui.TEXT_ON_BG);
             fingerprintButton.setGravity(Gravity.CENTER);
             fingerprintButton.setBackground(new GlassDrawable(this,
                     Ui.BTN_GLASS_TOP, Ui.BTN_GLASS_BOTTOM, Ui.GLASS_LINE_DARK, Ui.R_BTN));
-            fingerprintButton.setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 14)); fingerprintButton.setMinHeight(Ui.dp(this,48)); Ui.asButton(fingerprintButton, bioLabel());
+            fingerprintButton.setTypeface(fingerprintButton.getTypeface(),
+                    android.graphics.Typeface.BOLD);
+            fingerprintButton.setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 14)); fingerprintButton.setMinHeight(Ui.dp(this,54)); Ui.asButton(fingerprintButton, bioLabel());
             Ui.pressable(fingerprintButton);
             fingerprintButton.setOnClickListener(new View.OnClickListener() {
                 @Override

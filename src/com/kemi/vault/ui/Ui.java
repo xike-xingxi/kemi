@@ -114,6 +114,38 @@ public final class Ui {
     public static final float R_MICRO = 2f;
     public static final float R_PILL = 999f;
 
+    // ---- 字阶 token（星M4，1.8.9 全仓迁移）----
+    // 值与 1.8.8 现行字号逐一相同，只收口引用不改观感；
+    // 以后调字阶改这里一处。各页禁止再写字号字面量
+    // （徽章字随字数缩放的 T_BADGE_MIN 除外同属 token）。
+    public static final float T_CAPTION = 11f;      // 计数/脚注
+    public static final float T_LABEL = 12f;        // 字段名/提示
+    public static final float T_BODY_S = 13f;       // 次级正文/chip
+    public static final float T_BODY = 14f;         // 正文/行值
+    public static final float T_BUTTON = 15f;       // 按钮/输入框/顶栏操作
+    public static final float T_ROW_TITLE = 16f;    // 列表行标题
+    public static final float T_PAGE_TITLE = 17f;   // 顶栏标题/生成结果
+    public static final float T_ICON = 18f;         // 图标字形档（遗留）
+    public static final float T_APP_TITLE = 20f;    // 主页/二维码标题
+    public static final float T_STAT = 22f;         // 体检统计数字
+    public static final float T_DETAIL_TITLE = 26f; // 详情大标题
+    public static final float T_DISPLAY = 30f;      // 解锁页品牌字
+    public static final float T_TOTP = 32f;         // 动态验证码大字
+    public static final float T_BADGE_MIN = 10f;    // 多字徽章下限
+
+    // ---- 间距 token（星M4，1.8.9）----
+    // 4dp 网格 + 既有页面边距 18/卡内边距 14 两个具名值
+    // （改成 16/20 会动全部页面留白口径，本批不改数值）。
+    public static final float SPACE_XS = 4f;
+    public static final float SPACE_S = 8f;
+    public static final float SPACE_M = 12f;
+    public static final float SPACE_L = 16f;
+    public static final float SPACE_XL = 20f;
+    public static final float SPACE_XXL = 24f;
+    public static final float PAGE_PAD = 18f;
+    public static final float CARD_PAD = 14f;
+    public static final float TOUCH_MIN = 48f;
+
     private Ui() {
     }
 
@@ -184,7 +216,7 @@ public final class Ui {
      * 组内已置顶的账号行仍挂单条「置顶」标。
      */
     public static TextView pinBadge(Context c, boolean group) {
-        TextView t = text(c, group ? "📌 含置顶" : "📌 置顶", 11f, accent(c));
+        TextView t = text(c, group ? "含置顶" : "置顶", T_CAPTION, accent(c));
         t.setTypeface(t.getTypeface(), android.graphics.Typeface.BOLD);
         t.setGravity(Gravity.CENTER);
         t.setBackground(roundRect((accent(c) & 0x00FFFFFF) | 0x26000000, R_PILL, c));
@@ -419,7 +451,7 @@ public final class Ui {
 
     /** U05：小 pill 触控目标 48dp。玻璃描边白 35%，深/浅底都立得住 */
     public static TextView pill(Context c, String label, int textColor, int bgColor) {
-        TextView t = text(c, label, 13f, textColor);
+        TextView t = text(c, label, T_BODY_S, textColor);
         t.setGravity(Gravity.CENTER);
         t.setBackground(roundRectStroke(bgColor, R_PILL, GLASS_LINE_DARK, 1, c));
         pressable(t);
@@ -486,6 +518,245 @@ public final class Ui {
     /** 条目行卡（1.8.7 C3-2）：R_ROW=18 浅玻璃 */
     public static Drawable cardRow(Context c) {
         return bubble(R_ROW, c);
+    }
+
+    /**
+     * 自绘图标（星M7/U15 图标统一，1.8.9）：描边 1.8dp
+     * 圆头，与底栏钥匙/齿轮、顶栏 ⋯/排序钮同一笔画语言。
+     * 替代各 ROM 字形不一的 ‹ › ▾ × ＋ − 等文字图标；
+     * 阴/阳是老大定的显隐语义字，不在此列、保持文字。
+     * 纯装饰：无障碍语义由所在按钮的描述承担。
+     */
+    public static final class IconView extends View {
+        public static final int BACK = 0;
+        public static final int CHEVRON_RIGHT = 1;
+        public static final int CARET_DOWN = 2;
+        public static final int CARET_UP = 3;
+        public static final int CLOSE = 4;
+        public static final int PLUS = 5;
+        public static final int MINUS = 6;
+        public static final int CHECK = 7;
+        public static final int KEY = 8;
+        public static final int SEARCH = 9;
+
+        private int kind;
+        private final int color;
+        private final float sizeDp;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        public IconView(Context c, int kind, int color, float sizeDp) {
+            super(c);
+            this.kind = kind;
+            this.color = color;
+            this.sizeDp = sizeDp;
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        public void setKind(int kind) {
+            if (this.kind != kind) {
+                this.kind = kind;
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void onMeasure(int wSpec, int hSpec) {
+            int s = dp(getContext(), sizeDp);
+            setMeasuredDimension(
+                    MeasureSpec.getMode(wSpec) == MeasureSpec.EXACTLY
+                            ? MeasureSpec.getSize(wSpec) : s,
+                    MeasureSpec.getMode(hSpec) == MeasureSpec.EXACTLY
+                            ? MeasureSpec.getSize(hSpec) : s);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            Context c = getContext();
+            float cx = getWidth() / 2f;
+            float cy = getHeight() / 2f;
+            float r = Math.min(getWidth(), getHeight()) / 2f;
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setStrokeWidth(dp(c, 1.8f));
+            paint.setColor(color);
+            Path path = new Path();
+            switch (kind) {
+                case BACK:
+                    path.moveTo(cx + r * 0.35f, cy - r * 0.65f);
+                    path.lineTo(cx - r * 0.35f, cy);
+                    path.lineTo(cx + r * 0.35f, cy + r * 0.65f);
+                    canvas.drawPath(path, paint);
+                    break;
+                case CHEVRON_RIGHT:
+                    path.moveTo(cx - r * 0.35f, cy - r * 0.65f);
+                    path.lineTo(cx + r * 0.35f, cy);
+                    path.lineTo(cx - r * 0.35f, cy + r * 0.65f);
+                    canvas.drawPath(path, paint);
+                    break;
+                case CARET_DOWN:
+                    path.moveTo(cx - r * 0.6f, cy - r * 0.3f);
+                    path.lineTo(cx, cy + r * 0.35f);
+                    path.lineTo(cx + r * 0.6f, cy - r * 0.3f);
+                    canvas.drawPath(path, paint);
+                    break;
+                case CARET_UP:
+                    path.moveTo(cx - r * 0.6f, cy + r * 0.3f);
+                    path.lineTo(cx, cy - r * 0.35f);
+                    path.lineTo(cx + r * 0.6f, cy + r * 0.3f);
+                    canvas.drawPath(path, paint);
+                    break;
+                case CLOSE:
+                    canvas.drawLine(cx - r * 0.55f, cy - r * 0.55f,
+                            cx + r * 0.55f, cy + r * 0.55f, paint);
+                    canvas.drawLine(cx + r * 0.55f, cy - r * 0.55f,
+                            cx - r * 0.55f, cy + r * 0.55f, paint);
+                    break;
+                case PLUS:
+                    canvas.drawLine(cx - r * 0.65f, cy, cx + r * 0.65f, cy, paint);
+                    canvas.drawLine(cx, cy - r * 0.65f, cx, cy + r * 0.65f, paint);
+                    break;
+                case MINUS:
+                    canvas.drawLine(cx - r * 0.65f, cy, cx + r * 0.65f, cy, paint);
+                    break;
+                case CHECK:
+                    path.moveTo(cx - r * 0.65f, cy + r * 0.05f);
+                    path.lineTo(cx - r * 0.2f, cy + r * 0.5f);
+                    path.lineTo(cx + r * 0.65f, cy - r * 0.5f);
+                    canvas.drawPath(path, paint);
+                    break;
+                case SEARCH:
+                    canvas.drawCircle(cx - r * 0.18f, cy - r * 0.18f,
+                            r * 0.55f, paint);
+                    canvas.drawLine(cx + r * 0.25f, cy + r * 0.25f,
+                            cx + r * 0.7f, cy + r * 0.7f, paint);
+                    break;
+                case KEY:
+                default:
+                    canvas.drawCircle(cx - r * 0.45f, cy, r * 0.52f, paint);
+                    canvas.drawLine(cx + r * 0.05f, cy, cx + r * 0.95f, cy, paint);
+                    canvas.drawLine(cx + r * 0.62f, cy, cx + r * 0.62f,
+                            cy + r * 0.42f, paint);
+                    canvas.drawLine(cx + r * 0.95f, cy, cx + r * 0.95f,
+                            cy + r * 0.55f, paint);
+                    break;
+            }
+        }
+    }
+
+    /** 顶栏返回钮（自绘 ‹ + 文字，48dp 触控，六页共用） */
+    public static LinearLayout backButton(Context c) {
+        LinearLayout row = row(c);
+        row.setMinimumHeight(dp(c, TOUCH_MIN));
+        row.setMinimumWidth(dp(c, TOUCH_MIN));
+        row.setPadding(0, dp(c, SPACE_M), dp(c, SPACE_L), dp(c, SPACE_M));
+        row.addView(new IconView(c, IconView.BACK, TEXT_ON_BG_DIM, 20f));
+        TextView label = text(c, "返回", T_BUTTON, TEXT_ON_BG_DIM);
+        label.setTypeface(label.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        row.addView(label);
+        pressable(row);
+        asButton(row, "返回");
+        return row;
+    }
+
+    /** 48dp 图标钮（自绘图标居中，底由调用方给） */
+    public static FrameLayout iconButton(Context c, int kind, int color,
+                                         String desc, Drawable bg) {
+        FrameLayout btn = new FrameLayout(c);
+        btn.setBackground(bg);
+        btn.setMinimumWidth(dp(c, TOUCH_MIN));
+        btn.setMinimumHeight(dp(c, TOUCH_MIN));
+        IconView icon = new IconView(c, kind, color, 20f);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                dp(c, 20), dp(c, 20));
+        lp.gravity = Gravity.CENTER;
+        btn.addView(icon, lp);
+        pressable(btn);
+        asButton(btn, desc);
+        return btn;
+    }
+
+    /** 「＋ 再添加…」pill 行（自绘加号 + 文字，48dp） */
+    public static LinearLayout addAction(Context c, String label, String desc) {
+        LinearLayout row = row(c);
+        row.setBackground(roundRectStroke(CHIP_GLASS, R_PILL,
+                GLASS_LINE_DARK, 1, c));
+        row.setPadding(dp(c, CARD_PAD), dp(c, 10),
+                dp(c, CARD_PAD), dp(c, 10));
+        row.setMinimumHeight(dp(c, TOUCH_MIN));
+        row.addView(new IconView(c, IconView.PLUS, TEXT_ON_BG, 16f));
+        TextView t = text(c, label, T_BODY_S, TEXT_ON_BG);
+        t.setPadding(dp(c, SPACE_S), 0, 0, 0);
+        row.addView(t);
+        pressable(row);
+        asButton(row, desc);
+        return row;
+    }
+
+    /**
+     * 骨架卡容器（1.8.9 复核 B1）：脉冲是 INFINITE 动画，
+     * 卡片一旦脱离窗口就自停——只靠调用方 removeAllViews
+     * 撤卡时若没先停，脱树后 onPause 的 cancelAll(decorView)
+     * 遍历不到，动画永不停且强引用 Activity。detach 自停
+     * 兜底任何调用方；调用方撤卡前仍先 cancelAll（卡还没
+     * 挂上窗口就被撤时 detach 不触发，那条靠 cancelAll）。
+     */
+    private static final class SkeletonCard extends LinearLayout {
+        SkeletonCard(Context c) {
+            super(c);
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            Motion.stopPulse(this);
+            super.onDetachedFromWindow();
+        }
+    }
+
+    /**
+     * 加载骨架卡（星M6，1.8.9）：浅玻璃卡 + 灰条占位，
+     * 形状贴近待确认卡（标题/两行/按钮）。脉冲走
+     * Motion.pulse（减动效静态），detach 自停（见
+     * SkeletonCard）；读屏只读一句状态，占位条不逐个停靠。
+     * 占位条宽按卡片可用宽比例（weight），分屏/多窗口
+     * 不按整屏宽算、不溢出卡片。
+     */
+    public static LinearLayout skeletonCard(Context c, String statusDesc) {
+        LinearLayout card = new SkeletonCard(c);
+        styleCard(card, c);
+        card.setContentDescription(statusDesc);
+        card.setImportantForAccessibility(
+                View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        float[] widths = {0.45f, 0.82f, 0.62f};
+        for (int i = 0; i < widths.length; i++) {
+            LinearLayout row = new LinearLayout(c);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setImportantForAccessibility(
+                    View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            View bar = new View(c);
+            bar.setBackground(roundRect(0x1F000000, R_SMALL, c));
+            row.addView(bar, new LinearLayout.LayoutParams(
+                    0, dp(c, i == 0 ? 16 : 12), widths[i]));
+            row.addView(new View(c), new LinearLayout.LayoutParams(
+                    0, 1, 1f - widths[i]));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) lp.topMargin = dp(c, SPACE_M);
+            card.addView(row, lp);
+        }
+        View btnBar = new View(c);
+        btnBar.setBackground(roundRect(0x14000000, R_BTN, c));
+        btnBar.setImportantForAccessibility(
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(c, TOUCH_MIN));
+        blp.topMargin = dp(c, SPACE_L);
+        card.addView(btnBar, blp);
+        Motion.pulse(card);
+        return card;
     }
 
     /**
@@ -795,12 +1066,34 @@ public final class Ui {
     /** 一个标准卡片容器 */
     public static LinearLayout card(Context c) {
         LinearLayout ll = new LinearLayout(c);
+        styleCard(ll, c);
+        return ll;
+    }
+
+    /** 标准卡片样式（card 与 SkeletonCard 共用，防两处漂移） */
+    private static void styleCard(LinearLayout ll, Context c) {
         ll.setOrientation(LinearLayout.VERTICAL);
         ll.setBackground(bubble(R_CARD, c));
-        // 内边距 16 -> 14：配合选项行间距收紧，整体更贴合
-        int p = dp(c, 14);
+        // 内边距 14（CARD_PAD）：配合选项行间距收紧，整体更贴合
+        int p = dp(c, CARD_PAD);
         ll.setPadding(p, p, p, p);
-        return ll;
+        // 1.8.9 层级：浅卡补 2dp 柔影，与深玻璃顶/底栏
+        // 6dp 投影拉开浮层/内容两档，不再全靠描边分层
+        elevate(ll, R_CARD, 2f);
+    }
+
+    /** 给玻璃面补圆角 outline + elevation 柔影（不裁剪内容） */
+    public static void elevate(View v, float radiusDp, float elevationDp) {
+        if (v == null) return;
+        final float radiusPx = dp(v.getContext(), radiusDp);
+        v.setElevation(dp(v.getContext(), elevationDp));
+        v.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(),
+                        view.getHeight(), radiusPx);
+            }
+        });
     }
 
     /**
@@ -815,10 +1108,29 @@ public final class Ui {
         int p = dp(c, 20);
         card.setPadding(p, p, p, p);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
-        TextView title = labelOnBg(c, "", 17f);
+        // 1.8.9 空状态图标牌：主色玻璃圆 + 自绘钥匙，
+        // 与底栏密码本图标同形，空状态不再只有文字
+        FrameLayout medallion = new FrameLayout(c);
+        medallion.setBackground(new GlassDrawable(c,
+                accentGradTop(c), accentGradBottom(c),
+                GLASS_LINE_DARK, R_PILL));
+        medallion.setImportantForAccessibility(
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        IconView keyIcon = new IconView(c, IconView.KEY,
+                Color.WHITE, 26f);
+        FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(
+                dp(c, 26), dp(c, 26));
+        iconLp.gravity = Gravity.CENTER;
+        medallion.addView(keyIcon, iconLp);
+        LinearLayout.LayoutParams medLp = new LinearLayout.LayoutParams(
+                dp(c, 56), dp(c, 56));
+        medLp.gravity = Gravity.CENTER_HORIZONTAL;
+        medLp.bottomMargin = dp(c, SPACE_L);
+        card.addView(medallion, medLp);
+        TextView title = labelOnBg(c, "", T_PAGE_TITLE);
         title.setGravity(Gravity.CENTER);
         card.addView(title);
-        TextView guide = text(c, "", 13f, TEXT_ON_BG_DIM);
+        TextView guide = text(c, "", T_BODY_S, TEXT_ON_BG_DIM);
         guide.setGravity(Gravity.CENTER);
         guide.setLineSpacing(0, 1.35f);
         guide.setPadding(0, dp(c, 8), 0, dp(c, 16));
@@ -901,7 +1213,7 @@ public final class Ui {
     }
 
     public static TextView label(Context c, String s) {
-        TextView t = labelOnBg(c, s, 12f);
+        TextView t = labelOnBg(c, s, T_LABEL);
         // 星V2/V5：字段名进深玻璃 pill 衬底（同设置分区标题
         // 做法），滚到屏高 42% 遮罩归零处也不裸压亮光晕。
         // 上下间距改走 margin，padding 只留 pill 内边距。
@@ -936,7 +1248,7 @@ public final class Ui {
 
     /** U01：气泡卡/对话框内的字段标签——深字，别用白字 label() */
     public static TextView labelInCard(Context c, String s) {
-        TextView t = text(c, s, 12f, TEXT_DIM);
+        TextView t = text(c, s, T_LABEL, TEXT_DIM);
         t.setTypeface(t.getTypeface(), android.graphics.Typeface.BOLD);
         t.setPadding(dp(c, 2), dp(c, 10), 0, dp(c, 5));
         return t;
@@ -985,7 +1297,7 @@ public final class Ui {
         FrameLayout wrap = new FrameLayout(c);
 
         // 底层：居中的标题
-        TextView t = labelOnBg(c, title, 17f);
+        TextView t = labelOnBg(c, title, T_PAGE_TITLE);
         t.setGravity(Gravity.CENTER);
         // 标题可能是条目名（详情页直接拿条目标题当顶栏标题），
         // 太长时不截断会换行、把左右按钮那一层顶乱。单行 + 末尾省略
@@ -1024,7 +1336,7 @@ public final class Ui {
         // labelFor，无标签的框由调用方显式 setContentDescription。
         e.setHintTextColor(HINT);
         e.setTextColor(TEXT);
-        e.setTextSize(15f);
+        e.setTextSize(T_BUTTON);
         e.setBackground(slot(R_INPUT, c));
         int ph = dp(c, 12), pv = dp(c, 10);
         e.setPadding(ph, pv, ph, pv);
@@ -1082,7 +1394,7 @@ public final class Ui {
         e.setHint(hint);
         e.setHintTextColor(HINT);
         e.setTextColor(TEXT);
-        e.setTextSize(15f);
+        e.setTextSize(T_BUTTON);
         e.setSingleLine(true);
         e.setBackground(null);
         e.setPadding(dp(c, 12), dp(c, 10), dp(c, 6), dp(c, 10));
@@ -1093,7 +1405,7 @@ public final class Ui {
 
         final TextView eye = new TextView(c);
         eye.setText("阴");
-        eye.setTextSize(13f);
+        eye.setTextSize(T_BODY_S);
         eye.setTextColor(accent(c));
         eye.setGravity(Gravity.CENTER);
         // 之前铺的是深色兜底 SURFACE，压在白色气泡上变成一块黑，
@@ -1152,7 +1464,7 @@ public final class Ui {
 
     /** 主按钮 */
     public static TextView primaryButton(Context c, String label) {
-        TextView b = text(c, label, 15f, Color.WHITE);
+        TextView b = text(c, label, T_BUTTON, Color.WHITE);
         // 按钮文字保持加粗：按钮上是白字压彩色实底，
         // 不加粗会显得轻，压不住那块底
         b.setTypeface(b.getTypeface(), android.graphics.Typeface.BOLD);
@@ -1175,7 +1487,7 @@ public final class Ui {
         // 次按钮压在渐变背景上（星语 V2）：旧淡白纱白字亮区最差
         // 1.36:1。现深玻璃 48%→42%（压暗 B 后调回）+ 白描边
         // + 高光，白字含高光全屏 5.08–5.96:1，五套全过。
-        TextView b = text(c, label, 15f, TEXT_ON_BG);
+        TextView b = text(c, label, T_BUTTON, TEXT_ON_BG);
         b.setTypeface(b.getTypeface(), android.graphics.Typeface.BOLD);
         b.setGravity(Gravity.CENTER);
         b.setBackground(new GlassDrawable(c, BTN_GLASS_TOP, BTN_GLASS_BOTTOM,
@@ -1197,7 +1509,7 @@ public final class Ui {
      * 在浅色面上要用这一套：深字 + 淡淡的深色描边，底色只压一层极淡的暗纱。
      */
     public static TextView surfaceButton(Context c, String label) {
-        TextView b = text(c, label, 15f, TEXT);
+        TextView b = text(c, label, T_BUTTON, TEXT);
         b.setTypeface(b.getTypeface(), android.graphics.Typeface.BOLD);
         b.setGravity(Gravity.CENTER);
         GradientDrawable bg = new GradientDrawable(
@@ -1225,7 +1537,7 @@ public final class Ui {
      * 的浅底危险钮口径，不用满屏大红块）。
      */
     public static TextView dangerButton(Context c, String label) {
-        TextView b = text(c, label, 15f, DANGER);
+        TextView b = text(c, label, T_BUTTON, DANGER);
         b.setTypeface(b.getTypeface(), android.graphics.Typeface.BOLD);
         b.setGravity(Gravity.CENTER);
         b.setBackground(new GlassDrawable(c, 0xFFF9E9E9, 0xFFF3DCDC,

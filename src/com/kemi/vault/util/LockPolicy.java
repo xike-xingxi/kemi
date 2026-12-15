@@ -21,6 +21,26 @@ public final class LockPolicy {
     private LockPolicy() {
     }
 
+    /**
+     * 系统文件选择器（SAF）宽限时长（1.8.9 老大拍板）：
+     * 从点导出/导入拉起选择器起 5 分钟内回来不锁。
+     * 理由：「每次离开都验证」档下进选择器即算离开，
+     * 1.8.8 的先锁检查让该档导出/导入根本走不通；
+     * 30 秒/1 分钟档在选择器里找文件也常超时。
+     * 宽限是一次性的：只认紧接着的那次选择器返回
+     * （含取消），消费后立即作废，之后再离开照常按
+     * 验证档位锁；超过 5 分钟才回来同样照常锁。
+     * 宽限只存在进程内存里（App 字段），进程被杀
+     * 库本就不在内存、回解锁页，不落盘不延长。
+     */
+    public static final long SAF_GRACE_MS = 5L * 60L * 1000L;
+
+    /** SAF 宽限此刻是否有效（未授予/已过期/时钟回拨都无效） */
+    public static boolean safGraceValid(long grantedAtMs, long nowMs) {
+        return grantedAtMs > 0 && nowMs >= grantedAtMs
+                && nowMs - grantedAtMs <= SAF_GRACE_MS;
+    }
+
     /** 离开后台是否已到期（该重新验证） */
     public static boolean isBackgroundDue(int delaySeconds,
                                           long backgroundedAtMs,

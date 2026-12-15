@@ -72,10 +72,7 @@ public class QrActivity extends BaseActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // 顶栏：固定在滚动区外面，标题居中
-        TextView back = Ui.text(this, "‹ 返回", 15f, Ui.TEXT_ON_BG_DIM);
-        back.setTypeface(back.getTypeface(), android.graphics.Typeface.BOLD);
-        back.setPadding(0, Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14)); back.setMinHeight(Ui.dp(this, 48)); back.setMinWidth(Ui.dp(this, 48)); Ui.asButton(back, "返回");
-        Ui.pressable(back);
+        LinearLayout back = Ui.backButton(this);
         back.setOnClickListener(x -> finish());
         View top = Ui.topBar(this, back, "传一条", null);
         top.setPadding(pad, Ui.dp(this, 16), pad, Ui.dp(this, 8));
@@ -87,12 +84,12 @@ public class QrActivity extends BaseActivity {
         int hp = Ui.dp(this, 16);
         headBox.setPadding(hp, hp, hp, hp);
         String title = e.title.isEmpty() ? "这条记录" : e.title;
-        TextView t = Ui.labelOnBg(this, title, 20f); t.setSingleLine(true); t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        TextView t = Ui.labelOnBg(this, title, Ui.T_APP_TITLE); t.setSingleLine(true); t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         headBox.addView(t);
 
         String sub = !e.username.isEmpty() ? e.username : e.email;
         if (!sub.isEmpty()) {
-            TextView st = Ui.text(this, sub, 13f, Ui.TEXT_ON_BG_DIM); st.setSingleLine(true); st.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            TextView st = Ui.text(this, sub, Ui.T_BODY_S, Ui.TEXT_ON_BG_DIM); st.setSingleLine(true); st.setEllipsize(android.text.TextUtils.TruncateAt.END);
             st.setPadding(0, Ui.dp(this, 4), 0, 0);
             headBox.addView(st);
         }
@@ -130,12 +127,17 @@ public class QrActivity extends BaseActivity {
         int qrDp = Math.min(QR_SIZE_DP, Math.max(160, screenWdp - 64));
         final int sizePx = Ui.dp(this, qrDp);
         iv.setContentDescription("「" + title + "」的二维码");
+        // 1.8.9 骨架占位：编码在后台时先给同尺寸灰面+脉冲，
+        // 码到位停脉冲换图（减动效静态灰面）
+        iv.setBackground(Ui.roundRect(0x14000000, Ui.R_CARD, this));
+        Motion.pulse(iv);
         qrCard.addView(iv, new LinearLayout.LayoutParams(sizePx, sizePx));
-        TextView qrStatus = Ui.text(this, "正在生成二维码…", 13f, Ui.TEXT_DIM);
+        TextView qrStatus = Ui.text(this, "正在生成二维码…", Ui.T_BODY_S, Ui.TEXT_DIM);
         qrStatus.setGravity(Gravity.CENTER);
         qrCard.addView(qrStatus);
         if (payload == null) {
             // 星N21：编码失败显式报错，不画空码
+            Motion.stopPulse(iv);
             qrStatus.setText("这条记录编码失败，没法生成二维码。改用「导出加密库」整个传吧。");
             qrStatus.setTextColor(Ui.DANGER);
         } else {
@@ -150,8 +152,11 @@ public class QrActivity extends BaseActivity {
                 final Bitmap fBmp = bmp;
                 runOnUiThread(() -> {
                     if (isFinishing()) return;
+                    Motion.stopPulse(iv);
                     if (fBmp != null) {
+                        iv.setBackground(null);
                         iv.setImageBitmap(fBmp);
+                        Motion.crossFade(iv, Motion.CHIP_MS);
                         qrStatus.setVisibility(android.view.View.GONE);
                     } else {
                         qrStatus.setText("这条内容太长，塞不进一个二维码。\n改用「导出加密库」整个传吧。");
@@ -174,7 +179,7 @@ public class QrActivity extends BaseActivity {
             + "2. 把扫到的文字复制下来\n"
             + "3. 打开可密主页点「导入」，粘贴进去\n"
             + "不要通过聊天软件发送这段文字——里面是明文密码。",
-            13f, Ui.TEXT_ON_BG_DIM);
+            Ui.T_BODY_S, Ui.TEXT_ON_BG_DIM);
         hint.setGravity(Gravity.CENTER);
         hint.setLineSpacing(0, 1.35f);
         Ui.onBgBackdrop(hint, Ui.R_BTN); // 星V2/V5
@@ -223,7 +228,7 @@ public class QrActivity extends BaseActivity {
         }
         if (e.isDeleted()) sb.append("· 已在回收站（对方收到也会进回收站）\n");
         TextView info = Ui.text(this, sb.length() == 0 ? "（无内容）" : sb.toString().trim(),
-            13f, Ui.TEXT);
+            Ui.T_BODY_S, Ui.TEXT);
         info.setLineSpacing(0, 1.45f);
         info.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 2));
         infoCard.addView(info);
@@ -231,7 +236,7 @@ public class QrActivity extends BaseActivity {
         TextView warn = Ui.text(this,
             "注意：二维码里的内容是明文的。别人扫了就能看到，\n"
             + "别在有摄像头的场合打开，也别截图发出去。",
-            12f, Ui.WARN);
+            Ui.T_LABEL, Ui.WARN);
         warn.setPadding(0, Ui.dp(this, 10), 0, 0);
         warn.setLineSpacing(0, 1.35f);
         infoCard.addView(warn);

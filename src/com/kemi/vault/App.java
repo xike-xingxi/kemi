@@ -19,6 +19,8 @@ public class App extends Application {
     private int startedCount = 0;
     /** 已经因为「离开太久」锁过一次，避免重复锁 */
     private boolean lockedByBackground = false;
+    /** SAF 文件选择器一次性宽限授予时刻（0=无，见 LockPolicy） */
+    private long safGraceGrantedAt = 0L;
 
     public static App get() {
         return instance;
@@ -136,6 +138,45 @@ public class App extends Application {
     }
 
     /**
+     * 拉起系统文件选择器前授予一次性宽限（1.8.9）：
+     * 导出已先验主密码、导入是用户在解锁态主动发起，
+     * 选择器里停留不该被「每次离开」档挡下。只授予
+     * 一次、5 分钟有效（LockPolicy.SAF_GRACE_MS），
+     * 返回时 consumeSafGrace 消费；不授予给其它
+     * 离开场景，Autofill canFillNow 不认宽限。
+     */
+    public void grantSafGrace() {
+        safGraceGrantedAt = hasVault() ? System.currentTimeMillis() : 0L;
+    }
+
+    /**
+     * 选择器返回时消费宽限（成功/取消都消费，一次性）：
+     * 有效则清离开时刻+刷新闲置计时、返回 true，
+     * 调用方跳过本次锁检查，之后再离开照常按档位锁；
+     * 无效（没授予/超 5 分钟）返回 false，调用方走
+     * 原 requireReauthIfNeeded/canFillNow 锁检查。
+     * 无论有效无效都清授予，杜绝宽限被第二次离开复用。
+     */
+    public boolean consumeSafGrace() {
+        long grantedAt = safGraceGrantedAt;
+        safGraceGrantedAt = 0L;
+        if (!hasVault()
+                || !com.kemi.vault.util.LockPolicy.safGraceValid(
+                        grantedAt, System.currentTimeMillis())) {
+            return false;
+        }
+        backgroundedAt = 0L;
+        lockedByBackground = false;
+        touchActivity();
+        return true;
+    }
+
+    /** 选择器没拉起来时撤回宽限，别留着给下一次离开用 */
+    public void clearSafGrace() {
+        safGraceGrantedAt = 0L;
+    }
+
+    /**
      * 此刻能不能把明文交出去（星语 B1）：Autofill 认证页在
      * onResume 与点「填入」时、服务侧组装回填 Dataset 前，
      * 都必须现查这一句，不许用页面打开时的旧结论。
@@ -235,6 +276,7 @@ public class App extends Application {
         // 立刻又把库锁回去，变成解锁→跳转→再锁的死循环。
         this.backgroundedAt = 0L;
         this.lockedByBackground = false;
+        this.safGraceGrantedAt = 0L;
         this.lastActiveAt = System.currentTimeMillis();
     }
 
@@ -244,6 +286,7 @@ public class App extends Application {
 
     /** 锁定并清空 */
     public void lock() {
+        safGraceGrantedAt = 0L;
         // 星N8：锁库立刻清自己放进剪贴板的那份，不等定时器
         com.kemi.vault.util.ClipboardUtil.clearIfOurs(this);
         com.kemi.vault.ui.MainActivity.clearUiStateOnLock();

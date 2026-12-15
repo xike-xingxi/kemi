@@ -249,6 +249,25 @@ public class XingyuFixTest {
         check("备份提醒 近期导出过不提醒",
                 !LockPolicy.backupReminderDue(now - day, 3, 0, now));
 
+        // ---- 1.8.9 SAF 文件选择器一次性宽限（纯判定）----
+        // 一次性消费/清离开时刻在 App 层（Activity 生命周期
+        // 跑不了 JVM），这里测时限判定边界；消费后作废靠
+        // App.consumeSafGrace 先清授予再判定的代码路径。
+        check("SAF宽限 授予即刻有效",
+                LockPolicy.safGraceValid(t0, t0));
+        check("SAF宽限 4分59秒内有效（每次离开档也放行）",
+                LockPolicy.safGraceValid(t0, t0 + 299_000)
+                        && LockPolicy.isBackgroundDue(0, t0, t0 + 299_000));
+        check("SAF宽限 恰5分钟有效",
+                LockPolicy.safGraceValid(t0, t0 + LockPolicy.SAF_GRACE_MS));
+        check("SAF宽限 超5分钟失效照常锁",
+                !LockPolicy.safGraceValid(t0,
+                        t0 + LockPolicy.SAF_GRACE_MS + 1));
+        check("SAF宽限 没授予无效",
+                !LockPolicy.safGraceValid(0, t0));
+        check("SAF宽限 时钟回拨无效",
+                !LockPolicy.safGraceValid(t0, t0 - 1));
+
         System.out.println("===== 通过 " + passed + " / 失败 " + failed + " =====");
         if (failed > 0) System.exit(1);
     }

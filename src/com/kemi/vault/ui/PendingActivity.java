@@ -77,10 +77,7 @@ public class PendingActivity extends BaseActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // 顶栏：固定在滚动区外面，标题居中
-        TextView back = Ui.text(this, "‹ 返回", 15f, Ui.TEXT_ON_BG_DIM);
-        back.setTypeface(back.getTypeface(), android.graphics.Typeface.BOLD);
-        back.setPadding(0, Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14)); back.setMinHeight(Ui.dp(this, 48)); back.setMinWidth(Ui.dp(this, 48)); Ui.asButton(back, "返回");
-        Ui.pressable(back);
+        LinearLayout back = Ui.backButton(this);
         back.setOnClickListener(v -> finish());
         View top = Ui.topBar(this, back, "待确认", null);
         top.setPadding(pad, Ui.dp(this, 16), pad, Ui.dp(this, 8));
@@ -88,7 +85,7 @@ public class PendingActivity extends BaseActivity {
         LinearLayout introCard = Ui.card(this);
         TextView intro = Ui.text(this,
             "下面这些是你在别的 APP 登录后自动抓到的。\n"
-            + "看一眼：对就存进可密，不对就丢掉。", 13f, Ui.TEXT_DIM);
+            + "看一眼：对就存进可密，不对就丢掉。", Ui.T_BODY_S, Ui.TEXT_DIM);
         intro.setLineSpacing(0, 1.35f);
         introCard.addView(intro);
         root.addView(introCard);
@@ -119,21 +116,14 @@ public class PendingActivity extends BaseActivity {
         // 星P4：解密暂存移后台线程，主线程只显 loading；
         // 代次防陈旧（连刷/存完刷新时旧结果晚到不覆盖）
         final int gen = ++loadGen;
+        // 复核 B1：撤旧骨架前先停脉冲（INFINITE 动画脱树后
+        // onPause 的 cancelAll 遍历不到，会泄漏）；骨架卡
+        // detach 自停是第二道，这道管还没挂窗就被撤的情况
+        Motion.cancelAll(listContainer);
         listContainer.removeAllViews();
-        // 星V5 尾巴（REVIEW-184 非阻塞）：加载字原 TEXT_DIM
-        // 深字裸压壁纸约 1.9–2.3:1，改次级白+同款深衬底
-        // （白 90% 对衬底全屏最差 7.02–8.07:1，过 4.5:1）
-        TextView loading = Ui.text(this, "正在读取待确认记录…", 13f,
-                Ui.TEXT_ON_BG_DIM);
-        loading.setGravity(Gravity.CENTER);
-        loading.setPadding(Ui.dp(this, 8), Ui.dp(this, 18),
-                Ui.dp(this, 8), Ui.dp(this, 18));
-        Ui.onBgBackdrop(loading, Ui.R_PILL);
-        LinearLayout.LayoutParams loadingLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        loadingLp.gravity = Gravity.CENTER_HORIZONTAL;
-        listContainer.addView(loading, loadingLp);
+        // 1.8.9 星M6 骨架：占位卡形状贴近待确认卡，
+        // 脉冲走 Motion 门（减动效静态），读屏读状态一句
+        listContainer.addView(Ui.skeletonCard(this, "正在读取待确认记录"));
         new Thread(() -> {
             List<PendingSave.Item> items = store.all();
             int evicted = store.evictedCount();
@@ -145,6 +135,8 @@ public class PendingActivity extends BaseActivity {
     }
 
     private void renderItems(List<PendingSave.Item> items, int evicted) {
+        // 复核 B1：同 refresh，撤骨架前先停脉冲防无限动画泄漏
+        Motion.cancelAll(listContainer);
         listContainer.removeAllViews();
         if (evicted > 0) {
             // 星N20：满 20 条淘汰过最旧的，明说不静默
@@ -152,7 +144,7 @@ public class PendingActivity extends BaseActivity {
             TextView wt = Ui.text(this,
                     "待确认最多留 20 条，之前有 " + evicted
                     + " 条最旧的已被挤掉。及时处理下面的记录。",
-                    13f, Ui.WARN);
+                    Ui.T_BODY_S, Ui.WARN);
             wt.setLineSpacing(0, 1.35f);
             warn.addView(wt);
             listContainer.addView(warn);
@@ -164,12 +156,13 @@ public class PendingActivity extends BaseActivity {
             card.setGravity(Gravity.CENTER);
             int p = Ui.dp(this, 26);
             card.setPadding(p, p, p, p);
-            TextView t = Ui.text(this, "还没有待确认的记录", 14f, Ui.TEXT_DIM);
+            TextView t = Ui.text(this, "还没有待确认的记录", Ui.T_ROW_TITLE, Ui.TEXT);
+            t.setTypeface(t.getTypeface(), android.graphics.Typeface.BOLD);
             t.setGravity(Gravity.CENTER);
             card.addView(t);
             TextView s = Ui.text(this,
                 "在别的 APP 里登录一次，可密抓到之后就会出现在这儿。\n"
-                + "（记得先把自动填充打开）", 12f, Ui.TEXT_DIM);
+                + "（记得先把自动填充打开）", Ui.T_LABEL, Ui.TEXT_DIM);
             s.setGravity(Gravity.CENTER);
             s.setPadding(0, Ui.dp(this, 10), 0, 0);
             s.setLineSpacing(0, 1.4f);
@@ -190,13 +183,13 @@ public class PendingActivity extends BaseActivity {
         // 标题
         TextView title = Ui.text(this,
             it.title == null || it.title.isEmpty() ? "（未知来源）" : it.title,
-            16f, Ui.TEXT);
+            Ui.T_ROW_TITLE, Ui.TEXT);
         card.addView(title);
 
         // 时间
         String when = new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
                 .format(new Date(it.capturedAt));
-        TextView time = Ui.text(this, when, 12f, Ui.TEXT_DIM);
+        TextView time = Ui.text(this, when, Ui.T_LABEL, Ui.TEXT_DIM);
         time.setPadding(0, Ui.dp(this, 3), 0, Ui.dp(this, 8));
         card.addView(time);
 
@@ -205,7 +198,7 @@ public class PendingActivity extends BaseActivity {
             card.addView(fieldRow("来源", it.packageName.trim()));
             TextView pkgHint = Ui.text(this,
                 "存进可密后会关联这个 App，下次打开它登录能自动填。",
-                12f, Ui.TEXT_DIM);
+                Ui.T_LABEL, Ui.TEXT_DIM);
             pkgHint.setPadding(Ui.dp(this, 68), Ui.dp(this, 2), 0, Ui.dp(this, 6));
             pkgHint.setLineSpacing(0, 1.3f);
             card.addView(pkgHint);
@@ -264,10 +257,10 @@ public class PendingActivity extends BaseActivity {
         LinearLayout row = Ui.row(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
-        TextView l = Ui.text(this, "密码", 13f, Ui.TEXT_DIM);
+        TextView l = Ui.text(this, "密码", Ui.T_BODY_S, Ui.TEXT_DIM);
         l.setMinWidth(Ui.dp(this, 68));
         row.addView(l);
-        TextView v = Ui.text(this, "••••••", 14f, Ui.TEXT);
+        TextView v = Ui.text(this, "••••••", Ui.T_BODY, Ui.TEXT);
         v.setSingleLine(true);
         v.setEllipsize(android.text.TextUtils.TruncateAt.END);
         row.addView(v, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -288,11 +281,11 @@ public class PendingActivity extends BaseActivity {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
 
-        TextView l = Ui.text(this, label, 13f, Ui.TEXT_DIM);
+        TextView l = Ui.text(this, label, Ui.T_BODY_S, Ui.TEXT_DIM);
         l.setMinWidth(Ui.dp(this, 68));
         row.addView(l);
 
-        TextView v = Ui.text(this, value, 14f, Ui.TEXT);
+        TextView v = Ui.text(this, value, Ui.T_BODY, Ui.TEXT);
         v.setSingleLine(true);
         v.setEllipsize(android.text.TextUtils.TruncateAt.END);
         row.addView(v, new LinearLayout.LayoutParams(

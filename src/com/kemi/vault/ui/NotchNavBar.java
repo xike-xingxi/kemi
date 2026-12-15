@@ -637,7 +637,7 @@ public final class NotchNavBar extends FrameLayout {
                 float labelAlpha = clamp01((selectedness - 0.5f) * 2f);
                 float fontScale = c.getResources().getConfiguration()
                         .fontScale;
-                textPaint.setTextSize(15f * density * fontScale);
+                textPaint.setTextSize(Ui.T_BUTTON * density * fontScale);
                 String label = NAMES[side];
                 float labelW = textPaint.measureText(label);
                 // 大字体不撑高、不溢出可读区：超宽单行省略

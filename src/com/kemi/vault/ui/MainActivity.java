@@ -36,7 +36,7 @@ public class MainActivity extends BaseActivity {
     private LinearLayout listContainer;
     private EditText searchInput;
     /** 搜索框的清空按钮，有内容时才出现 */
-    private TextView searchClear;
+    private View searchClear;
     private LinearLayout emptyView;
     private TextView emptyTitle;
     private TextView emptyGuide;
@@ -296,18 +296,19 @@ public class MainActivity extends BaseActivity {
 
         LinearLayout topBar = Ui.row(this);
         topBar.setPadding(pad, Ui.dp(this, 14), pad, Ui.dp(this, 6));
-        TextView title = Ui.labelOnBg(this, "可密", 20f);
+        TextView title = Ui.labelOnBg(this, "可密", Ui.T_APP_TITLE);
         title.setSingleLine(true);
         topBar.addView(title);
-        TextView count = Ui.text(this, "", 11f, 0xCCFFFFFF);
+        TextView count = Ui.text(this, "", Ui.T_CAPTION, 0xCCFFFFFF);
         count.setTypeface(count.getTypeface(), android.graphics.Typeface.BOLD);
         count.setSingleLine(true);
         count.setEllipsize(android.text.TextUtils.TruncateAt.END);
         count.setPadding(Ui.dp(this, 8), 0, 0, Ui.dp(this, 2));
         // C1-2：count id 必须保住，refreshList 靠它取视图
         count.setId(android.R.id.text1);
-        topBar.addView(count);
-        topBar.addView(Ui.flexible(this));
+        // 大字体：计数占满剩余宽并省略，⋯ 钮不被挤出面板
+        topBar.addView(count, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         // ⋯ 弹层只放回收站/导入（C1-4，设置已是底栏一级入口）
         overflowBtn = new Ui.OverflowButton(this);
@@ -361,13 +362,11 @@ public class MainActivity extends BaseActivity {
         searchBox.addView(searchInput, new LinearLayout.LayoutParams(
                 0, Ui.dp(this, 48), 1f));
         // 清空按钮：与胶囊同行（C1-3），触控 48dp
-        searchClear = Ui.text(this, "×", 20f, Ui.TEXT_ON_BG_DIM);
-        searchClear.setGravity(Gravity.CENTER);
-        searchClear.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL,
-                Ui.GLASS_LINE_DARK, 1, this));
-        searchClear.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6)); searchClear.setMinHeight(Ui.dp(this,48)); searchClear.setMinWidth(Ui.dp(this,48)); Ui.asButton(searchClear, "清除搜索");
+        searchClear = Ui.iconButton(this, Ui.IconView.CLOSE,
+                Ui.TEXT_ON_BG_DIM, "清除搜索",
+                Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL,
+                        Ui.GLASS_LINE_DARK, 1, this));
         searchClear.setVisibility(View.GONE);
-        Ui.pressable(searchClear);
         searchClear.setOnClickListener(v -> searchInput.setText(""));
         searchBox.addView(searchClear);
         topColumn.addView(searchBox);
@@ -394,7 +393,7 @@ public class MainActivity extends BaseActivity {
             Prefs.setSortMode(this, (Prefs.getSortMode(this) + 1) % 3);
             lastFingerprint = "";
             rebuildChips(); refreshList();
-            Motion.fadeIn(listContainer, Motion.CHIP_MS);
+            Motion.crossFade(listContainer, Motion.CHIP_MS);
         });
         LinearLayout.LayoutParams sortLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -740,7 +739,7 @@ public class MainActivity extends BaseActivity {
             });
         }
         // 星M1 chip 选中态交叉淡入（160ms，减动效由 Motion 门关）
-        Motion.fadeIn(chipsBox, Motion.CHIP_MS);
+        Motion.crossFade(chipsBox, Motion.CHIP_MS);
     }
 
     private void addChip(String name, String categoryId) {
@@ -749,7 +748,7 @@ public class MainActivity extends BaseActivity {
         // C2-2：视觉高 32dp、触控 48dp（InsetDrawable 上下
         // 各留 8dp）；选中白 88% 底+白 55% 描边+加粗，去 ✓
         // 前缀（选中双信号=白底+粗体，读屏靠 checkable 态）
-        TextView chip = Ui.text(this, name, 13f,
+        TextView chip = Ui.text(this, name, Ui.T_BODY_S,
                 sel ? Ui.TEXT : Ui.TEXT_ON_BG);
         if (sel) {
             chip.setTypeface(chip.getTypeface(),
@@ -770,7 +769,7 @@ public class MainActivity extends BaseActivity {
         chip.setBackground(chipBg);
         Ui.pressable(chip);
         Ui.asCheckable(chip, name + (sel ? "，已选中" : ""), sel); // 星A2
-        chip.setOnClickListener(v -> { filterCategoryId = categoryId; lastFingerprint = ""; resetScrollOnNextRefresh = true; rebuildChips(); refreshList(); Motion.fadeIn(listContainer, Motion.CHIP_MS); });
+        chip.setOnClickListener(v -> { filterCategoryId = categoryId; lastFingerprint = ""; resetScrollOnNextRefresh = true; rebuildChips(); refreshList(); Motion.crossFade(listContainer, Motion.CHIP_MS); });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.rightMargin = Ui.dp(this, 8);
@@ -976,8 +975,11 @@ public class MainActivity extends BaseActivity {
         // C3-1：有数据时不再出现（空库时仍出现）
         if (!Prefs.isGuideShown(this) && q.isEmpty() && all.isEmpty()) {
             LinearLayout guide = Ui.card(this);
-            guide.addView(Ui.text(this, "第一次用？三步就顺手了", 15f, Ui.TEXT));
-            guide.addView(Ui.text(this, "1. 设置里开指纹解锁  2. 系统设置里开可密自动填充  3. 点底栏中间「＋」存第一条", 13f, Ui.TEXT_DIM));
+            TextView guideTitle = Ui.text(this, "第一次用？三步就顺手了", Ui.T_BUTTON, Ui.TEXT);
+            guideTitle.setTypeface(guideTitle.getTypeface(),
+                    android.graphics.Typeface.BOLD);
+            guide.addView(guideTitle);
+            guide.addView(Ui.text(this, "1. 设置里开指纹解锁  2. 系统设置里开可密自动填充  3. 点底栏中间「＋」存第一条", Ui.T_BODY_S, Ui.TEXT_DIM));
             TextView ok = Ui.pill(this, "知道了", Ui.accent(this), 0x1A000000);
             ok.setOnClickListener(v -> { Prefs.setGuideShown(this); lastFingerprint = ""; refreshList(); });
             guide.addView(ok);
@@ -1042,7 +1044,9 @@ public class MainActivity extends BaseActivity {
             listContainer.postDelayed(announcePending, 500);
         }
         if (items.isEmpty()) {
+            boolean wasGone = emptyView.getVisibility() != View.VISIBLE;
             emptyView.setVisibility(View.VISIBLE);
+            if (wasGone) Motion.enter(emptyView, Motion.CHIP_MS, 8f);
             if (all.isEmpty()) {
                 emptyTitle.setText("还没有密码");
                 emptyGuide.setText("把第一条账号存进来，之后找密码、复制、自动填充都方便。");
@@ -1168,6 +1172,7 @@ public class MainActivity extends BaseActivity {
 
         LinearLayout wrap = Ui.column(this);
         wrap.setBackground(Ui.cardRow(this)); // C3-2 R_ROW
+        Ui.elevate(wrap, Ui.R_ROW, 2f);
 
         // ---- 头部（可点，展开/收起）----
         LinearLayout head = Ui.row(this);
@@ -1183,6 +1188,7 @@ public class MainActivity extends BaseActivity {
         TextView badge = Ui.text(this, gMark, fieldMarkSize(gMark), badgeTextColor(fieldColor(gFieldId, gFieldName)));
         badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); // 星A2 装饰徽章
         badge.setGravity(Gravity.CENTER);
+        badge.setTypeface(badge.getTypeface(), android.graphics.Typeface.BOLD);
         badge.setBackground(Ui.roundRect(fieldColor(gFieldId, gFieldName), Ui.R_BADGE, this));
         // 星A7：42dp 改最小尺寸，大字体徽章能长开
         badge.setMinWidth(Ui.dp(this, 42));
@@ -1194,7 +1200,8 @@ public class MainActivity extends BaseActivity {
 
         LinearLayout mid = Ui.column(this);
         LinearLayout gTitleRow = Ui.row(this);
-        TextView t = Ui.text(this, first.title.isEmpty() ? "(未命名)" : first.title, 16f, Ui.TEXT);
+        TextView t = Ui.text(this, first.title.isEmpty() ? "(未命名)" : first.title, Ui.T_ROW_TITLE, Ui.TEXT);
+        t.setTypeface(t.getTypeface(), android.graphics.Typeface.BOLD);
         t.setSingleLine(true);
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         gTitleRow.addView(t, new LinearLayout.LayoutParams(
@@ -1219,7 +1226,7 @@ public class MainActivity extends BaseActivity {
         }
         if (group.size() > shownWho && sb.length() > 0) sb.append(" 等 ").append(group.size()).append(" 个");
         if (sb.length() == 0) sb.append(group.size()).append(" 个账号");
-        TextView sub = Ui.text(this, sb.toString(), 13f, Ui.TEXT_DIM);
+        TextView sub = Ui.text(this, sb.toString(), Ui.T_BODY_S, Ui.TEXT_DIM);
         sub.setSingleLine(true);
         sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
         sub.setPadding(0, Ui.dp(this, 3), 0, 0);
@@ -1228,12 +1235,11 @@ public class MainActivity extends BaseActivity {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         // 右边：账号数 + 箭头
-        TextView num = Ui.text(this, group.size() + " 个", 12f, Ui.accent(this));
+        TextView num = Ui.text(this, group.size() + " 个", Ui.T_LABEL, Ui.accent(this));
         num.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 6), 0);
         head.addView(num);
-        final TextView arrow = Ui.text(this, "▾", 13f, Ui.TEXT_DIM);
-        arrow.setImportantForAccessibility(
-                View.IMPORTANT_FOR_ACCESSIBILITY_NO); // 装饰字形，组头描述已带展开状态
+        final Ui.IconView arrow = new Ui.IconView(this,
+                Ui.IconView.CARET_DOWN, Ui.TEXT_DIM, 18f);
         head.addView(arrow);
 
         wrap.addView(head);
@@ -1255,7 +1261,7 @@ public class MainActivity extends BaseActivity {
                     : (!e.email.isEmpty() ? e.email
                     : (!e.phone.isEmpty() ? e.phone : "(无账号)"));
             LinearLayout whoRow = Ui.row(this);
-            TextView w = Ui.text(this, who, 14f, Ui.TEXT);
+            TextView w = Ui.text(this, who, Ui.T_BODY, Ui.TEXT);
             w.setSingleLine(true);
             w.setEllipsize(android.text.TextUtils.TruncateAt.END);
             whoRow.addView(w, new LinearLayout.LayoutParams(
@@ -1268,7 +1274,7 @@ public class MainActivity extends BaseActivity {
             LinearLayout rowBtns = Ui.row(this);
             rowBtns.setGravity(Gravity.CENTER_VERTICAL);
 
-            TextView cp = Ui.text(this, "复制", 13f, Ui.accent(this));
+            TextView cp = Ui.text(this, "复制", Ui.T_BODY_S, Ui.accent(this));
             cp.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
             cp.setBackground(Ui.roundRectStroke(0x1FFFFFFF, Ui.R_BADGE, 0x40FFFFFF, 1, this));
             Ui.pressable(cp); cp.setMinHeight(Ui.dp(this,48)); cp.setMinWidth(Ui.dp(this,48)); cp.setGravity(Gravity.CENTER); Ui.asButton(cp, "复制「" + e.title + "」" + who + " 的密码"); // 星A1
@@ -1299,7 +1305,7 @@ public class MainActivity extends BaseActivity {
         // 展开状态按组 key 记在 Activity 里，列表刷新（搜索、删条目）后不塌
         final boolean[] open = {expandedGroups.contains(item.key)};
         body.setVisibility(open[0] ? View.VISIBLE : View.GONE);
-        arrow.setText(open[0] ? "▴" : "▾");
+        arrow.setKind(open[0] ? Ui.IconView.CARET_UP : Ui.IconView.CARET_DOWN);
         Ui.asButton(head, first.title + "，" + group.size() + " 个账号，" + (open[0] ? "已展开" : "已收起"));
         head.setOnClickListener(v -> {
             open[0] = !open[0];
@@ -1307,8 +1313,8 @@ public class MainActivity extends BaseActivity {
             if (open[0]) expandedGroups.add(item.key);
             else expandedGroups.remove(item.key);
             body.setVisibility(open[0] ? View.VISIBLE : View.GONE);
-            arrow.setText(open[0] ? "▴" : "▾");
-            if (open[0]) Motion.fadeIn(body, Motion.CHIP_MS);
+            arrow.setKind(open[0] ? Ui.IconView.CARET_UP : Ui.IconView.CARET_DOWN);
+            if (open[0]) Motion.crossFade(body, Motion.CHIP_MS);
         });
 
         return wrap;
@@ -1322,6 +1328,7 @@ public class MainActivity extends BaseActivity {
         LinearLayout row = Ui.row(this);
         row.setTag(e.id); // 撤销恢复淡入按 id 精确找行
         row.setBackground(Ui.cardRow(this)); // C3-2 R_ROW=18
+        Ui.elevate(row, Ui.R_ROW, 2f);
         // C3-2 行高 ~64dp：上下 8 + 复制钮触控 48
         row.setPadding(Ui.dp(this, 14), Ui.dp(this, 8),
                 Ui.dp(this, 14), Ui.dp(this, 8));
@@ -1337,6 +1344,7 @@ public class MainActivity extends BaseActivity {
         TextView badge = Ui.text(this, mark, fieldMarkSize(mark), badgeTextColor(color));
         badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); // 星A2 装饰徽章
         badge.setGravity(Gravity.CENTER);
+        badge.setTypeface(badge.getTypeface(), android.graphics.Typeface.BOLD);
         badge.setBackground(Ui.roundRect(color, Ui.R_BADGE, this));
         badge.setMinWidth(Ui.dp(this, 42)); // 星A7 最小尺寸非固定
         badge.setMinHeight(Ui.dp(this, 42));
@@ -1348,7 +1356,8 @@ public class MainActivity extends BaseActivity {
 
         LinearLayout mid = Ui.column(this);
         LinearLayout titleRow = Ui.row(this);
-        TextView t = Ui.text(this, e.title.isEmpty() ? "(未命名)" : e.title, 16f, Ui.TEXT);
+        TextView t = Ui.text(this, e.title.isEmpty() ? "(未命名)" : e.title, Ui.T_ROW_TITLE, Ui.TEXT);
+        t.setTypeface(t.getTypeface(), android.graphics.Typeface.BOLD);
         t.setSingleLine(true);
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         titleRow.addView(t, new LinearLayout.LayoutParams(
@@ -1359,7 +1368,7 @@ public class MainActivity extends BaseActivity {
         String sub = e.subtitleFor(query);
         if (!sub.isEmpty() && (query == null || query.isEmpty())) sub = fieldName + " · " + sub;
         if (!sub.isEmpty()) {
-            TextView s = Ui.text(this, sub, 13f, Ui.TEXT_DIM);
+            TextView s = Ui.text(this, sub, Ui.T_BODY_S, Ui.TEXT_DIM);
             s.setSingleLine(true);
             s.setEllipsize(android.text.TextUtils.TruncateAt.END);
             s.setPadding(0, Ui.dp(this, 3), 0, 0);
@@ -1370,7 +1379,7 @@ public class MainActivity extends BaseActivity {
 
         // 右侧只留复制（C3-2 行内撤删除）；视觉高 36、
         // 触控 48（InsetDrawable 上下各留 6）
-        TextView copyBtn = Ui.text(this, "复制", 13f, Ui.accent(this));
+        TextView copyBtn = Ui.text(this, "复制", Ui.T_BODY_S, Ui.accent(this));
         copyBtn.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 14), 0);
         copyBtn.setBackground(new android.graphics.drawable.InsetDrawable(
                 Ui.roundRectStroke(0x1FFFFFFF, Ui.R_BADGE, 0x40FFFFFF, 1, this),
@@ -1490,7 +1499,7 @@ public class MainActivity extends BaseActivity {
     private void showUndoBar(final Entry e) {
         if (undoBar == null) return;
         undoBar.removeAllViews();
-        TextView msg = Ui.text(this, "已移入回收站「" + e.title + "」", 14f, Color.WHITE);
+        TextView msg = Ui.text(this, "已移入回收站「" + e.title + "」", Ui.T_BODY, Color.WHITE);
         undoBar.addView(msg, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView undo = Ui.pill(this, "撤销", Color.WHITE, 0x33FFFFFF); // 白 20% 压撤销条深玻璃，白字 5.10:1
         undo.setContentDescription("撤销，恢复这条");
@@ -1575,10 +1584,10 @@ public class MainActivity extends BaseActivity {
     /** 徽章字号随字数缩，别顶到方块边上 */
     private float fieldMarkSize(String mark) {
         switch (mark.length()) {
-            case 1:  return 15f;
-            case 2:  return 12f;
-            case 3:  return 11f;
-            default: return 10f; // U06 下限 10sp
+            case 1:  return Ui.T_BUTTON;
+            case 2:  return Ui.T_LABEL;
+            case 3:  return Ui.T_CAPTION;
+            default: return Ui.T_BADGE_MIN; // U06 下限 10sp
         }
     }
 

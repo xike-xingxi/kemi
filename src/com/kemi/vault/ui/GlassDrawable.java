@@ -15,8 +15,11 @@ import android.graphics.drawable.Drawable;
 /**
  * 液态玻璃面（星语台账 §5.4 保守版，原生手搓不引重库）。
  *
- * 三要素：纵向渐变底（上实下透）+ 顶部高光（白峰值 10%，
- * 到面板高 45% 处渐隐）+ 亮白描边 1.5dp。
+ * 四要素：纵向渐变底（上实下透）+ 顶部高光（白峰值 10%，
+ * 到面板高 45% 处渐隐）+ 底部内阴影（黑峰值 5%，面板高
+ * 70% 处起渐深，1.8.9 补玻璃厚度）+ 亮白描边 1.5dp。
+ * 底部阴影对深玻璃白字是加分项；对浅卡深字最差端
+ * 复算仍远过 4.5:1（见 IMPL-189 对比度表）。
  * GradientDrawable 叠不出高光渐隐层，所以自绘；
  * shader 按 bounds 缓存，尺寸不变不重建，静态层零每帧开销。
  *
@@ -33,6 +36,7 @@ public final class GlassDrawable extends Drawable {
     private final float strokePx;
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint highlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint shadePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path clipPath = new Path();
     private final RectF rectF = new RectF();
@@ -68,6 +72,10 @@ public final class GlassDrawable extends Drawable {
             highlightPaint.setShader(new LinearGradient(
                     0, b.top, 0, b.top + h * 0.45f,
                     0x1AFFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+            // 底部内阴影：70% 处透明 → 底边黑 5%
+            shadePaint.setShader(new LinearGradient(
+                    0, b.top + h * 0.70f, 0, b.bottom,
+                    0x00000000, 0x0D000000, Shader.TileMode.CLAMP));
         }
         rectF.set(b);
         clipPath.reset();
@@ -81,6 +89,9 @@ public final class GlassDrawable extends Drawable {
         highlightPaint.setAlpha(alpha);
         highlightPaint.setColorFilter(colorFilter);
         canvas.drawRect(b, highlightPaint);
+        shadePaint.setAlpha(alpha);
+        shadePaint.setColorFilter(colorFilter);
+        canvas.drawRect(b, shadePaint);
         canvas.restoreToCount(save);
 
         // 描边画在裁剪外、内缩半个线宽，边缘才锐利不被裁掉一半

@@ -118,23 +118,95 @@ public final class PasswordGenerator {
     }
 
     /**
-     * 短语词表（48 词）。强度估算必须按这个真实大小算：
-     * 每词熵 = log2(48) ≈ 5.58 bit，不是旧版拍脑袋的 11 bit
-     * （1.8.8 BUG-1：旧估算把 5 词短语显示成约 55 bit，
-     * 实际搜索空间只有约 28 bit，虚高近一倍）。
+     * 短语词表（512 词，1.8.9 扩充；原 48 词全保留）。
+     * 每词真实熵 = log2(512) = 9 bit。默认 6 词约 54 bit
+     * （不含偶尔追加的数字后缀），5 词 45 bit、7 词 63 bit。
+     * 体积：整表存一根空格分隔字符串（约 3.6KB 字符），
+     * 类加载时 split 一次；不用 512 个字符串常量，dex
+     * 字符串池只多一根长串。词形全小写字母、3–10 字母，
+     * 无重复（GenTest 断言唯一性/词形/数量）。
      */
-    private static final String[] PASSPHRASE_WORDS = {
-        "amber", "bison", "cobalt", "daisy", "ember", "falcon", "glacier", "harbor",
-        "ivory", "jasper", "kettle", "lantern", "meadow", "nectar", "orbit", "pebble",
-        "quartz", "raven", "saffron", "thistle", "umber", "velvet", "walnut", "yonder",
-        "zephyr", "basalt", "cinder", "drifter", "echo", "fjord", "granite", "hollow",
-        "indigo", "juniper", "kestrel", "lumen", "marble", "nimbus", "opal", "prism",
-        "quiver", "rivet", "summit", "tundra", "uplift", "vortex", "willow", "xenon",
-    };
+    private static final String PASSPHRASE_WORDS_JOINED =
+            "otter panda tiger zebra koala moose beaver camel "
+            + "donkey eagle gecko heron iguana jaguar kiwi lemur "
+            + "marmot narwhal ocelot puffin quokka raccoon serval tapir "
+            + "urchin wombat alpaca bobcat cheetah dolphin elephant flamingo "
+            + "gorilla hedgehog impala jackal kangaroo llama meerkat octopus "
+            + "penguin quail rhino sparrow turtle vulture walrus badger "
+            + "buffalo cobra coyote cricket cuckoo finch frog giraffe "
+            + "goat hamster hare hippo horse hyena ibex jellyfish "
+            + "acorn almond apricot aspen aster azalea bamboo banana "
+            + "barley basil beech beet berry birch blackberry blueberry "
+            + "bonsai buckeye buttercup cactus camellia carnation carrot cashew "
+            + "cedar celery cherry chestnut cilantro cinnamon citrus clover "
+            + "cocoa coconut coffee coriander corn cranberry crocus cucumber "
+            + "currant cypress dahlia dandelion dill dogwood elder fennel "
+            + "fern fig flax foxglove freesia gardenia garlic ginger "
+            + "ginseng grape guava hawthorn hazel heather hibiscus hickory "
+            + "amber bison cobalt daisy ember falcon glacier harbor "
+            + "ivory jasper kettle lantern meadow nectar orbit pebble "
+            + "quartz raven saffron thistle umber velvet walnut yonder "
+            + "zephyr basalt cinder drifter echo fjord granite hollow "
+            + "indigo juniper kestrel lumen marble nimbus opal prism "
+            + "quiver rivet summit tundra uplift vortex willow xenon "
+            + "canyon cavern cliff crater delta desert dune estuary "
+            + "forest gorge island lagoon marsh oasis plateau prairie "
+            + "anchor anvil apron arrow atlas basket beacon belt "
+            + "blanket bookcase bottle bowl bracelet broom brush bucket "
+            + "button cabinet cable cage calendar camera candle canoe "
+            + "canvas carpet cart castle ladder latch leather lens "
+            + "lever locket luggage magnet mallet map mask mast "
+            + "medal mirror mitten mosaic needle notebook paddle panel "
+            + "parcel pencil pendant pillow pitcher platter pocket quilt "
+            + "ribbon saddle satchel scale scarf scissors scoop shovel "
+            + "abbey alcove alley arcade arena atrium bakery balcony "
+            + "barn basilica bazaar boulevard bridge bungalow cabin cafe "
+            + "campus canal chapel citadel city cloister cottage courtyard "
+            + "cove depot district dock dome dungeon embassy estate "
+            + "factory farm ferry fortress fountain gallery garden gate "
+            + "gazebo granary haven highway hostel hotel house hut "
+            + "inn jetty kiosk kitchen laboratory library lighthouse lodge "
+            + "mansion market mill monastery monument motel office palace "
+            + "agate alabaster alloy aluminum amethyst aquamarine ash asphalt "
+            + "azurite bauxite beeswax beryl bitumen bone brass brick "
+            + "bronze burlap calcite carbon cardboard cashmere cement ceramic "
+            + "chalk charcoal chenille chiffon chrome clay cloth concrete "
+            + "copper coral cork cotton crystal damask denim diamond "
+            + "ebony emerald enamel felt flannel flint foam garnet "
+            + "glass gold graphite gravel gypsum hemp horn iron "
+            + "jade jet jute lace lacquer lapis latex lead "
+            + "aurora blizzard breeze cirrus cloud comet corona cyclone "
+            + "dawn daylight drizzle dusk eclipse equinox fog frost "
+            + "galaxy gale glimmer hail halo haze horizon hurricane "
+            + "lightning meteor mist monsoon moon moonbeam nebula noon "
+            + "nova overcast planet polaris quasar rainbow ray shower "
+            + "sky snow solstice star starlight storm stratus summer "
+            + "sun sunbeam sunrise sunset tempest thunder twilight typhoon "
+            + "umbra vapor waterspout weather whirlwind wind winter zenith "
+            + "actor agent archer artist astronaut author banker beekeeper "
+            + "botanist broker cadet carpenter caterer chemist coach collector "
+            + "composer cook curator dancer deputy diplomat diver drummer "
+            + "farmer fisherman foreman governor guard herder hunter inventor "
+            + "judge knight lawyer machinist mayor messenger miner monarch "
+            + "notary officer pastor pianist plumber porter professor ranger "
+            + "reporter salesman sculptor sheriff smith soprano surgeon tailor "
+            + "technician translator tutor vicar warden weaver yeoman zookeeper";
+    private static final String[] PASSPHRASE_WORDS =
+            PASSPHRASE_WORDS_JOINED.split(" ");
+    private static final java.util.Set<String> PASSPHRASE_WORD_SET =
+            new java.util.HashSet<>(java.util.Arrays.asList(PASSPHRASE_WORDS));
+
+    /** 生成器短语默认词数：6 词 × 9 bit ≈ 54 bit（已存选项优先） */
+    public static final int DEFAULT_PASSPHRASE_WORDS = 6;
 
     /** 短语词表大小（单测/强度估算共用一处事实源） */
     public static int passphraseWordCount() {
         return PASSPHRASE_WORDS.length;
+    }
+
+    /** 词表副本（单测验唯一性/词形；调用方改副本不污染原表） */
+    public static String[] passphraseWords() {
+        return PASSPHRASE_WORDS.clone();
     }
 
     /** 每词真实熵 bit = log2(词表大小) */
@@ -195,19 +267,35 @@ public final class PasswordGenerator {
         // 位数映射到 0~100，80 位就算很强
         int score = (int) Math.min(100, Math.round(bits / 80.0 * 100));
 
-        // 明显弱点直接压低
-        if (len < 8) score = Math.min(score, 25);
-        if (len < 12) score = Math.min(score, 60);
-        if (classes == 1) score = Math.min(score, 30);
+        // 明显弱点直接压低。短语例外：空格分隔的短语只有
+        // 小写一类、词数少时总长也短，按字符口径压分会把
+        // 54 bit 的 6 词短语压到 30 分，与真实熵不符；
+        // 短语分已由 effectiveBits 按词表口径算过。
+        if (!isPassphraseLike(password)) {
+            if (len < 8) score = Math.min(score, 25);
+            if (len < 12) score = Math.min(score, 60);
+            if (classes == 1) score = Math.min(score, 30);
+        }
         if (isCommonWeak(password)) score = Math.min(score, 10);
         return Math.max(0, Math.min(100, score));
+    }
+
+    /** 是否形如多词短语（3+ 字母词、分隔符 - _ 空格 .） */
+    static boolean isPassphraseLike(String p) {
+        if (p == null) return false;
+        String[] words = p.split("[-_ .]+");
+        if (words.length < 3) return false;
+        for (String w : words) {
+            if (!w.matches("[A-Za-z]{3,}[0-9]{0,2}")) return false;
+        }
+        return true;
     }
 
     /**
      * 有效熵估算（星N23）：基础熵扣掉重复字符、连续序列、
      * 键盘序列、整串周期重复的折扣。短语（多词）按词数估：
-     * 每词按词表真实熵 log2(48)≈5.58 bit（1.8.8 BUG-1，
-     * 旧版 11 bit/词虚高近一倍）；词尾 1-2 位数字是生成器
+     * 表内词按词表真实熵 log2(512)=9 bit
+     * （1.8.8 先按 48 词表真实熵纠虚高，1.8.9 扩到 512 词）；词尾 1-2 位数字是生成器
      * 追加的 0-99，按 log2(100) 计。分隔符固定不计熵。
      * 不按字符空间虚高、也不因只有小写被压死。
      */
@@ -228,15 +316,21 @@ public final class PasswordGenerator {
             }
         }
         if (alphaWords >= 3 && alphaWords == words.length) {
-            java.util.Set<String> uniq = new java.util.HashSet<>();
-            for (String w : words) {
-                uniq.add(w.replaceAll("[0-9]+$", "")
-                        .toLowerCase(java.util.Locale.ROOT));
-            }
+            // 诚实口径（1.8.9）：只有真在 512 词表里的词才按
+            // 每词 9 bit 计（生成器抽词的真实熵）；表外词是
+            // 人自己想的词、分布远非均匀，保守按 4 bit/词，
+            // 不拿词表熵给任意英文短语贴金。重复词打三五折。
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            double bits = 0;
             double perWord = passphraseBitsPerWord();
-            return uniq.size() * perWord
-                    + (words.length - uniq.size()) * perWord * 0.35
-                    + digitGroups * (Math.log(100) / Math.log(2));
+            for (String w : words) {
+                String base = w.replaceAll("[0-9]+$", "")
+                        .toLowerCase(java.util.Locale.ROOT);
+                double wordBits = PASSPHRASE_WORD_SET.contains(base)
+                        ? perWord : 4.0;
+                bits += seen.add(base) ? wordBits : wordBits * 0.35;
+            }
+            return bits + digitGroups * (Math.log(100) / Math.log(2));
         }
         java.util.Set<Character> uniq = new java.util.HashSet<>();
         for (int i = 0; i < len; i++) uniq.add(p.charAt(i));

@@ -167,6 +167,56 @@ public final class Motion {
         enter(v, durationMs, 0f);
     }
 
+    /**
+     * 内容已替换的交叉淡入（1.8.9）：从半透明起步而不是
+     * alpha 0——列表/chip/分组展开这类原地换内容，从 0
+     * 淡入会先闪一下空白（壁纸），0.35 起步只柔和衔接。
+     * OFF 瞬时落位；FADE_ONLY/FULL 同档（只动 alpha）。
+     */
+    public static void crossFade(View v, int durationMs) {
+        if (v == null) return;
+        int m = mode(v.getContext());
+        v.animate().cancel();
+        if (m == OFF) {
+            reset(v);
+            return;
+        }
+        float base = baseAlpha(v);
+        v.setAlpha(base * 0.35f);
+        v.animate().alpha(base).setDuration(durationMs)
+                .setInterpolator(EASE_OUT)
+                .withEndAction(() -> reset(v)).start();
+    }
+
+    // ---- 骨架脉冲（星M6）：只动 alpha，减动效静态 ----
+
+    private static final int PULSE_TAG = "kemi_motion_pulse".hashCode();
+
+    /** 骨架占位呼吸：alpha 0.55↔1，900ms 往返；OFF 不动 */
+    public static void pulse(View v) {
+        if (v == null || mode(v.getContext()) == OFF) return;
+        stopPulse(v);
+        android.animation.ObjectAnimator a =
+                android.animation.ObjectAnimator.ofFloat(v, "alpha", 0.55f, 1f);
+        a.setDuration(900);
+        a.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+        a.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+        a.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+        v.setTag(PULSE_TAG, a);
+        a.start();
+    }
+
+    /** 停骨架脉冲并复位 alpha（内容到位/页面暂停时调） */
+    public static void stopPulse(View v) {
+        if (v == null) return;
+        Object tag = v.getTag(PULSE_TAG);
+        if (tag instanceof android.animation.ObjectAnimator) {
+            ((android.animation.ObjectAnimator) tag).cancel();
+            v.setTag(PULSE_TAG, null);
+            v.setAlpha(baseAlphaQuiet(v));
+        }
+    }
+
     /** 淡出后 GONE 并复位（撤销条超时/点撤销共用） */
     public static void fadeOutGone(final View v, int durationMs) {
         if (v == null) return;
@@ -299,6 +349,7 @@ public final class Motion {
     /** 递归取消动画并复位（切后台/锁定清残影，BaseActivity.onPause 调） */
     public static void cancelAll(View root) {
         if (root == null) return;
+        stopPulse(root);
         root.animate().cancel();
         reset(root);
         if (root instanceof ViewGroup) {

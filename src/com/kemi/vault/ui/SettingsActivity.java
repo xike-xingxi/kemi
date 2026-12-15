@@ -131,10 +131,7 @@ public class SettingsActivity extends BaseActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // 顶栏：固定在滚动区外面
-        TextView back = Ui.text(this, "‹ 返回", 15f, Ui.TEXT_ON_BG_DIM);
-        back.setTypeface(back.getTypeface(), android.graphics.Typeface.BOLD);
-        back.setPadding(0, Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14)); back.setMinHeight(Ui.dp(this, 48)); back.setMinWidth(Ui.dp(this, 48)); Ui.asButton(back, "返回");
-        Ui.pressable(back);
+        LinearLayout back = Ui.backButton(this);
         back.setOnClickListener(v -> finish());
         View topWrap = Ui.topBar(this, back, "设置", null);
         topWrap.setPadding(pad, Ui.dp(this, 16), pad, Ui.dp(this, 8));
@@ -162,7 +159,7 @@ public class SettingsActivity extends BaseActivity {
                 : (afState == AUTOFILL_UNKNOWN
                     ? "这个系统版本查不到当前选的是哪个自动填充服务，点上面去系统设置里确认选的是「可密」。"
                     : "点上面的开关，在系统列表里选「可密」并授权，之后登录别的 APP 就能一键填账号密码。"),
-            12f, enabled ? Ui.TEXT_DIM : Ui.WARN);
+            Ui.T_LABEL, enabled ? Ui.TEXT_DIM : Ui.WARN);
         afHint.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 8));
         afHint.setLineSpacing(0, 1.35f);
         af.addView(afHint);
@@ -221,7 +218,7 @@ public class SettingsActivity extends BaseActivity {
 
         TextView bioNote = Ui.text(this,
             "开启后也可以用锁屏密码解锁。主密码别忘：换指纹录入后指纹会失效，那时只能输主密码。",
-            12f, Ui.TEXT_DIM);
+            Ui.T_LABEL, Ui.TEXT_DIM);
         bioNote.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 8));
         bioNote.setLineSpacing(0, 1.35f);
         sec.addView(bioNote);
@@ -328,11 +325,23 @@ public class SettingsActivity extends BaseActivity {
             "回收站保留 30 天，超期自动彻底删除。彻底删除的条目导入旧备份"
             + "不会复活（删除记录保留 365 天，覆盖导入也保留本机删除记录）。"
             + "分类会随加密备份一起走，换手机不丢。",
-            12f, Ui.TEXT_DIM);
+            Ui.T_LABEL, Ui.TEXT_DIM);
         dataHint.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 8));
         dataHint.setLineSpacing(0, 1.35f);
         data.addView(dataHint);
         root.addView(data);
+        // 1.8.9 SAF 宽限口径写给用户看：选文件不被锁挡，
+        // 但宽限有界、回来照常按规则（与 LockPolicy 一致）
+        TextView safNote = Ui.text(this,
+                "导出/导入选文件时有 5 分钟宽限，不会被自动锁定打断；选完回来照常按锁定规则。",
+                Ui.T_LABEL, Ui.TEXT_ON_BG_DIM);
+        Ui.onBgBackdrop(safNote, Ui.R_SMALL);
+        safNote.setLineSpacing(0, 1.3f);
+        LinearLayout.LayoutParams safLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        safLp.topMargin = Ui.dp(this, Ui.SPACE_S);
+        root.addView(safNote, safLp);
 
         root.addView(Ui.spacer(this, 20));
 
@@ -364,7 +373,7 @@ public class SettingsActivity extends BaseActivity {
         aboutHead.setGravity(Gravity.CENTER_VERTICAL);
         aboutHead.addView(sectionTitle("关于"));
         aboutHead.addView(Ui.flexible(this));
-        TextView verTv = Ui.text(this, "v" + ver, 12f, Ui.TEXT_ON_BG_DIM);
+        TextView verTv = Ui.text(this, "v" + ver, Ui.T_LABEL, Ui.TEXT_ON_BG_DIM);
         verTv.setPadding(0, 0, Ui.dp(this, 4), Ui.dp(this, 8));
         Ui.onBgBackdrop(verTv, Ui.R_PILL); // 星V2/V5
         aboutHead.addView(verTv);
@@ -375,8 +384,8 @@ public class SettingsActivity extends BaseActivity {
         // 原来的「版本 → 数字」整行清掉，换成开发者署名
         LinearLayout devRow = Ui.row(this);
         devRow.setGravity(Gravity.CENTER_VERTICAL);
-        devRow.addView(Ui.text(this, "开发者：", 14f, Ui.TEXT_DIM));
-        devRow.addView(Ui.text(this, "星稀挚爱沈小可", 14f, Ui.TEXT));
+        devRow.addView(Ui.text(this, "开发者：", Ui.T_BODY, Ui.TEXT_DIM));
+        devRow.addView(Ui.text(this, "星稀挚爱沈小可", Ui.T_BODY, Ui.TEXT));
         devRow.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 8));
         about.addView(devRow);
 
@@ -386,7 +395,7 @@ public class SettingsActivity extends BaseActivity {
             "加密方式\n主密码 → PBKDF2-HMAC-SHA256（新库 60 万次）→ AES-256-GCM\n\n"
             + "库文件里除了盐和迭代次数，其余全是密文。\n"
             + "主密码本身不落盘；开启指纹后，它以系统 Keystore 加密的密文托管在本机。",
-            12f, Ui.TEXT_DIM);
+            Ui.T_LABEL, Ui.TEXT_DIM);
         cryptoInfo.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 6));
         cryptoInfo.setLineSpacing(0, 1.35f);
         about.addView(cryptoInfo);
@@ -549,7 +558,7 @@ public class SettingsActivity extends BaseActivity {
 
     private TextView sectionTitle(String s) {
         // 分区标题进深玻璃 pill，白字不再裸压亮光晕
-        TextView t = Ui.labelOnBg(this, s, 12f);
+        TextView t = Ui.labelOnBg(this, s, Ui.T_LABEL);
         t.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL,
                 Ui.GLASS_LINE_DARK, 1, this));
         t.setPadding(Ui.dp(this, 12), Ui.dp(this, 6),
@@ -789,7 +798,7 @@ public class SettingsActivity extends BaseActivity {
         box.setPadding(pad, Ui.dp(this, 10), pad, Ui.dp(this, 6));
 
         TextView tip = Ui.text(this, "分类会随加密备份一起走，换手机不丢。",
-                12f, Ui.TEXT_DIM);
+                Ui.T_LABEL, Ui.TEXT_DIM);
         tip.setPadding(0, 0, 0, Ui.dp(this, 8));
         box.addView(tip);
 
@@ -801,16 +810,16 @@ public class SettingsActivity extends BaseActivity {
             row.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 8));
 
             LinearLayout nameBox = Ui.column(this);
-            nameBox.addView(Ui.text(this, f.name, 15f, Ui.TEXT));
+            nameBox.addView(Ui.text(this, f.name, Ui.T_BUTTON, Ui.TEXT));
             if (f.builtin) {
-                TextView tag = Ui.text(this, "内置", 11f, Ui.TEXT_DIM);
+                TextView tag = Ui.text(this, "内置", Ui.T_CAPTION, Ui.TEXT_DIM);
                 tag.setPadding(0, Ui.dp(this, 1), 0, 0);
                 nameBox.addView(tag);
             }
             row.addView(nameBox);
             row.addView(Ui.flexible(this));
 
-            TextView ren = Ui.text(this, "改名", 13f, Ui.accent(this));
+            TextView ren = Ui.text(this, "改名", Ui.T_BODY_S, Ui.accent(this));
             ren.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); ren.setMinHeight(Ui.dp(this,48)); ren.setMinWidth(Ui.dp(this,48)); ren.setGravity(Gravity.CENTER); Ui.asButton(ren, "改名 " + f.name);
             ren.setBackground(Ui.roundRectStroke(0x1FFFFFFF, Ui.R_SMALL, 0x40FFFFFF, 1, this));
             Ui.pressable(ren);
@@ -818,7 +827,7 @@ public class SettingsActivity extends BaseActivity {
             row.addView(ren);
 
             if (!f.builtin) {
-                TextView del = Ui.text(this, "删除", 13f, Ui.DANGER);
+                TextView del = Ui.text(this, "删除", Ui.T_BODY_S, Ui.DANGER);
                 del.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); del.setMinHeight(Ui.dp(this,48)); del.setMinWidth(Ui.dp(this,48)); del.setGravity(Gravity.CENTER); Ui.asButton(del, "删除分类 " + f.name);
                 del.setBackground(Ui.roundRectStroke(0x1FFFF0F0, Ui.R_SMALL, 0x59D06060, 1, this));
                 Ui.pressable(del);
@@ -854,7 +863,7 @@ public class SettingsActivity extends BaseActivity {
         Ui.disableAutofill(in);
         in.setText(f.name);
         in.setTextColor(Ui.TEXT);
-        in.setTextSize(15f);
+        in.setTextSize(Ui.T_BUTTON);
         in.setBackground(Ui.slot(Ui.R_INPUT, this));
         int p = Ui.dp(this, 12);
         in.setPadding(p, Ui.dp(this, 10), p, Ui.dp(this, 10));
@@ -864,7 +873,7 @@ public class SettingsActivity extends BaseActivity {
         int bp = Ui.dp(this, 18);
         box.setPadding(bp, Ui.dp(this, 8), bp, Ui.dp(this, 8));
         TextView tip = Ui.text(this, "改名后，这个分类下的所有记录会自动跟着变。",
-                12f, Ui.TEXT_DIM);
+                Ui.T_LABEL, Ui.TEXT_DIM);
         tip.setPadding(0, 0, 0, Ui.dp(this, 10));
         box.addView(tip);
         box.addView(in);
@@ -944,7 +953,7 @@ public class SettingsActivity extends BaseActivity {
         in.setHint("比如 API / 工作 / 私人");
         in.setHintTextColor(Ui.HINT);
         in.setTextColor(Ui.TEXT);
-        in.setTextSize(15f);
+        in.setTextSize(Ui.T_BUTTON);
         in.setBackground(Ui.slot(Ui.R_INPUT, this));
         int p = Ui.dp(this, 12);
         in.setPadding(p, Ui.dp(this, 10), p, Ui.dp(this, 10));
@@ -1008,7 +1017,7 @@ public class SettingsActivity extends BaseActivity {
             swatch.setBackground(gd);
             swatch.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             row.addView(swatch, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 28)));
-            TextView name = Ui.text(this, Wallpaper.name(kind) + (kind == cur ? "  ✓ 当前" : ""), 15f, Ui.TEXT);
+            TextView name = Ui.text(this, Wallpaper.name(kind) + (kind == cur ? "  ✓ 当前" : ""), Ui.T_BUTTON, Ui.TEXT);
             name.setPadding(Ui.dp(this, 14), 0, 0, 0);
             row.addView(name);
             Ui.pressable(row);
@@ -1038,10 +1047,11 @@ public class SettingsActivity extends BaseActivity {
         row.setPadding(0, Ui.dp(this, 13), 0, Ui.dp(this, 13));
         row.setMinimumHeight(Ui.dp(this, 48));
 
-        TextView l = Ui.text(this, label, 14f, Ui.TEXT);
+        TextView l = Ui.text(this, label, Ui.T_BODY, Ui.TEXT);
+        l.setMaxLines(2);
         row.addView(l);
         if (value != null && !value.isEmpty()) {
-            TextView v = Ui.text(this, value, 13f, Ui.TEXT_DIM);
+            TextView v = Ui.text(this, value, Ui.T_BODY_S, Ui.TEXT_DIM);
             v.setSingleLine(true);
             v.setEllipsize(android.text.TextUtils.TruncateAt.END);
             v.setGravity(Gravity.END);
@@ -1050,10 +1060,8 @@ public class SettingsActivity extends BaseActivity {
         } else {
             row.addView(Ui.flexible(this));
         }
-        TextView arrow = Ui.text(this, "›", 17f, 0xFF3A3A4E);
-        arrow.setImportantForAccessibility(
-                View.IMPORTANT_FOR_ACCESSIBILITY_NO); // 装饰字形，行描述已带语义
-        row.addView(arrow);
+        row.addView(new Ui.IconView(this,
+                Ui.IconView.CHEVRON_RIGHT, 0xFF3A3A4E, 20f));
 
         Ui.pressable(row);
         row.setOnClickListener(onClick);
@@ -1070,11 +1078,12 @@ public class SettingsActivity extends BaseActivity {
         LinearLayout row = Ui.row(this);
         row.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 10));
         row.setMinimumHeight(Ui.dp(this, 48));
-        row.addView(Ui.text(this, label, 14f, Ui.TEXT));
-        row.addView(Ui.flexible(this));
+        TextView switchLabel = Ui.text(this, label, Ui.T_BODY, Ui.TEXT);
+        row.addView(switchLabel, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         final boolean[] state = {checked};
-        TextView sw = Ui.text(this, checked ? "开" : "关", 13f, checked ? Ui.OK : Ui.TEXT_DIM);
+        TextView sw = Ui.text(this, checked ? "开" : "关", Ui.T_BODY_S, checked ? Ui.OK : Ui.TEXT_DIM);
         sw.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 10));
         sw.setMinHeight(Ui.dp(this, 48));
         sw.setMinWidth(Ui.dp(this, 64));
@@ -1103,7 +1112,7 @@ public class SettingsActivity extends BaseActivity {
     /** B-8 诊断弹层：文本可长按复制，半屏内滚 */
     private void showBioDiagnose() {
         String diag = com.kemi.vault.crypto.BiometricVault.diagnose(this);
-        TextView tv = Ui.text(this, diag, 13f, Ui.TEXT);
+        TextView tv = Ui.text(this, diag, Ui.T_BODY_S, Ui.TEXT);
         tv.setTextIsSelectable(true);
         tv.setLineSpacing(0, 1.4f);
         int pad = Ui.dp(this, 20);
@@ -1221,7 +1230,7 @@ public class SettingsActivity extends BaseActivity {
         EditText confirmPw = o3[0];
         
 
-        TextView strength = Ui.text(this, "", 12f, Ui.TEXT_DIM);
+        TextView strength = Ui.text(this, "", Ui.T_LABEL, Ui.TEXT_DIM);
         strength.setPadding(0, Ui.dp(this, 8), 0, 0);
         box.addView(strength);
         newPw.addTextChangedListener(new android.text.TextWatcher() {
@@ -1238,7 +1247,7 @@ public class SettingsActivity extends BaseActivity {
         });
 
         TextView warn = Ui.text(this,
-            "改完之后，其他地方用旧密码就打不开了。旧备份文件仍是旧密码，记得重新导出一份。", 12f, Ui.WARN);
+            "改完之后，其他地方用旧密码就打不开了。旧备份文件仍是旧密码，记得重新导出一份。", Ui.T_LABEL, Ui.WARN);
         warn.setPadding(0, Ui.dp(this, 10), 0, 0);
         box.addView(warn);
 
@@ -1493,18 +1502,43 @@ public class SettingsActivity extends BaseActivity {
         i.setType("application/octet-stream");
         i.putExtra(Intent.EXTRA_TITLE,
                 uniqueExportName("可密备份", ".kemivault"));
-        startActivityForResult(i, REQ_EXPORT);
+        launchSaf(i, REQ_EXPORT);
+    }
+
+    /**
+     * 拉起系统文件选择器（1.8.9 SAF 宽限）：先授予
+     * 一次性 5 分钟宽限再拉起，回来 onActivityResult
+     * 消费；拉不起来（无选择器）撤回宽限并明说。
+     * 系统界面不套可密页面转场（override 0,0）。
+     */
+    private void launchSaf(Intent i, int req) {
+        App.get().grantSafGrace();
+        try {
+            startActivityForResult(i, req);
+            overridePendingTransition(0, 0);
+        } catch (Exception e) {
+            App.get().clearSafGrace();
+            toast("这台手机上找不到文件选择器，没法导出/导入");
+        }
     }
 
     @Override
     protected void onActivityResult(int req, int result, Intent data) {
         super.onActivityResult(req, result, data);
-        if (result != RESULT_OK || data == null || data.getData() == null) return;
+        boolean safReq = req == REQ_EXPORT || req == REQ_IMPORT
+                || req == REQ_EXPORT_CSV;
+        if (!safReq) return;
 
-        // 1.8.8 A3：本回调在 onResume 之前。在系统文件选择器
-        // 里停留超过验证档位回来，先锁检查再写明文/导入，
-        // 不许先把 CSV 写出、之后 onResume 才锁。
-        if (App.get().requireReauthIfNeeded() || !App.get().canFillNow()) {
+        // 1.8.9 SAF 宽限：拉起选择器时授予的一次性宽限
+        // 在这里消费（选文件/取消都消费）。5 分钟内回来
+        // 不锁（含「每次离开」档），消费后宽限作废、再
+        // 离开照常按档位锁。宽限无效/超时走 1.8.8 A3
+        // 原口径：本回调在 onResume 之前，先锁检查再写
+        // 明文/导入，不许先写 CSV、之后 onResume 才锁。
+        boolean grace = App.get().consumeSafGrace();
+        if (!grace
+                && (App.get().requireReauthIfNeeded()
+                        || !App.get().canFillNow())) {
             App.get().lock();
             Toast.makeText(this, "停留太久已自动锁定，先解锁再重新导出/导入",
                     Toast.LENGTH_LONG).show();
@@ -1512,6 +1546,7 @@ public class SettingsActivity extends BaseActivity {
             finish();
             return;
         }
+        if (result != RESULT_OK || data == null || data.getData() == null) return;
 
         Uri uri = data.getData();
 
@@ -1599,7 +1634,7 @@ public class SettingsActivity extends BaseActivity {
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("text/csv");
         i.putExtra(Intent.EXTRA_TITLE, uniqueExportName("可密导出", ".csv"));
-        startActivityForResult(i, REQ_EXPORT_CSV);
+        launchSaf(i, REQ_EXPORT_CSV);
     }
 
     // ---- 导入 ----
@@ -1607,7 +1642,7 @@ public class SettingsActivity extends BaseActivity {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("*/*");
-        startActivityForResult(i, REQ_IMPORT);
+        launchSaf(i, REQ_IMPORT);
     }
 
     private void handleImport(Uri uri) {

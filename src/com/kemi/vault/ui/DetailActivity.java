@@ -139,15 +139,15 @@ public class DetailActivity extends BaseActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // 顶栏：固定在滚动区外面，标题居中
-        TextView back = Ui.text(this, "‹ 返回", 15f, Ui.TEXT_ON_BG_DIM);
-        back.setTypeface(back.getTypeface(), android.graphics.Typeface.BOLD);
-        back.setPadding(0, Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14)); back.setMinHeight(Ui.dp(this, 48)); back.setMinWidth(Ui.dp(this, 48)); Ui.asButton(back, "返回");
-        Ui.pressable(back);
+        LinearLayout back = Ui.backButton(this);
         back.setOnClickListener(v -> finish());
 
-        TextView edit = Ui.text(this, "编辑", 15f, Ui.TEXT_ON_BG);
+        TextView edit = Ui.text(this, "编辑", Ui.T_BUTTON, Ui.TEXT_ON_BG);
         edit.setTypeface(edit.getTypeface(), android.graphics.Typeface.BOLD);
-        edit.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), 0, Ui.dp(this, 14)); Ui.asButton(edit, "编辑「" + (entry.title.isEmpty() ? "未命名" : entry.title) + "」"); // 星A1
+        edit.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), 0, Ui.dp(this, 14));
+        edit.setMinHeight(Ui.dp(this, 48)); edit.setMinWidth(Ui.dp(this, 48));
+        edit.setGravity(Gravity.CENTER_VERTICAL);
+        Ui.asButton(edit, "编辑「" + (entry.title.isEmpty() ? "未命名" : entry.title) + "」"); // 星A1
         Ui.pressable(edit);
         edit.setOnClickListener(v -> {
             Intent i = new Intent(this, EditActivity.class);
@@ -175,7 +175,10 @@ public class DetailActivity extends BaseActivity {
         LinearLayout headBox = Ui.column(this);
         int hp = Ui.dp(this, 16);
         headBox.setPadding(hp, hp, hp, hp);
-        TextView title = Ui.labelOnBg(this, entry.title.isEmpty() ? "(未命名)" : entry.title, 26f);
+        TextView title = Ui.labelOnBg(this, entry.title.isEmpty() ? "(未命名)" : entry.title, Ui.T_DETAIL_TITLE);
+        title.setMaxLines(2);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        title.setLineSpacing(0, 1.15f);
         headBox.addView(title);
 
         // 星V7：分类名顶栏已显示，标题下不再重复一遍
@@ -184,7 +187,7 @@ public class DetailActivity extends BaseActivity {
         LinearLayout pinRow = Ui.row(this);
         pinRow.setPadding(0, Ui.dp(this, 10), 0, 0);
         TextView pinBtn = Ui.pill(this,
-                entry.pinned ? "📌 已置顶 · 点按取消" : "📌 置顶这条",
+                entry.pinned ? "已置顶 · 点按取消" : "置顶这条",
                 entry.pinned ? Ui.TEXT : Ui.TEXT_ON_BG,
                 entry.pinned ? 0xD9FFFFFF : Ui.CHIP_GLASS);
         pinBtn.setContentDescription(entry.pinned
@@ -204,7 +207,7 @@ public class DetailActivity extends BaseActivity {
             LinearLayout trashCard = Ui.card(this);
             trashCard.addView(Ui.text(this,
                 "这条在回收站里，30 天内可恢复，超期自动彻底删除。",
-                13f, Ui.WARN));
+                Ui.T_BODY_S, Ui.WARN));
             TextView restoreBtn = Ui.primaryButton(this, "恢复到列表");
             Ui.pressable(restoreBtn);
             restoreBtn.setOnClickListener(v -> {
@@ -226,7 +229,7 @@ public class DetailActivity extends BaseActivity {
         if (entry.username.isEmpty() && entry.email.isEmpty() && entry.password.isEmpty()
                 && entry.urls.isEmpty() && (entry.totpSecret == null || entry.totpSecret.isEmpty())) {
             LinearLayout hint = Ui.card(this);
-            hint.addView(Ui.text(this, "这条还没填账号密码，点右上「编辑」补上。", 14f, Ui.TEXT_DIM));
+            hint.addView(Ui.text(this, "这条还没填账号密码，点右上「编辑」补上。", Ui.T_BODY, Ui.TEXT_DIM));
             root.addView(hint);
             root.addView(Ui.spacer(this, 10));
         }
@@ -240,7 +243,7 @@ public class DetailActivity extends BaseActivity {
                 // 星N9：展示掩掉 userinfo 里的密码串，复制仍是原文
                 TextView l = Ui.text(this,
                         com.kemi.vault.util.DomainUtil.maskUserinfo(u),
-                        14f, Ui.LINK);
+                        Ui.T_BODY, Ui.LINK);
                 l.setPaintFlags(l.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG); // 星A8 链接下划线
                 l.setGravity(Gravity.CENTER_VERTICAL);
                 l.setMinHeight(Ui.dp(this, 48)); // 星A8
@@ -275,7 +278,7 @@ public class DetailActivity extends BaseActivity {
                 urlRow.addView(open);
                 card.addView(urlRow);
             }
-            card.addView(Ui.text(this, "点网址复制，点「打开」去浏览器", 12f, Ui.TEXT_DIM));
+            card.addView(Ui.text(this, "点网址复制，点「打开」去浏览器", Ui.T_LABEL, Ui.TEXT_DIM));
             root.addView(card);
             root.addView(Ui.spacer(this, 10));
         }
@@ -292,7 +295,7 @@ public class DetailActivity extends BaseActivity {
             if (entry.packageNames == null || entry.packageNames.isEmpty()) {
                 TextView none = Ui.text(this,
                     "未关联 App。在「编辑」里加上包名后，打开那个 App 登录时可密能认出这条。",
-                    13f, Ui.TEXT_DIM);
+                    Ui.T_BODY_S, Ui.TEXT_DIM);
                 none.setLineSpacing(0, 1.35f);
                 none.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
                 card.addView(none);
@@ -300,7 +303,7 @@ public class DetailActivity extends BaseActivity {
                 for (String pkg : entry.packageNames) {
                     LinearLayout pkgRow = Ui.row(this);
                     pkgRow.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
-                    TextView pv = Ui.text(this, pkg, 13f, Ui.TEXT);
+                    TextView pv = Ui.text(this, pkg, Ui.T_BODY_S, Ui.TEXT);
                     pv.setTypeface(android.graphics.Typeface.MONOSPACE);
                     pv.setSingleLine(true);
                     pv.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -338,11 +341,11 @@ public class DetailActivity extends BaseActivity {
             LinearLayout card = Ui.card(this);
 
             LinearLayout head = Ui.row(this);
-            TextView lbl = Ui.text(this, "密码", 12f, Ui.TEXT_DIM);
+            TextView lbl = Ui.text(this, "密码", Ui.T_LABEL, Ui.TEXT_DIM);
             head.addView(lbl);
             head.addView(Ui.flexible(this));
 
-            pwToggle = Ui.text(this, "阴", 14f, Ui.accent(this));
+            pwToggle = Ui.text(this, "阴", Ui.T_BODY, Ui.accent(this));
             pwToggle.setPadding(Ui.dp(this, 10), Ui.dp(this, 4), 0, Ui.dp(this, 4)); pwToggle.setMinHeight(Ui.dp(this,48)); pwToggle.setMinWidth(Ui.dp(this,56)); pwToggle.setGravity(Gravity.CENTER); Ui.asButton(pwToggle, "显示密码");
             Ui.pressable(pwToggle);
             pwToggle.setOnClickListener(v -> {
@@ -355,7 +358,7 @@ public class DetailActivity extends BaseActivity {
             head.addView(pwToggle);
             card.addView(head);
 
-            pwValueView = Ui.text(this, "", 18f, Ui.TEXT);
+            pwValueView = Ui.text(this, "", Ui.T_ICON, Ui.TEXT);
             pwValueView.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 8));
             pwValueView.setTypeface(android.graphics.Typeface.MONOSPACE);
             card.addView(pwValueView);
@@ -378,12 +381,12 @@ public class DetailActivity extends BaseActivity {
             card.addView(Ui.labelInCard(this, "动态验证码"));
 
             LinearLayout codeRow = Ui.row(this);
-            totpCodeView = Ui.text(this, "------", 32f, Ui.TEXT);
+            totpCodeView = Ui.text(this, "------", Ui.T_TOTP, Ui.TEXT);
             totpCodeView.setTypeface(android.graphics.Typeface.MONOSPACE);
             codeRow.addView(totpCodeView);
             codeRow.addView(Ui.hspacer(this, 14));
 
-            totpTimerView = Ui.text(this, "", 13f, Ui.TEXT_DIM);
+            totpTimerView = Ui.text(this, "", Ui.T_BODY_S, Ui.TEXT_DIM);
             codeRow.addView(totpTimerView);
             card.addView(codeRow);
             totpBar = new View(this);
@@ -421,7 +424,7 @@ public class DetailActivity extends BaseActivity {
             });
             head.addView(cpNotes);
             card.addView(head);
-            TextView n = Ui.text(this, "••••••（点按显示）", 14f, Ui.TEXT_DIM);
+            TextView n = Ui.text(this, "••••••（点按显示）", Ui.T_BODY, Ui.TEXT_DIM);
             n.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
             n.setLineSpacing(0, 1.3f);
             n.setMinHeight(Ui.dp(this, 48));
@@ -457,7 +460,7 @@ public class DetailActivity extends BaseActivity {
             for (Map.Entry<String, String> e : entry.custom.entrySet()) {
                 if (KEY_QQ.equals(e.getKey()) || KEY_WECHAT.equals(e.getKey())) continue;
                 LinearLayout row = Ui.row(this);
-                TextView k = Ui.text(this, e.getKey(), 13f, Ui.TEXT_DIM);
+                TextView k = Ui.text(this, e.getKey(), Ui.T_BODY_S, Ui.TEXT_DIM);
                 row.addView(k);
                 row.addView(Ui.flexible(this));
 
@@ -484,7 +487,7 @@ public class DetailActivity extends BaseActivity {
                             : expiry == com.kemi.vault.util.ExpiryUtil.EXPIRING
                                     ? "（还有 " + daysLeft[0] + " 天到期）"
                                     : "";
-                    val = Ui.text(this, val0 + suffix, 14f,
+                    val = Ui.text(this, val0 + suffix, Ui.T_BODY,
                             expiryAlert ? Ui.DANGER : Ui.TEXT);
                     if (expiryAlert) {
                         val.setTypeface(val.getTypeface(),
@@ -493,7 +496,7 @@ public class DetailActivity extends BaseActivity {
                     }
                     val.setContentDescription(key + " " + val0 + suffix);
                 } else {
-                    val = Ui.text(this, "••••••", 14f, Ui.TEXT);
+                    val = Ui.text(this, "••••••", Ui.T_BODY, Ui.TEXT);
                     final boolean[] valShown = {false};
                     Ui.pressable(val);
                     Ui.asButton(val, key + "已隐藏，点按显示");
@@ -520,7 +523,7 @@ public class DetailActivity extends BaseActivity {
 
                 // QQ / 微信：多给一个「打开」按钮，省得自己去翻手机
                 if (launchable) {
-                    TextView open = Ui.text(this, "打开", 13f, Ui.accent(this));
+                    TextView open = Ui.text(this, "打开", Ui.T_BODY_S, Ui.accent(this));
                     open.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); open.setMinHeight(Ui.dp(this,48)); open.setMinWidth(Ui.dp(this,48)); open.setGravity(Gravity.CENTER); Ui.asButton(open, "打开");
                     open.setBackground(Ui.roundRectStroke(0x1FFFFFFF, Ui.R_SMALL, 0x40FFFFFF, 1, this));
                     Ui.pressable(open);
@@ -545,12 +548,12 @@ public class DetailActivity extends BaseActivity {
             SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault());
             for (Entry.PasswordHistory h : entry.history) {
                 LinearLayout row = Ui.row(this);
-                TextView t = Ui.text(this, f.format(new Date(h.changedAt)), 12f, Ui.TEXT_DIM);
+                TextView t = Ui.text(this, f.format(new Date(h.changedAt)), Ui.T_LABEL, Ui.TEXT_DIM);
                 row.addView(t);
                 row.addView(Ui.flexible(this));
 
                 final String oldPw = h.password;
-                final TextView show = Ui.text(this, "••••••", 13f, Ui.TEXT);
+                final TextView show = Ui.text(this, "••••••", Ui.T_BODY_S, Ui.TEXT);
                 show.setTypeface(android.graphics.Typeface.MONOSPACE);
                 final boolean[] shown = {false};
                 Ui.pressable(show);
@@ -613,7 +616,7 @@ public class DetailActivity extends BaseActivity {
             // 这行在气泡外面，直接压在渐变背景上。
             // 原来用的深灰 (0xFF5C5C68) 压在深紫底色上等于看不见，
             // 换成背景专用的半透明白。
-            12f, Ui.TEXT_ON_BG_DIM);
+            Ui.T_LABEL, Ui.TEXT_ON_BG_DIM);
         meta.setPadding(Ui.dp(this, 4), Ui.dp(this, 16), 0, 0);
         Ui.onBgBackdrop(meta, Ui.R_PILL); // 星V2/V5
         root.addView(meta);
@@ -799,8 +802,8 @@ public class DetailActivity extends BaseActivity {
         row.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
 
         LinearLayout box = Ui.column(this);
-        box.addView(Ui.text(this, label, 12f, Ui.TEXT_DIM));
-        TextView v = Ui.text(this, value, 15f, Ui.TEXT);
+        box.addView(Ui.text(this, label, Ui.T_LABEL, Ui.TEXT_DIM));
+        TextView v = Ui.text(this, value, Ui.T_BUTTON, Ui.TEXT);
         v.setPadding(0, Ui.dp(this, 2), 0, 0);
         Ui.pressable(v);
         v.setOnClickListener(x -> copy(value, label));
@@ -821,7 +824,7 @@ public class DetailActivity extends BaseActivity {
         row.addView(cp, cpLp2);
 
         if (launchable && isLaunchable(label, value)) {
-            TextView open = Ui.text(this, "打开", 13f, Ui.accent(this));
+            TextView open = Ui.text(this, "打开", Ui.T_BODY_S, Ui.accent(this));
             open.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); open.setMinHeight(Ui.dp(this,48)); open.setMinWidth(Ui.dp(this,48)); open.setGravity(Gravity.CENTER); Ui.asButton(open, "打开");
             open.setBackground(Ui.roundRectStroke(0x1FFFFFFF, Ui.R_SMALL, 0x40FFFFFF, 1, this));
             Ui.pressable(open);
@@ -879,16 +882,16 @@ public class DetailActivity extends BaseActivity {
     private void addFieldCard(LinearLayout root, String label, String value, boolean secret) {
         LinearLayout card = Ui.card(this);
         LinearLayout head = Ui.row(this);
-        head.addView(Ui.text(this, label, 12f, Ui.TEXT_DIM));
+        head.addView(Ui.text(this, label, Ui.T_LABEL, Ui.TEXT_DIM));
         head.addView(Ui.flexible(this));
-        TextView cp = Ui.text(this, "复制", 13f, Ui.accent(this));
+        TextView cp = Ui.text(this, "复制", Ui.T_BODY_S, Ui.accent(this));
         cp.setPadding(Ui.dp(this, 10), Ui.dp(this, 4), 0, Ui.dp(this, 4));
         Ui.pressable(cp);
         cp.setOnClickListener(v -> { copy(value, label); Motion.copied(cp); });
         head.addView(cp);
         card.addView(head);
 
-        TextView v = Ui.text(this, value, 15f, Ui.TEXT);
+        TextView v = Ui.text(this, value, Ui.T_BUTTON, Ui.TEXT);
         v.setPadding(0, Ui.dp(this, 7), 0, Ui.dp(this, 3));
         card.addView(v);
 

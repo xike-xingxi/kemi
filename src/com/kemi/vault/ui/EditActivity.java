@@ -257,8 +257,11 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
         // ---- 顶栏 ----
         LinearLayout top = Ui.row(this);
-        TextView cancel = Ui.text(this, "取消", 15f, Ui.TEXT_ON_BG_DIM);
-        cancel.setPadding(0, Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14)); Ui.asButton(cancel, "取消编辑");
+        TextView cancel = Ui.text(this, "取消", Ui.T_BUTTON, Ui.TEXT_ON_BG_DIM);
+        cancel.setPadding(0, Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14));
+        cancel.setMinHeight(Ui.dp(this, 48)); cancel.setMinWidth(Ui.dp(this, 48));
+        cancel.setGravity(Gravity.CENTER_VERTICAL);
+        Ui.asButton(cancel, "取消编辑");
         Ui.pressable(cancel);
         cancel.setOnClickListener(v -> onCancel());
         top.addView(cancel);
@@ -268,8 +271,11 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         // 所以这里占掉的宽度不会把标题拉偏。
         top.addView(Ui.flexible(this));
 
-        TextView paste = Ui.text(this, "粘贴识别", 15f, Ui.TEXT_ON_BG_DIM);
-        paste.setPadding(Ui.dp(this, 12), Ui.dp(this, 14), 0, Ui.dp(this, 14)); Ui.asButton(paste, "粘贴识别");
+        TextView paste = Ui.text(this, "粘贴识别", Ui.T_BUTTON, Ui.TEXT_ON_BG_DIM);
+        paste.setPadding(Ui.dp(this, 12), Ui.dp(this, 14), 0, Ui.dp(this, 14));
+        paste.setMinHeight(Ui.dp(this, 48)); paste.setMinWidth(Ui.dp(this, 48));
+        paste.setGravity(Gravity.CENTER_VERTICAL);
+        Ui.asButton(paste, "粘贴识别");
         Ui.pressable(paste);
         paste.setOnClickListener(v -> showPasteDialog());
         top.addView(paste);
@@ -279,7 +285,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         // 「取消」和「识别/保存」两边宽度差拉偏。
         android.widget.FrameLayout topWrap = new android.widget.FrameLayout(this);
 
-        TextView titleLabel = Ui.labelOnBg(this, isNew ? "新增" : "编辑", 17f);
+        TextView titleLabel = Ui.labelOnBg(this, isNew ? "新增" : "编辑", Ui.T_PAGE_TITLE);
         android.widget.FrameLayout.LayoutParams tlp =
                 new android.widget.FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -305,13 +311,13 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         fieldRow.setPadding(fp, Ui.dp(this, 11), fp, Ui.dp(this, 11)); fieldRow.setMinimumHeight(Ui.dp(this,48));
         Ui.pressable(fieldRow);
 
-        fieldValueView = Ui.text(this, FieldStore.displayName(this, fieldId), 14f, Ui.TEXT);
+        fieldValueView = Ui.text(this, FieldStore.displayName(this, fieldId), Ui.T_BODY, Ui.TEXT);
+        fieldValueView.setSingleLine(true);
+        fieldValueView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         fieldRow.addView(fieldValueView, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView arrow = Ui.text(this, "▾", 13f, Ui.TEXT_DIM);
-        arrow.setImportantForAccessibility(
-                View.IMPORTANT_FOR_ACCESSIBILITY_NO); // 装饰字形，行描述已带语义
-        fieldRow.addView(arrow);
+        fieldRow.addView(new Ui.IconView(this,
+                Ui.IconView.CARET_DOWN, Ui.TEXT_DIM, 18f));
 
         fieldRow.setOnClickListener(v -> showFieldPicker()); Ui.asButton(fieldRow, "选择分类");
         root.addView(fieldRow);
@@ -331,10 +337,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         root.addView(urlBox);
         renderUrls(urlBox);
 
-        TextView addUrl = Ui.text(this, "＋ 再添加一个网址", 13f, Ui.TEXT_ON_BG);
-        addUrl.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL, Ui.GLASS_LINE_DARK, 1, this));
-        addUrl.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); addUrl.setMinHeight(Ui.dp(this,48)); Ui.asButton(addUrl, "再添加一个网址"); // 描述不带＋字形
-        Ui.pressable(addUrl);
+        LinearLayout addUrl = Ui.addAction(this, "再添加一个网址", "再添加一个网址");
         addUrl.setOnClickListener(v -> {
             syncUrlInputs(urlBox);
             urls.add("");
@@ -348,7 +351,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             "填上这个账号所在 App 的包名（长这样：com.example.app），"
             + "打开那个 App 登录时可密能认出这条并自动填。"
             + "从「待确认」存进来的会自动带上，不用手填。",
-            12f, Ui.TEXT_ON_BG_DIM);
+            Ui.T_LABEL, Ui.TEXT_ON_BG_DIM);
         pkgHint.setLineSpacing(0, 1.3f);
         pkgHint.setPadding(Ui.dp(this, 2), 0, 0, Ui.dp(this, 6));
         Ui.onBgBackdrop(pkgHint, Ui.R_BTN); // 星V2/V5
@@ -425,7 +428,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         pwRow.addView(passwordInput, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView eye = Ui.text(this, "阴", 14f, Ui.TEXT_ON_BG);
+        TextView eye = Ui.text(this, "阴", Ui.T_BODY, Ui.TEXT_ON_BG);
         eye.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL, Ui.GLASS_LINE_DARK, 1, this));
         eye.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); eye.setMinHeight(Ui.dp(this,48)); eye.setMinWidth(Ui.dp(this,56)); eye.setGravity(Gravity.CENTER); Ui.asButton(eye, "显示密码");
         Ui.pressable(eye);
@@ -445,7 +448,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         root.addView(pwRow);
 
         // 强度条
-        strengthView = Ui.text(this, "", 12f, Ui.TEXT_ON_BG_DIM);
+        strengthView = Ui.text(this, "", Ui.T_LABEL, Ui.TEXT_ON_BG_DIM);
         strengthView.setPadding(Ui.dp(this, 2), Ui.dp(this, 6), 0, 0);
         Ui.onBgBackdrop(strengthView, Ui.R_PILL); // 星V2/V5 亮色字衬底
         strengthView.setVisibility(View.GONE); // 空时不留空 pill
@@ -490,7 +493,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                 | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         totpRow.addView(totpInput, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView totpEye = Ui.text(this, "阴", 14f, Ui.TEXT_ON_BG);
+        TextView totpEye = Ui.text(this, "阴", Ui.T_BODY, Ui.TEXT_ON_BG);
         totpEye.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL, Ui.GLASS_LINE_DARK, 1, this));
         totpEye.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
         totpEye.setMinHeight(Ui.dp(this, 48));
@@ -515,13 +518,13 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
         TextView totpHint = Ui.text(this,
             "阿里云、GitHub 这类站「两步验证」给的那串密钥填这里，以后直接出码，不用另装验证器。也可以整条粘 otpauth:// 链接，会自动拆出密钥和参数。",
-            12f, Ui.TEXT_ON_BG_DIM);
+            Ui.T_LABEL, Ui.TEXT_ON_BG_DIM);
         totpHint.setPadding(Ui.dp(this, 2), Ui.dp(this, 5), 0, 0);
         totpHint.setLineSpacing(0, 1.2f);
         Ui.onBgBackdrop(totpHint, Ui.R_BTN); // 星V2/V5
         root.addView(totpHint);
 
-        totpParamsView = Ui.text(this, "", 12f, Ui.INFO_ON_BG);
+        totpParamsView = Ui.text(this, "", Ui.T_LABEL, Ui.INFO_ON_BG);
         totpParamsView.setPadding(Ui.dp(this, 2), Ui.dp(this, 3), 0, 0);
         Ui.onBgBackdrop(totpParamsView, Ui.R_PILL); // 星V2/V5
         totpParamsView.setVisibility(View.GONE);
@@ -540,7 +543,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         TextView expiryHint = Ui.text(this,
                 "小提示：字段名带「过期」、值填日期（如 2027-01-31），"
                         + "详情页临期/过期会标红提醒。",
-                12f, Ui.TEXT_ON_BG_DIM);
+                Ui.T_LABEL, Ui.TEXT_ON_BG_DIM);
         expiryHint.setLineSpacing(0, 1.3f);
         expiryHint.setPadding(Ui.dp(this, 2), 0, 0, Ui.dp(this, 6));
         Ui.onBgBackdrop(expiryHint, Ui.R_BTN);
@@ -549,10 +552,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         root.addView(customContainer);
         renderCustoms();
 
-        TextView addCustom = Ui.text(this, "＋ 再加一个字段", 13f, Ui.TEXT_ON_BG);
-        addCustom.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL, Ui.GLASS_LINE_DARK, 1, this));
-        addCustom.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); addCustom.setMinHeight(Ui.dp(this,48)); Ui.asButton(addCustom, "再加一个字段"); // 描述不带＋字形
-        Ui.pressable(addCustom);
+        LinearLayout addCustom = Ui.addAction(this, "再加一个字段", "再加一个字段");
         addCustom.setOnClickListener(v -> {
             syncCustomInputs();
             customs.add(new String[]{"", ""});
@@ -734,7 +734,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         in.setHint("比如 API / 工作 / 私人 / 游戏");
         in.setHintTextColor(Ui.HINT);
         in.setTextColor(Ui.TEXT);
-        in.setTextSize(15f);
+        in.setTextSize(Ui.T_BUTTON);
         in.setBackground(Ui.slot(Ui.R_INPUT, this));
         int p = Ui.dp(this, 12);
         in.setPadding(p, Ui.dp(this, 10), p, Ui.dp(this, 10));
@@ -745,7 +745,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         box.setPadding(bp, Ui.dp(this, 8), bp, Ui.dp(this, 8));
         TextView tip = Ui.text(this, "新分类会加进列表，以后可以一直用，"
                 + "也会随加密备份一起走。\n建好之后能在设置里改名或删除。",
-                12f, Ui.TEXT_DIM);
+                Ui.T_LABEL, Ui.TEXT_DIM);
         tip.setPadding(0, 0, 0, Ui.dp(this, 10));
         box.addView(tip);
         box.addView(in);
@@ -798,7 +798,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         if (packageBox == null) return;
         packageBox.removeAllViews();
         if (packages.isEmpty()) {
-            TextView none = Ui.text(this, "还没关联 App", 13f, Ui.TEXT_ON_BG_DIM);
+            TextView none = Ui.text(this, "还没关联 App", Ui.T_BODY_S, Ui.TEXT_ON_BG_DIM);
             none.setPadding(Ui.dp(this, 2), Ui.dp(this, 4), 0, Ui.dp(this, 4));
             Ui.onBgBackdrop(none, Ui.R_PILL); // 星V2/V5
             packageBox.addView(none);
@@ -810,13 +810,13 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             row.setPadding(Ui.dp(this, 12), Ui.dp(this, 6),
                     Ui.dp(this, 6), Ui.dp(this, 6));
             row.setMinimumHeight(Ui.dp(this, 48));
-            TextView pv = Ui.text(this, pkg, 13f, Ui.TEXT);
+            TextView pv = Ui.text(this, pkg, Ui.T_BODY_S, Ui.TEXT);
             pv.setTypeface(android.graphics.Typeface.MONOSPACE);
             pv.setSingleLine(true);
             pv.setEllipsize(android.text.TextUtils.TruncateAt.END);
             row.addView(pv, new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            TextView rm = Ui.text(this, "删除", 13f, Ui.DANGER);
+            TextView rm = Ui.text(this, "删除", Ui.T_BODY_S, Ui.DANGER);
             rm.setPadding(Ui.dp(this, 12), Ui.dp(this, 10),
                     Ui.dp(this, 12), Ui.dp(this, 10));
             rm.setMinHeight(Ui.dp(this, 48));
@@ -892,9 +892,8 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
             if (urls.size() > 1) {
-                TextView rm = Ui.text(this, "×", 18f, Ui.TEXT_DIM);
-                rm.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6)); rm.setMinHeight(Ui.dp(this,48)); rm.setMinWidth(Ui.dp(this,48)); rm.setGravity(Gravity.CENTER); Ui.asButton(rm, "删除这条网址");
-                Ui.pressable(rm);
+                View rm = Ui.iconButton(this, Ui.IconView.CLOSE,
+                        Ui.TEXT_DIM, "删除这条网址", null);
                 rm.setOnClickListener(v -> {
                     syncUrlInputs(box);
                     String val = idx < urls.size() ? urls.get(idx) : "";
@@ -988,7 +987,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
         TextView tip = Ui.text(this,
                 "把网址、账号、密码那段话整段粘进来，可密自动认。\n"
-                + "比如：淘宝账号 xingxi 密码 abc123", 12f, Ui.TEXT_DIM);
+                + "比如：淘宝账号 xingxi 密码 abc123", Ui.T_LABEL, Ui.TEXT_DIM);
         tip.setPadding(0, 0, 0, Ui.dp(this, 10));
         box.addView(tip);
 
@@ -998,7 +997,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         pasteInput.setHint("在这里粘贴");
         pasteInput.setHintTextColor(Ui.HINT);
         pasteInput.setTextColor(Ui.TEXT);
-        pasteInput.setTextSize(14f);
+        pasteInput.setTextSize(Ui.T_BODY);
         pasteInput.setBackground(Ui.slot(Ui.R_INPUT, this));
         pasteInput.setPadding(Ui.dp(this, 12), Ui.dp(this, 10),
                 Ui.dp(this, 12), Ui.dp(this, 10));
@@ -1364,7 +1363,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
         // 标题
         TextView head = Ui.text(this,
-                "这个网站你还有 " + same.size() + " 个账号", 12f, Ui.TEXT_ON_BG_DIM);
+                "这个网站你还有 " + same.size() + " 个账号", Ui.T_LABEL, Ui.TEXT_ON_BG_DIM);
         head.setPadding(Ui.dp(this, 2), Ui.dp(this, 12), 0, Ui.dp(this, 2));
         Ui.onBgBackdrop(head, Ui.R_PILL); // 星V2/V5
         otherAccountsBox.addView(head);
@@ -1381,12 +1380,12 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             String who = !e.username.isEmpty() ? e.username
                     : (!e.email.isEmpty() ? e.email
                     : (!e.phone.isEmpty() ? e.phone : "（没填账号）"));
-            TextView whoTv = Ui.text(this, who, 14f, Ui.TEXT);
+            TextView whoTv = Ui.text(this, who, Ui.T_BODY, Ui.TEXT);
             whoTv.setSingleLine(true);
             whoTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
             texts.addView(whoTv);
             String sub = e.title == null || e.title.isEmpty() ? "未命名" : e.title;
-            TextView subTv = Ui.text(this, sub, 12f, Ui.TEXT_DIM);
+            TextView subTv = Ui.text(this, sub, Ui.T_LABEL, Ui.TEXT_DIM);
             subTv.setSingleLine(true);
             subTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
             texts.addView(subTv);
@@ -1394,7 +1393,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
             // 复制密码 —— 最常见的需求就是「我要用另一个号登」
-            TextView cp = Ui.text(this, "复制密码", 13f, Ui.accent(this));
+            TextView cp = Ui.text(this, "复制密码", Ui.T_BODY_S, Ui.accent(this));
             cp.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6)); cp.setMinHeight(Ui.dp(this,48)); cp.setGravity(Gravity.CENTER); Ui.asButton(cp, "复制密码");
             Ui.pressable(cp);
             cp.setOnClickListener(x -> {
@@ -1470,16 +1469,16 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
             // 左边：显示名（自己用过的后面加个浅色「用过」）
             LinearLayout left = Ui.column(this);
-            TextView name = Ui.text(this, site[1], 14f,
+            TextView name = Ui.text(this, site[1], Ui.T_BODY,
                     usedBefore ? Ui.OK : Ui.TEXT);
             left.addView(name);
-            TextView dom = Ui.text(this, site[0], 11f, Ui.TEXT_DIM);
+            TextView dom = Ui.text(this, site[0], Ui.T_CAPTION, Ui.TEXT_DIM);
             left.addView(dom);
             item.addView(left, new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
             if (usedBefore) {
-                TextView tag = Ui.text(this, "用过", 10f, Ui.OK);
+                TextView tag = Ui.text(this, "用过", Ui.T_BADGE_MIN, Ui.OK);
                 tag.setPadding(Ui.dp(this, 7), Ui.dp(this, 2),
                         Ui.dp(this, 7), Ui.dp(this, 2));
                 tag.setBackground(Ui.roundRect(0x2230A46C, Ui.R_TAG, this));
@@ -1604,7 +1603,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        final TextView label = Ui.text(this, title, 13f, Ui.TEXT_DIM);
+        final TextView label = Ui.text(this, title, Ui.T_BODY_S, Ui.TEXT_DIM);
         label.setPadding(Ui.dp(this, 4), 0, Ui.dp(this, 8), 0);
         left.addView(label);
         // 星V2/V5：勾选+标题整块进深玻璃衬底，白/次级字
@@ -1693,9 +1692,8 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             row.addView(valIn, new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.62f));
 
-            TextView rm = Ui.text(this, "×", 18f, Ui.TEXT_DIM);
-            rm.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), 0, Ui.dp(this, 6)); rm.setMinHeight(Ui.dp(this,48)); rm.setMinWidth(Ui.dp(this,48)); rm.setGravity(Gravity.CENTER); Ui.asButton(rm, "删除这个自定义字段");
-            Ui.pressable(rm);
+            View rm = Ui.iconButton(this, Ui.IconView.CLOSE,
+                    Ui.TEXT_DIM, "删除这个自定义字段", null);
             rm.setOnClickListener(v -> {
                 syncCustomInputs();
                 String[] cur = idx < customs.size() ? customs.get(idx) : null;
@@ -1863,7 +1861,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         String saved = Prefs.getGenOptions(this);
         int initLen = 20; boolean[] lower = {true}, upper = {true}, digits = {true},
                 symbols = {true}, noAmb = {true}, phrase = {false};
-        int[] words = {5};
+        int[] words = {com.kemi.vault.crypto.PasswordGenerator.DEFAULT_PASSPHRASE_WORDS};
         try {
             String[] p = saved.split(",");
             if (p.length >= 8) {
@@ -1894,23 +1892,25 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             }
             @Override public void afterTextChanged(android.text.Editable s) {}
         });
-        result.setTextSize(17f);
+        result.setTextSize(Ui.T_PAGE_TITLE);
         result.setSingleLine(false);
         result.setMaxLines(2);
         result.setTypeface(android.graphics.Typeface.MONOSPACE);
         box.addView(result);
-        TextView genStrength = Ui.text(this, "", 12f, Ui.TEXT_DIM);
+        TextView genStrength = Ui.text(this, "", Ui.T_LABEL, Ui.TEXT_DIM);
         genStrength.setPadding(0, Ui.dp(this, 6), 0, 0);
         box.addView(genStrength);
 
-        TextView lenLabel = Ui.text(this, "", 13f, Ui.TEXT_DIM);
+        TextView lenLabel = Ui.text(this, "", Ui.T_BODY_S, Ui.TEXT_DIM);
         lenLabel.setPadding(0, Ui.dp(this, 14), 0, 0);
         box.addView(lenLabel);
         LinearLayout lenRow = Ui.row(this);
-        TextView minus = Ui.pill(this, "−", Ui.TEXT, 0x1A000000);
-        minus.setContentDescription("减少长度"); // 星A3
-        TextView plus = Ui.pill(this, "＋", Ui.TEXT, 0x1A000000);
-        plus.setContentDescription("增加长度"); // 星A3
+        View minus = Ui.iconButton(this, Ui.IconView.MINUS, Ui.TEXT,
+                "减少长度", Ui.roundRectStroke(0x1A000000, Ui.R_PILL,
+                        Ui.GLASS_LINE_DARK, 1, this));
+        View plus = Ui.iconButton(this, Ui.IconView.PLUS, Ui.TEXT,
+                "增加长度", Ui.roundRectStroke(0x1A000000, Ui.R_PILL,
+                        Ui.GLASS_LINE_DARK, 1, this));
         android.widget.SeekBar lenBar = new android.widget.SeekBar(this);
         lenBar.setMax(44);
         // 初始滑条按已存选项定位（默认 20 位 -> progress 12），
@@ -1932,7 +1932,12 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                         .genLengthForProgress(lenBar.getProgress());
             }
             int len = charLen[0];
-            lenLabel.setText(phrase[0] ? "词数：" + words[0] + "（滑条调词数 4-8）" : "长度：" + len);
+            lenLabel.setText(phrase[0]
+                    ? "词数：" + words[0] + " · 约 "
+                            + Math.round(words[0] * com.kemi.vault.crypto
+                                    .PasswordGenerator.passphraseBitsPerWord())
+                            + " bit（滑条调词数 4-8）"
+                    : "长度：" + len);
             // 星A3：滑条读出当前值
             lenBar.setContentDescription(phrase[0] ? "词数，当前 " + words[0] : "密码长度，当前 " + len);
             if (android.os.Build.VERSION.SDK_INT >= 30) {
@@ -1957,6 +1962,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             programmatic[0] = true;
             result.setText(val);
             programmatic[0] = false;
+            Motion.crossFade(result, Motion.CHIP_MS);
             int score = PasswordGenerator.strength(val);
             genStrength.setText(val.isEmpty() ? "至少选一种字符，不然没法生成"
                     : "强度：" + score + "/100");
@@ -1993,8 +1999,8 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         // 模式切换
         LinearLayout modeRow = Ui.row(this);
         modeRow.setPadding(0, Ui.dp(this, 12), 0, 0);
-        TextView modeChar = Ui.text(this, "", 13f, Color.WHITE);
-        TextView modePhrase = Ui.text(this, "", 13f, Color.WHITE);
+        TextView modeChar = Ui.text(this, "", Ui.T_BODY_S, Color.WHITE);
+        TextView modePhrase = Ui.text(this, "", Ui.T_BODY_S, Color.WHITE);
         Runnable paintMode = () -> {
             modeChar.setText((!phrase[0] ? "✓ " : "") + "随机字符");
             modePhrase.setText((phrase[0] ? "✓ " : "") + "短语（好记）");
@@ -2045,7 +2051,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         for (int i = 0; i < names.length; i++) {
             final boolean[] st = state[i];
             final String nm = names[i];
-            final TextView chip = Ui.text(this, "", 13f, Color.WHITE);
+            final TextView chip = Ui.text(this, "", Ui.T_BODY_S, Color.WHITE);
             chip.setGravity(Gravity.CENTER);
             chip.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 10));
             chip.setMinHeight(Ui.dp(this, 48));
@@ -2067,7 +2073,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         }
         box.addView(opts);
 
-        final TextView ambChip = Ui.text(this, "", 13f, Color.WHITE);
+        final TextView ambChip = Ui.text(this, "", Ui.T_BODY_S, Color.WHITE);
         ambChip.setGravity(Gravity.CENTER);
         ambChip.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 10));
         ambChip.setMinHeight(Ui.dp(this, 48));

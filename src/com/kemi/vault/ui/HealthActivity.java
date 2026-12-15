@@ -98,12 +98,7 @@ public class HealthActivity extends BaseActivity {
         Wallpaper.applyCurrent(root, this);
         int pad = Ui.dp(this, 18);
 
-        TextView back = Ui.text(this, "‹ 返回", 15f, Ui.TEXT_ON_BG_DIM);
-        back.setTypeface(back.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        back.setPadding(0, Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14)); back.setMinHeight(Ui.dp(this, 48)); back.setMinWidth(Ui.dp(this, 48));
-        Ui.asButton(back, "返回");
-        Ui.pressable(back);
+        LinearLayout back = Ui.backButton(this);
         back.setOnClickListener(v -> finish());
         View topWrap = Ui.topBar(this, back, "密码体检", null);
         topWrap.setPadding(pad, Ui.dp(this, 16), pad, Ui.dp(this, 8));
@@ -118,7 +113,7 @@ public class HealthActivity extends BaseActivity {
 
         TextView sub = Ui.text(this,
                 "只读体检，不改任何密码；弱/重复/久未更换（365 天）",
-                12f, Ui.TEXT_ON_BG_DIM);
+                Ui.T_LABEL, Ui.TEXT_ON_BG_DIM);
         sub.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 10));
         Ui.onBgBackdrop(sub, Ui.R_BTN); // 星V2/V5
         body.addView(sub);
@@ -135,7 +130,7 @@ public class HealthActivity extends BaseActivity {
                         : report.allHealthy()
                         ? "全部健康 · 共 " + report.total + " 条"
                         : "共体检 " + report.total + " 条",
-                15f, Ui.TEXT);
+                Ui.T_BUTTON, Ui.TEXT);
         scoreText.setTypeface(scoreText.getTypeface(),
                 android.graphics.Typeface.BOLD);
         scoreText.setGravity(Gravity.CENTER);
@@ -161,7 +156,7 @@ public class HealthActivity extends BaseActivity {
                         .append(" 条");
             }
             TextView extraTv = Ui.text(this, extra.toString(),
-                    12f, Ui.TEXT_DIM);
+                    Ui.T_LABEL, Ui.TEXT_DIM);
             extraTv.setGravity(Gravity.CENTER);
             extraTv.setPadding(0, Ui.dp(this, 4), 0, 0);
             scoreCard.addView(extraTv);
@@ -204,7 +199,7 @@ public class HealthActivity extends BaseActivity {
                 LinearLayout card = Ui.card(this);
                 card.addView(Ui.text(this,
                         g.entries.size() + " 条用了同一个密码",
-                        13f, Ui.TEXT_DIM));
+                        Ui.T_BODY_S, Ui.TEXT_DIM));
                 for (Entry e : g.entries) {
                     card.addView(entryRow(e, "与组内其他条目相同"));
                 }
@@ -219,7 +214,7 @@ public class HealthActivity extends BaseActivity {
                 LinearLayout card = Ui.card(this);
                 card.addView(Ui.text(this,
                         "像同一个密码的变体，建议逐条确认",
-                        13f, Ui.TEXT_DIM));
+                        Ui.T_BODY_S, Ui.TEXT_DIM));
                 for (Entry e : g.entries) {
                     card.addView(entryRow(e, "疑似变体"));
                 }
@@ -242,7 +237,7 @@ public class HealthActivity extends BaseActivity {
         }
         if (report.allHealthy() && report.total > 0) {
             TextView ok = Ui.text(this,
-                    "没有发现弱、重复或久未更换的密码。", 14f, Ui.TEXT_ON_BG);
+                    "没有发现弱、重复或久未更换的密码。", Ui.T_BODY, Ui.TEXT_ON_BG);
             ok.setGravity(Gravity.CENTER);
             ok.setPadding(0, Ui.dp(this, 18), 0, Ui.dp(this, 6));
             Ui.onBgBackdrop(ok, Ui.R_BTN); // 星V2/V5
@@ -257,7 +252,7 @@ public class HealthActivity extends BaseActivity {
                         + "久未更换按上次改密时刻估算，首次设密、导入"
                         + "时刻等会让年龄高估或低估，只作参考。"
                         + "体检只读，结果不保存。",
-                11f, Ui.TEXT_ON_BG_DIM);
+                Ui.T_CAPTION, Ui.TEXT_ON_BG_DIM);
         foot.setLineSpacing(0, 1.35f);
         foot.setPadding(Ui.dp(this, 4), Ui.dp(this, 16), Ui.dp(this, 4), 0);
         Ui.onBgBackdrop(foot, Ui.R_BTN); // 星V2/V5
@@ -305,12 +300,12 @@ public class HealthActivity extends BaseActivity {
     private LinearLayout statCard(String label, int n) {
         LinearLayout card = Ui.card(this);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
-        TextView num = Ui.text(this, String.valueOf(n), 22f,
+        TextView num = Ui.text(this, String.valueOf(n), Ui.T_STAT,
                 n > 0 ? Ui.DANGER : Ui.OK);
         num.setTypeface(num.getTypeface(), android.graphics.Typeface.BOLD);
         num.setGravity(Gravity.CENTER);
         card.addView(num);
-        TextView lab = Ui.text(this, label, 12f, Ui.TEXT_DIM);
+        TextView lab = Ui.text(this, label, Ui.T_LABEL, Ui.TEXT_DIM);
         lab.setGravity(Gravity.CENTER);
         card.addView(lab);
         card.setContentDescription(label + " " + n);
@@ -318,7 +313,7 @@ public class HealthActivity extends BaseActivity {
     }
 
     private TextView groupTitle(String s) {
-        TextView t = Ui.labelOnBg(this, s, 13f);
+        TextView t = Ui.labelOnBg(this, s, Ui.T_BODY_S);
         t.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL,
                 Ui.GLASS_LINE_DARK, 1, this));
         t.setPadding(Ui.dp(this, 12), Ui.dp(this, 6),
@@ -340,16 +335,16 @@ public class HealthActivity extends BaseActivity {
         LinearLayout texts = Ui.column(this);
         String title = e.title == null || e.title.isEmpty()
                 ? "(未命名)" : e.title;
-        TextView t = Ui.text(this, title, 15f, Ui.TEXT);
+        TextView t = Ui.text(this, title, Ui.T_BUTTON, Ui.TEXT);
         t.setSingleLine(true);
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         texts.addView(t);
         TextView r = Ui.text(this, reason + "  ·  ●●●●●●●●",
-                12f, Ui.TEXT_DIM);
+                Ui.T_LABEL, Ui.TEXT_DIM);
         texts.addView(r);
         row.addView(texts, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView go = Ui.pill(this, "去修改 ›", Ui.accent(this), 0x1A000000);
+        TextView go = Ui.pill(this, "去修改", Ui.accent(this), 0x1A000000);
         row.addView(go);
         Ui.pressable(row);
         Ui.asButton(row, title + "，" + reason + "，去修改");
@@ -455,7 +450,12 @@ public class HealthActivity extends BaseActivity {
             text.setColor(Ui.TEXT);
             text.setTextAlign(Paint.Align.CENTER);
             text.setFakeBoldText(true);
-            text.setTextSize(Ui.dp(getContext(), 34));
+            // 环面数字随字体缩放但封顶 1.3 倍：环径固定
+            // 132dp，2 倍字体下 68sp 会溢出环面（大字体不撑破）
+            float fontScale = getContext().getResources()
+                    .getConfiguration().fontScale;
+            text.setTextSize(Ui.dp(getContext(),
+                    34f * Math.min(fontScale, 1.3f)));
             float y = getHeight() / 2f
                     - (text.descent() + text.ascent()) / 2f;
             canvas.drawText(empty ? "—"

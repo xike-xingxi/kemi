@@ -72,12 +72,7 @@ public class TrashActivity extends BaseActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView back = Ui.text(this, "‹ 返回", 15f, Ui.TEXT_ON_BG_DIM);
-        back.setTypeface(back.getTypeface(), android.graphics.Typeface.BOLD);
-        back.setPadding(0, Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14));
-        back.setMinHeight(Ui.dp(this, 48)); back.setMinWidth(Ui.dp(this, 48));
-        Ui.asButton(back, "返回");
-        Ui.pressable(back);
+        LinearLayout back = Ui.backButton(this);
         back.setOnClickListener(v -> finish());
         View top = Ui.topBar(this, back, "回收站", null);
         top.setPadding(pad, Ui.dp(this, 16), pad, Ui.dp(this, 8));
@@ -87,7 +82,7 @@ public class TrashActivity extends BaseActivity {
         TextView intro = Ui.text(this,
             "删除的条目先放这里，保留 30 天，超期自动彻底删除。\n"
             + "彻底删除后找不回来，导入旧备份也不会复活（删除记录保留 365 天）。",
-            13f, Ui.TEXT_DIM);
+            Ui.T_BODY_S, Ui.TEXT_DIM);
         intro.setLineSpacing(0, 1.35f);
         introCard.addView(intro);
         root.addView(introCard);
@@ -109,7 +104,7 @@ public class TrashActivity extends BaseActivity {
         listContainer.removeAllViews();
         if (animateRefresh) {
             animateRefresh = false;
-            Motion.fadeIn(listContainer, Motion.CHIP_MS);
+            Motion.crossFade(listContainer, Motion.CHIP_MS);
         }
         Vault vault = App.get().getVault();
         if (vault == null) return;
@@ -120,12 +115,13 @@ public class TrashActivity extends BaseActivity {
             card.setGravity(Gravity.CENTER);
             int p = Ui.dp(this, 26);
             card.setPadding(p, p, p, p);
-            TextView t = Ui.text(this, "回收站是空的", 15f, Ui.TEXT);
+            TextView t = Ui.text(this, "回收站是空的", Ui.T_ROW_TITLE, Ui.TEXT);
+            t.setTypeface(t.getTypeface(), android.graphics.Typeface.BOLD);
             t.setGravity(Gravity.CENTER);
             card.addView(t);
             TextView s = Ui.text(this,
                 "删除的条目会在这里保留 30 天，\n这段时间里随时可以恢复。",
-                12f, Ui.TEXT_DIM);
+                Ui.T_LABEL, Ui.TEXT_DIM);
             s.setGravity(Gravity.CENTER);
             s.setPadding(0, Ui.dp(this, 10), 0, 0);
             s.setLineSpacing(0, 1.4f);
@@ -146,7 +142,8 @@ public class TrashActivity extends BaseActivity {
         LinearLayout titleRow = Ui.row(this);
         TextView title = Ui.text(this,
             e.title == null || e.title.isEmpty() ? "(未命名)" : e.title,
-            16f, Ui.TEXT);
+            Ui.T_ROW_TITLE, Ui.TEXT);
+        title.setTypeface(title.getTypeface(), android.graphics.Typeface.BOLD);
         title.setSingleLine(true);
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         titleRow.addView(title, new LinearLayout.LayoutParams(
@@ -159,7 +156,7 @@ public class TrashActivity extends BaseActivity {
                 : (!e.phone.isEmpty() ? e.phone : ""));
         String sub = vault.categoryDisplayName(e)
                 + (who.isEmpty() ? "" : " · " + who);
-        TextView subTv = Ui.text(this, sub, 13f, Ui.TEXT_DIM);
+        TextView subTv = Ui.text(this, sub, Ui.T_BODY_S, Ui.TEXT_DIM);
         subTv.setSingleLine(true);
         subTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
         subTv.setPadding(0, Ui.dp(this, 3), 0, 0);
@@ -177,7 +174,7 @@ public class TrashActivity extends BaseActivity {
             remain = "还剩 " + days + " 天自动彻底删除";
         }
         TextView meta = Ui.text(this, "删除于 " + when + " · " + remain,
-                12f, Ui.TEXT_DIM);
+                Ui.T_LABEL, Ui.TEXT_DIM);
         meta.setPadding(0, Ui.dp(this, 6), 0, 0);
         card.addView(meta);
 
