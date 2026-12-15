@@ -229,6 +229,26 @@ public class XingyuFixTest {
         check("T6 老档位30", LockPolicy.reauthModeFromLegacySeconds(30) == 1);
         check("T6 老档位120=5分钟", LockPolicy.reauthModeFromLegacySeconds(120) == 3);
 
+        // ---- 1.8.8 BUG-4 备份主动提醒判定 ----
+        long day = 86400000L;
+        long now = t0 + 100L * day;
+        check("备份提醒 31天未导出到期",
+                LockPolicy.backupReminderDue(now - 31 * day, 3, 0, now));
+        check("备份提醒 恰30天不到期",
+                !LockPolicy.backupReminderDue(now - 30 * day, 3, 0, now));
+        check("备份提醒 从没导出且有条目到期",
+                LockPolicy.backupReminderDue(0, 1, 0, now));
+        check("备份提醒 空库不提醒",
+                !LockPolicy.backupReminderDue(0, 0, 0, now));
+        check("备份提醒 7天内已提醒过节流",
+                !LockPolicy.backupReminderDue(now - 60 * day, 3,
+                        now - 6 * day, now));
+        check("备份提醒 满7天可再提醒",
+                LockPolicy.backupReminderDue(now - 60 * day, 3,
+                        now - 7 * day, now));
+        check("备份提醒 近期导出过不提醒",
+                !LockPolicy.backupReminderDue(now - day, 3, 0, now));
+
         System.out.println("===== 通过 " + passed + " / 失败 " + failed + " =====");
         if (failed > 0) System.exit(1);
     }

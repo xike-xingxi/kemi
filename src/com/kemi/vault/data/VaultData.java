@@ -37,6 +37,17 @@ public final class VaultData {
     private static final int MAX_RECORD_BYTES = 64 * 1024 * 1024;
     private static final int MAX_STR_BYTES = 16 * 1024 * 1024;
 
+    /**
+     * 是不是「版本太新、请升级」类错误（1.8.8 C线 BUG-3）：
+     * 内层 fmt 不支持（本类）与外层库文件版本不支持
+     * （VaultFile）都带「版本不支持」。UI 层据此把原文案
+     * 上屏并跳过 .bak 回退，不再吞成「文件损坏」。
+     */
+    public static boolean isUnsupportedVersion(Throwable e) {
+        return e != null && e.getMessage() != null
+                && e.getMessage().contains("版本不支持");
+    }
+
     /** 读到的源格式版本（1/2/3）；新建数据为 3 */
     public int formatVersion = FORMAT_VERSION;
     public final List<Entry> entries = new ArrayList<>();

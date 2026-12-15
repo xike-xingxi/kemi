@@ -718,7 +718,9 @@ public final class Vault {
             t = new Tombstone(id, deletedAt);
             if (unknownTail != null) t.unknownTail = unknownTail.clone();
             tombstones.add(t);
-        } else if (deletedAt > t.deletedAt) {
+        } else if (deletedAt >= t.deletedAt) {
+            // 等时刻也更新尾部（1.8.8 C线 BUG-2）：同 id 同
+            // 删除时刻的新版墓碑尾部不能被旧尾部挡住丢掉
             t.deletedAt = deletedAt;
             if (unknownTail != null && unknownTail.length > 0) {
                 t.unknownTail = unknownTail.clone();
@@ -1035,6 +1037,11 @@ public final class Vault {
         Category byId = categoryByIdInternal(def.id);
         if (byId != null) {
             if (byId.isBuiltinId() || def.isBuiltinId() || byId.sameDefinition(def)) {
+                // 同 id 同定义也更新未知尾部（1.8.8 C线 BUG-2）：
+                // 新版在分类记录尾部加的字段不能合并时静默丢
+                if (def.unknownTail != null && def.unknownTail.length > 0) {
+                    byId.unknownTail = def.unknownTail.clone();
+                }
                 return byId;
             }
             return addImportedCopy(def, counter);
@@ -1074,13 +1081,14 @@ public final class Vault {
      * 但导入方的分类定义/墓碑进不来——整库合并请用 mergeVault。
      */
     public synchronized MergeResult merge(List<Entry> incoming) {
-        return mergeInternal(incoming, null, null);
+        return mergeInternal(incoming, null, null, null);
     }
 
     /** 合并导入整库数据：分类（冲突重映射）+ 墓碑 + 条目一起合并 */
     public synchronized MergeResult mergeData(VaultData data) {
         if (data == null) return new MergeResult(0, 0, 0);
-        return mergeInternal(data.entries, data.categories, data.tombstones);
+        return mergeInternal(data.entries, data.categories,
+                data.tombstones, data.unknownTail);
     }
 
     /** 合并导入另一个已打开的库（备份合并导入的正确入口） */
@@ -1092,7 +1100,8 @@ public final class Vault {
 
     private synchronized MergeResult mergeInternal(List<Entry> incoming,
                                                    List<Category> incomingCats,
-                                                   List<Tombstone> incomingTombs) {
+                                                   List<Tombstone> incomingTombs,
+                                                   byte[] incomingTail) {
         requireUnlocked();
         MergeResult result = new MergeResult(0, 0, 0);
         if (incoming == null) incoming = Collections.emptyList();
@@ -1196,6 +1205,17 @@ public final class Vault {
                 result.skippedTitles.add(titleOrUnnamed(in));
             }
         }
+
+        // 4) 库级未知尾部（1.8.8 C线 BUG-2）：本地为空采纳
+        // 导入方的；两边都有且不同时未知格式没法拼接，保留
+        // 本地并在结果里标注，不静默丢弃任何一边不吭声。
+        if (incomingTail != null && incomingTail.length > 0) {
+            if (unknownTail == null || unknownTail.length == 0) {
+                unknownTail = incomingTail.clone();
+            } else if (!java.util.Arrays.equals(unknownTail, incomingTail)) {
+                result.unknownTailKeptLocal = true;
+            }
+        }
         return result;
     }
 
@@ -1285,6 +1305,11 @@ public final class Vault {
      * 分类照常整表替换。调用方须先把本地 SP 定义 reconcile 进
      * 当前库（分类门控开时），本地定义才齐全可保留。
      * 替换关分类门控、不动磁盘迁移标志（B-3R）。
+     *
+     * 1.8.8 C线 BUG-1：本地墓碑不随覆盖清掉。覆盖导入删除前
+     * 导出的旧备份时，本地已彻底删除的条目靠保留的墓碑判负
+     * 不复活（与合并导入同口径）；导入条目比本地删除时刻新
+     * 的，条目赢、本地墓碑不保留。
      */
     public synchronized void replaceWithData(VaultData data) {
         requireUnlocked();
@@ -1294,11 +1319,14 @@ public final class Vault {
         if (oldFormat) {
             for (Category c : categories) localCats.add(c.copy());
         }
+        List<Tombstone> localTombs = new ArrayList<>();
+        for (Tombstone t : tombstones) localTombs.add(t.copy());
         entries.clear();
         categories.clear();
         tombstones.clear();
         unknownTail = new byte[0];
         if (data == null) {
+            tombstones.addAll(localTombs);
             ensureBuiltinCategories();
             loadedFormatVersion = VaultData.FORMAT_VERSION;
             // 替换后库内定义即事实源，关分类门控（B-1/B-2）；
@@ -1322,6 +1350,7 @@ public final class Vault {
             tombstones.add(t.copy());
         }
         unknownTail = data.unknownTail == null ? new byte[0] : data.unknownTail.clone();
+        applyLocalTombstones(localTombs);
         ensureBuiltinCategories();
         for (Entry e : entries) {
             e.packageNames = Entry.sanitizePackageNames(e.packageNames);
@@ -1356,6 +1385,8 @@ public final class Vault {
      */
     public synchronized void replaceAll(List<Entry> incoming) {
         requireUnlocked();
+        List<Tombstone> localTombs = new ArrayList<>();
+        for (Tombstone t : tombstones) localTombs.add(t.copy());
         entries.clear();
         tombstones.clear();
         if (incoming != null) {
@@ -1367,6 +1398,35 @@ public final class Vault {
                 entries.add(e);
                 if (e.isDeleted()) upsertTombstone(e.id, e.deletedAt, null);
             }
+        }
+        applyLocalTombstones(localTombs);
+    }
+
+    /**
+     * 覆盖后把本地墓碑并回来（1.8.8 C线 BUG-1）：导入条目
+     * 未删且不比本地删除新 -> 条目判负移除、墓碑保留；
+     * 导入条目已软删 -> 删除时刻取较新、墓碑保留；导入条目
+     * 比删除新 -> 条目赢，本地墓碑不保留；导入里没有这条
+     * -> 墓碑保留，防以后再导入旧备份复活。
+     */
+    private void applyLocalTombstones(List<Tombstone> localTombs) {
+        for (Tombstone t : localTombs) {
+            if (t == null || t.id == null || t.id.isEmpty()
+                    || t.deletedAt <= 0) continue;
+            Entry e = null;
+            for (Entry x : entries) {
+                if (t.id.equals(x.id)) { e = x; break; }
+            }
+            if (e != null && !e.isDeleted() && e.updatedAt > t.deletedAt) {
+                continue; // 条目比删除新，条目赢
+            }
+            if (e != null && !e.isDeleted()) {
+                entries.remove(e); // 已彻底删除，不复活
+            } else if (e != null) {
+                e.deletedAt = Math.max(e.deletedAt, t.deletedAt);
+                e.updatedAt = Math.max(e.updatedAt, e.deletedAt);
+            }
+            upsertTombstone(t.id, t.deletedAt, t.unknownTail);
         }
     }
 
@@ -1380,6 +1440,8 @@ public final class Vault {
         public int categoriesAdded;
         /** 因冲突另存为「（导入）」并重映射条目的分类数 */
         public int categoriesRemapped;
+        /** 库级未知尾部两边都有且不同、保留了本地那份（结果里明说） */
+        public boolean unknownTailKeptLocal;
         /** 被跳过（本机更新/墓碑判负）的条目标题，导入结果里给用户看（F8） */
         public final java.util.List<String> skippedTitles;
 
@@ -1403,6 +1465,9 @@ public final class Vault {
             if (categoriesAdded > 0) sb.append("，新增分类 ").append(categoriesAdded).append(" 个");
             if (categoriesRemapped > 0) {
                 sb.append("（其中 ").append(categoriesRemapped).append(" 个与本地冲突，另存为「（导入）」）");
+            }
+            if (unknownTailKeptLocal) {
+                sb.append("。导入文件带本版不认识的库级数据，与本机已有的不一致，已保留本机那份");
             }
             return sb.toString();
         }

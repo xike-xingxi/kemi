@@ -849,7 +849,9 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         java.util.List<String> tokens = new java.util.ArrayList<>();
         for (String t : raw.split("[;,\\s]+")) {
             String x = t.trim();
-            if (!x.isEmpty()) tokens.add(x);
+            // 同次粘贴内部去重（P4：旧版只查已有列表，
+            // 粘两个相同包名界面出现两行）
+            if (!x.isEmpty() && !tokens.contains(x)) tokens.add(x);
         }
         for (String t : tokens) {
             if (!Entry.isValidPackageName(t)) {
@@ -1130,8 +1132,11 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             android.app.AlertDialog pasteDlg,
             com.kemi.vault.util.PasteParser.Result r,
             java.util.List<String[]> rows) {
-        // CSV 的话单独走（行数上限 5000，星P3）
-        if (rows != null && rows.size() >= 2) {
+        // CSV 的话单独走（行数上限 5000，星P3）。单行数据
+        // CSV（表头+1 条）也走这里，不落通用识别（BUG-4a）
+        if (rows != null && (rows.size() >= 2
+                || (rows.size() == 1
+                    && com.kemi.vault.util.PasteParser.hasCsvHeader(raw)))) {
             if (rows.size() > 5000) {
                 toast("清单太大了（超过 5000 条），分批导入");
                 return;
@@ -1199,26 +1204,42 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
     /** CSV 有多条，问要不要一次全导进来 */
     private void askCsvImport(final java.util.List<String[]> rows) {
-        int dup = 0, trashDup = 0;
+        int dup = 0, trashDup = 0, badTotp = 0;
         com.kemi.vault.data.Vault v = App.get().getVault();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        java.util.Set<String> trashKeys = new java.util.HashSet<>();
         if (v != null) {
-            java.util.Set<String> seen = new java.util.HashSet<>();
             for (Entry e : v.entries()) seen.add(e.title + "\n" + e.username);
-            java.util.Set<String> trashKeys = new java.util.HashSet<>();
             for (Entry e : v.trashEntries()) trashKeys.add(e.title + "\n" + e.username);
-            for (String[] row : rows) {
-                String key = (row[0] == null ? "" : row[0].trim()) + "\n"
-                        + (row[2] == null ? "" : row[2].trim());
-                if (seen.contains(key)) dup++;
-                else if (trashKeys.contains(key)) trashDup++;
-            }
         }
+        java.util.Set<String> trashCounted = new java.util.HashSet<>();
+        for (String[] row : rows) {
+            if (com.kemi.vault.util.PasteParser.csvRowTotpInvalid(row)) badTotp++;
+            String title = row[0] == null ? "" : row[0].trim();
+            // 与 csvRowToEntry 的标题兜底同口径，计数才对得上
+            if (title.isEmpty() && row.length > 5
+                    && row[5] != null && !row[5].trim().isEmpty()
+                    && (row.length <= 1 || row[1] == null
+                        || row[1].trim().isEmpty())) {
+                title = "动态验证码";
+            }
+            String key = title + "\n"
+                    + (row.length > 2 && row[2] != null ? row[2].trim() : "");
+            // 文件内重复也算重复（BUG-4b：旧版只数与库内重复，
+            // 确认框「新增 N 条」虚报）
+            if (!seen.add(key)) dup++;
+            else if (trashKeys.contains(key) && trashCounted.add(key)) trashDup++;
+        }
+        final int badTotpCount = badTotp;
         Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
             .setTitle("这是一个批量清单")
             .setMessage("认出来 " + rows.size() + " 条账号。\n\n"
                     + "新增 " + (rows.size() - dup) + " 条，跳过重复 " + dup + " 条。"
                     + (trashDup > 0
                         ? "其中 " + trashDup + " 条在回收站有同名条目，导入会新建、不会自动恢复回收站那条。"
+                        : "")
+                    + (badTotpCount > 0
+                        ? "有 " + badTotpCount + " 条动态验证码密钥无效，导入时不会带上该密钥（条目照常导入）。"
                         : "")
                     + "不会动你正在编辑的这条。")
             .setNegativeButton("取消", null)
@@ -1247,12 +1268,13 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         // 免得条目留在内存里、下次保存静默持久化且重试被查重挡
         final com.kemi.vault.data.Vault.StateSnapshot beforeImport =
                 vault.snapshotState();
-        int ok = 0, skippedDup = 0, trashDup = 0;
+        int ok = 0, skippedDup = 0, trashDup = 0, badTotp = 0;
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (Entry e : vault.entries()) seen.add(e.title + "\n" + e.username);
         java.util.Set<String> trashKeys = new java.util.HashSet<>();
         for (Entry e : vault.trashEntries()) trashKeys.add(e.title + "\n" + e.username);
         for (String[] row : rows) {
+            if (com.kemi.vault.util.PasteParser.csvRowTotpInvalid(row)) badTotp++;
             com.kemi.vault.data.Entry e =
                     com.kemi.vault.util.PasteParser.csvRowToEntry(row, vault);
             if (e == null) continue;
@@ -1268,6 +1290,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         final int okCount = ok;
         final int dupCount = skippedDup;
         final int trashDupCount = trashDup;
+        final int badTotpCount = badTotp;
         final com.kemi.vault.data.Vault.StateSnapshot afterImport =
                 vault.snapshotState();
         com.kemi.vault.data.VaultSaver.saveAsync(this, vault,
@@ -1279,6 +1302,9 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                             + (dupCount > 0 ? "，跳过重复 " + dupCount + " 条" : "")
                             + (trashDupCount > 0
                                 ? "，" + trashDupCount + " 条在回收站有同名（未自动恢复）"
+                                : "")
+                            + (badTotpCount > 0
+                                ? "，" + badTotpCount + " 条动态验证码密钥无效未带上"
                                 : "")
                             + "，接着填你这条就行");
                 }

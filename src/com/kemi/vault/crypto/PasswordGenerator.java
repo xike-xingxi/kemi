@@ -117,16 +117,34 @@ public final class PasswordGenerator {
         }
     }
 
+    /**
+     * 短语词表（48 词）。强度估算必须按这个真实大小算：
+     * 每词熵 = log2(48) ≈ 5.58 bit，不是旧版拍脑袋的 11 bit
+     * （1.8.8 BUG-1：旧估算把 5 词短语显示成约 55 bit，
+     * 实际搜索空间只有约 28 bit，虚高近一倍）。
+     */
+    private static final String[] PASSPHRASE_WORDS = {
+        "amber", "bison", "cobalt", "daisy", "ember", "falcon", "glacier", "harbor",
+        "ivory", "jasper", "kettle", "lantern", "meadow", "nectar", "orbit", "pebble",
+        "quartz", "raven", "saffron", "thistle", "umber", "velvet", "walnut", "yonder",
+        "zephyr", "basalt", "cinder", "drifter", "echo", "fjord", "granite", "hollow",
+        "indigo", "juniper", "kestrel", "lumen", "marble", "nimbus", "opal", "prism",
+        "quiver", "rivet", "summit", "tundra", "uplift", "vortex", "willow", "xenon",
+    };
+
+    /** 短语词表大小（单测/强度估算共用一处事实源） */
+    public static int passphraseWordCount() {
+        return PASSPHRASE_WORDS.length;
+    }
+
+    /** 每词真实熵 bit = log2(词表大小) */
+    public static double passphraseBitsPerWord() {
+        return Math.log(PASSPHRASE_WORDS.length) / Math.log(2);
+    }
+
     /** 生成密码短语：几个随机单词拼起来，好记但依然随机 */
     public static String generatePassphrase(int words, String separator) {
-        String[] list = {
-            "amber", "bison", "cobalt", "daisy", "ember", "falcon", "glacier", "harbor",
-            "ivory", "jasper", "kettle", "lantern", "meadow", "nectar", "orbit", "pebble",
-            "quartz", "raven", "saffron", "thistle", "umber", "velvet", "walnut", "yonder",
-            "zephyr", "basalt", "cinder", "drifter", "echo", "fjord", "granite", "hollow",
-            "indigo", "juniper", "kestrel", "lumen", "marble", "nimbus", "opal", "prism",
-            "quiver", "rivet", "summit", "tundra", "uplift", "vortex", "willow", "xenon",
-        };
+        String[] list = PASSPHRASE_WORDS;
         if (words < 2) words = 2;
         if (words > 32) words = 32;
         RejectionSampler rs = new RejectionSampler();
@@ -188,22 +206,37 @@ public final class PasswordGenerator {
     /**
      * 有效熵估算（星N23）：基础熵扣掉重复字符、连续序列、
      * 键盘序列、整串周期重复的折扣。短语（多词）按词数估：
-     * 每词约 11 bit（词表量级）+ 分隔/数字少量加成，不按
-     * 字符空间虚高、也不因只有小写被压死。
+     * 每词按词表真实熵 log2(48)≈5.58 bit（1.8.8 BUG-1，
+     * 旧版 11 bit/词虚高近一倍）；词尾 1-2 位数字是生成器
+     * 追加的 0-99，按 log2(100) 计。分隔符固定不计熵。
+     * 不按字符空间虚高、也不因只有小写被压死。
      */
     static double effectiveBits(String p, int space) {
         int len = p.length();
         double perChar = Math.log(Math.max(2, space)) / Math.log(2);
-        // 短语：3 个以上纯字母词（分隔符 - _ 空格 .）
+        // 短语：3 个以上字母词（分隔符 - _ 空格 .），词尾可带
+        // 生成器追加的 1-2 位数字（amber42-falcon-…）。带数字
+        // 的旧版落回字符熵估算同样虚高，一并按词表口径算。
         String[] words = p.split("[-_ .]+");
         int alphaWords = 0;
+        int digitGroups = 0;
         for (String w : words) {
-            if (w.length() >= 3 && w.matches("[A-Za-z]+")) alphaWords++;
+            if (w.matches("[A-Za-z]{3,}")) alphaWords++;
+            else if (w.matches("[A-Za-z]{3,}[0-9]{1,2}")) {
+                alphaWords++;
+                digitGroups++;
+            }
         }
         if (alphaWords >= 3 && alphaWords == words.length) {
             java.util.Set<String> uniq = new java.util.HashSet<>();
-            for (String w : words) uniq.add(w.toLowerCase(java.util.Locale.ROOT));
-            return uniq.size() * 11.0 + (words.length - uniq.size()) * 2.0;
+            for (String w : words) {
+                uniq.add(w.replaceAll("[0-9]+$", "")
+                        .toLowerCase(java.util.Locale.ROOT));
+            }
+            double perWord = passphraseBitsPerWord();
+            return uniq.size() * perWord
+                    + (words.length - uniq.size()) * perWord * 0.35
+                    + digitGroups * (Math.log(100) / Math.log(2));
         }
         java.util.Set<Character> uniq = new java.util.HashSet<>();
         for (int i = 0; i < len; i++) uniq.add(p.charAt(i));

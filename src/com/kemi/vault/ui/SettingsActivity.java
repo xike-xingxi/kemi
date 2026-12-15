@@ -40,14 +40,23 @@ public class SettingsActivity extends BaseActivity {
         super.onCreate(savedInstanceState);
         getWindow().setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE,
                 android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        // 1.8.8 A2：进程回收后从最近任务恢复、顶层是设置页
+        // 时库不在内存，无守卫能改安全设置。无库直接回解锁页，
+        // 与 Health 同款；onResume 再守一道。
+        if (!App.get().hasVault()) {
+            startActivity(new Intent(this, UnlockActivity.class));
+            finish();
+            return;
+        }
         buildUi();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        // 离开太久的话，这里已经被锁了，直接送回解锁页
-        if (App.get().requireReauthIfNeeded()) {
+        // 离开太久的话，这里已经被锁了，直接送回解锁页；
+        // 无库（进程回收恢复）同样回解锁页（A2）
+        if (App.get().requireReauthIfNeeded() || !App.get().hasVault()) {
             startActivity(new android.content.Intent(this,
                     com.kemi.vault.ui.UnlockActivity.class));
             finish();
@@ -137,8 +146,11 @@ public class SettingsActivity extends BaseActivity {
 
         LinearLayout af = Ui.card(this);
 
-        boolean enabled = isAutofillEnabled();
-        addChoiceRow(af, "自动填充", enabled ? "已开启" : "未开启", v -> {
+        int afState = autofillState();
+        boolean enabled = afState == AUTOFILL_OURS;
+        String afValue = enabled ? "已开启"
+                : (afState == AUTOFILL_UNKNOWN ? "去系统设置确认" : "未开启");
+        addChoiceRow(af, "自动填充", afValue, v -> {
             if (enabled) toast("已开启。要关闭请到系统设置里关。");
             else openAutofillSettings();
         });
@@ -147,7 +159,9 @@ public class SettingsActivity extends BaseActivity {
         TextView afHint = Ui.text(this,
             enabled
                 ? "已开启。在别的 APP 登录时，输入框上方会多一个「可密」的选项。"
-                : "点上面的开关，在系统列表里选「可密」并授权，之后登录别的 APP 就能一键填账号密码。",
+                : (afState == AUTOFILL_UNKNOWN
+                    ? "这个系统版本查不到当前选的是哪个自动填充服务，点上面去系统设置里确认选的是「可密」。"
+                    : "点上面的开关，在系统列表里选「可密」并授权，之后登录别的 APP 就能一键填账号密码。"),
             12f, enabled ? Ui.TEXT_DIM : Ui.WARN);
         afHint.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 8));
         afHint.setLineSpacing(0, 1.35f);
@@ -312,7 +326,8 @@ public class SettingsActivity extends BaseActivity {
             v -> startActivity(new Intent(this, TrashActivity.class)));
         TextView dataHint = Ui.text(this,
             "回收站保留 30 天，超期自动彻底删除。彻底删除的条目导入旧备份"
-            + "不会复活（删除记录保留 365 天）。分类会随加密备份一起走，换手机不丢。",
+            + "不会复活（删除记录保留 365 天，覆盖导入也保留本机删除记录）。"
+            + "分类会随加密备份一起走，换手机不丢。",
             12f, Ui.TEXT_DIM);
         dataHint.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 8));
         dataHint.setLineSpacing(0, 1.35f);
@@ -441,17 +456,39 @@ public class SettingsActivity extends BaseActivity {
         if (savedY > 0) scroll.post(() -> scroll.scrollTo(0, savedY));
     }
 
-    /** 系统当前选中的自动填充服务是不是可密 */
-    private boolean isAutofillEnabled() {
+    private static final int AUTOFILL_OFF = 0;
+    private static final int AUTOFILL_OURS = 1;
+    private static final int AUTOFILL_UNKNOWN = 2;
+
+    /**
+     * 系统当前选中的自动填充服务是不是可密（1.8.8 BUG-3）。
+     * 旧版用 hasEnabledAutofillServices——那只表示「有任一
+     * 服务启用」，选的是别家也显示已开启。API 27+ 用
+     * getAutofillServiceComponentName 与本包名比对，只认
+     * 自家；API 26 查不到，报 UNKNOWN 让用户去系统确认，
+     * 不断言已开启。
+     */
+    private int autofillState() {
         try {
-            if (android.os.Build.VERSION.SDK_INT < 26) return false;
+            if (android.os.Build.VERSION.SDK_INT < 26) return AUTOFILL_OFF;
             android.view.autofill.AutofillManager am =
                 getSystemService(android.view.autofill.AutofillManager.class);
-            if (am == null) return false;
-            return am.hasEnabledAutofillServices();
+            if (am == null) return AUTOFILL_OFF;
+            if (android.os.Build.VERSION.SDK_INT >= 27) {
+                android.content.ComponentName cn =
+                        am.getAutofillServiceComponentName();
+                return cn != null && getPackageName().equals(cn.getPackageName())
+                        ? AUTOFILL_OURS : AUTOFILL_OFF;
+            }
+            return am.hasEnabledAutofillServices()
+                    ? AUTOFILL_UNKNOWN : AUTOFILL_OFF;
         } catch (Exception e) {
-            return false;
+            return AUTOFILL_UNKNOWN;
         }
+    }
+
+    private boolean isAutofillEnabled() {
+        return autofillState() == AUTOFILL_OURS;
     }
 
     /**
@@ -1388,8 +1425,9 @@ public class SettingsActivity extends BaseActivity {
      * 选中已有文件时系统先截断它，写一半失败旧备份就没了
      * （系统限制，留痕）。能做的是：openOutputStream 用
      * "wt" 明确截断重写（不带模式时部分提供方是追加，
-     * 会把新旧内容拼一起），写后回读校验长度对得上才算
-     * 成功，校验不过按失败报、文案明说旧文件不可恢复。
+     * 会把新旧内容拼一起），写后回读比内容哈希（1.8.8
+     * C线：旧版只比长度，同长度写坏验不出来），对得上
+     * 才算成功，校验不过按失败报、文案明说旧文件不可恢复。
      */
     private void writeExportVerified(Uri uri, byte[] bytes) throws Exception {
         try (OutputStream os = getContentResolver()
@@ -1398,27 +1436,39 @@ public class SettingsActivity extends BaseActivity {
             os.write(bytes);
             os.flush();
         }
-        long written = -1;
-        try (android.os.ParcelFileDescriptor pfd = getContentResolver()
-                .openFileDescriptor(uri, "r")) {
-            if (pfd != null) written = pfd.getStatSize();
-        } catch (Exception ignored) {
-            // 个别提供方不支持 stat：退回读流数字节
-        }
-        if (written < 0) {
-            try (java.io.InputStream is = getContentResolver()
-                    .openInputStream(uri)) {
-                if (is == null) throw new Exception("导出后读不回校验");
-                long n = 0;
-                byte[] buf = new byte[8192];
-                int r;
-                while ((r = is.read(buf)) > 0) n += r;
-                written = n;
+        java.security.MessageDigest want =
+                java.security.MessageDigest.getInstance("SHA-256");
+        want.update(bytes);
+        java.security.MessageDigest got =
+                java.security.MessageDigest.getInstance("SHA-256");
+        long written = 0;
+        try (java.io.InputStream is = getContentResolver()
+                .openInputStream(uri)) {
+            if (is == null) throw new Exception("导出后读不回校验");
+            byte[] buf = new byte[8192];
+            int r;
+            while ((r = is.read(buf)) > 0) {
+                got.update(buf, 0, r);
+                written += r;
             }
         }
-        if (written != bytes.length) {
-            throw new Exception("导出校验长度对不上");
+        if (written != bytes.length
+                || !java.security.MessageDigest.isEqual(
+                        want.digest(), got.digest())) {
+            throw new Exception("导出校验内容对不上");
         }
+    }
+
+    /**
+     * 导出建议文件名唯一化（1.8.8 C线）：秒级时间戳同秒
+     * 两次导出会撞名，加毫秒+随机后缀防覆盖已有备份。
+     */
+    private static String uniqueExportName(String prefix, String ext) {
+        String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss-SSS",
+                Locale.getDefault()).format(new Date());
+        String rand = String.format(Locale.ROOT, "%04x",
+                new java.security.SecureRandom().nextInt(0x10000));
+        return prefix + "-" + stamp + "-" + rand + ext;
     }
 
     // ---- 导出 ----
@@ -1441,9 +1491,8 @@ public class SettingsActivity extends BaseActivity {
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("application/octet-stream");
-        String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.getDefault())
-                .format(new Date());
-        i.putExtra(Intent.EXTRA_TITLE, "可密备份-" + stamp + ".kemivault");
+        i.putExtra(Intent.EXTRA_TITLE,
+                uniqueExportName("可密备份", ".kemivault"));
         startActivityForResult(i, REQ_EXPORT);
     }
 
@@ -1451,6 +1500,18 @@ public class SettingsActivity extends BaseActivity {
     protected void onActivityResult(int req, int result, Intent data) {
         super.onActivityResult(req, result, data);
         if (result != RESULT_OK || data == null || data.getData() == null) return;
+
+        // 1.8.8 A3：本回调在 onResume 之前。在系统文件选择器
+        // 里停留超过验证档位回来，先锁检查再写明文/导入，
+        // 不许先把 CSV 写出、之后 onResume 才锁。
+        if (App.get().requireReauthIfNeeded() || !App.get().canFillNow()) {
+            App.get().lock();
+            Toast.makeText(this, "停留太久已自动锁定，先解锁再重新导出/导入",
+                    Toast.LENGTH_LONG).show();
+            startActivity(new Intent(this, UnlockActivity.class));
+            finish();
+            return;
+        }
 
         Uri uri = data.getData();
 
@@ -1537,9 +1598,7 @@ public class SettingsActivity extends BaseActivity {
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("text/csv");
-        String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.getDefault())
-                .format(new Date());
-        i.putExtra(Intent.EXTRA_TITLE, "可密导出-" + stamp + ".csv");
+        i.putExtra(Intent.EXTRA_TITLE, uniqueExportName("可密导出", ".csv"));
         startActivityForResult(i, REQ_EXPORT_CSV);
     }
 
@@ -1567,7 +1626,9 @@ public class SettingsActivity extends BaseActivity {
                         .setTitle("覆盖当前库？")
                         .setMessage("当前 " + curN + " 条"
                                 + (trashN > 0 ? "（另有回收站 " + trashN + " 条）" : "")
-                                + "会被导入文件整个替换（含分类和回收站），找不回来。建议先导出一份当前库再覆盖。")
+                                + "会被导入文件整个替换（含分类和回收站），找不回来。"
+                                + "本机已彻底删除的条目不会因覆盖旧备份复活（删除记录保留）。"
+                                + "建议先导出一份当前库再覆盖。")
                         .setNegativeButton("取消", null)
                         .setNeutralButton("先导出当前库", (dd, w) -> exportVault())
                         .setPositiveButton("确定覆盖", (dd, w) -> doImport(uri, true))
@@ -1667,7 +1728,7 @@ public class SettingsActivity extends BaseActivity {
                             }
                         }
                         okMsg += "\n\n彻底删除的条目导入旧备份不会复活"
-                                + "（删除记录保留 365 天）。";
+                                + "（删除记录保留 365 天，覆盖导入也保留本机删除记录）。";
                         // 导入后的分类写回本机缓存，再落盘（B-1：
                         // 保存时 reconcile 对 v3 只刷缓存不灌 SP）
                         com.kemi.vault.data.FieldStore.syncFromVault(this, cur);
@@ -1724,8 +1785,15 @@ public class SettingsActivity extends BaseActivity {
                                     Toast.LENGTH_LONG).show();
                         } else if (fErr != null) {
                             String m = fErr.getMessage();
-                            Toast.makeText(this, m != null && m.contains("太大")
-                                    ? m : "导入失败，文件可能损坏或不是可密库文件",
+                            // 1.8.8 C线 BUG-3：版本太新明确报请升级，
+                            // 不吞成文件损坏
+                            Toast.makeText(this,
+                                    com.kemi.vault.data.VaultData
+                                            .isUnsupportedVersion(fErr)
+                                        ? "导入失败：" + m
+                                        : (m != null && m.contains("太大")
+                                            ? m
+                                            : "导入失败，文件可能损坏或不是可密库文件"),
                                     Toast.LENGTH_LONG).show();
                         } else {
                             Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))

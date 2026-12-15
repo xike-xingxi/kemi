@@ -67,6 +67,25 @@ public final class LockPolicy {
         return 3;
     }
 
+    /**
+     * 备份提醒是否到期（1.8.8 BUG-4 纯函数）：库里有条目、
+     * 距上次加密导出超过 30 天（或从没导出过），且距上次
+     * 提醒至少 7 天（节流，不烦人）才提醒。恰好 30 天不算，
+     * 第 31 天起算，与设置页副标题「>30 天该备份了」同口径。
+     */
+    public static boolean backupReminderDue(long lastExportAtMs,
+                                            int entryCount,
+                                            long lastRemindedAtMs,
+                                            long nowMs) {
+        if (entryCount <= 0) return false;
+        long dayMs = 86400000L;
+        boolean stale = lastExportAtMs <= 0
+                || nowMs - lastExportAtMs > 30L * dayMs;
+        if (!stale) return false;
+        return lastRemindedAtMs <= 0
+                || nowMs - lastRemindedAtMs >= 7L * dayMs;
+    }
+
     public static boolean canFill(boolean hasVault,
                                   int delaySeconds,
                                   long backgroundedAtMs,

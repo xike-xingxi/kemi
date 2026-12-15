@@ -92,9 +92,11 @@ public class GenTest {
         check("周期重复不高分", PasswordGenerator.strength("abcabcabcabcabcabc") < 60);
         check("数字序列不高分", PasswordGenerator.strength("12345678901234567890") < 60);
         check("键盘序列不高分", PasswordGenerator.strength("qwertyuiopqwertyuiop") < 60);
-        check("短语按词数估不虚高不压死",
-                PasswordGenerator.strength("correct-horse-battery-staple") >= 40
-                && PasswordGenerator.strength("correct-horse-battery-staple") < 100);
+        // 1.8.8 BUG-1：短语按词表真实熵 log2(48)/词估，
+        // 4 词约 22 bit -> 约 28 分，不再虚高到 40+
+        check("短语按词表真实熵估不虚高",
+                PasswordGenerator.strength("correct-horse-battery-staple") >= 20
+                && PasswordGenerator.strength("correct-horse-battery-staple") < 40);
         check("真随机仍高分", PasswordGenerator.strength("Xk9#mQ2$vL8!pR4&zW7@") >= 80);
 
         // ---- 1.8.2 BLOCKING：已存长度往返不丢 ----
@@ -114,6 +116,36 @@ public class GenTest {
                 PasswordGenerator.genProgressForWords(6)) == 6
                 && PasswordGenerator.genProgressForWords(4) == 0
                 && PasswordGenerator.genProgressForWords(8) == 44);
+
+        // ---- 1.8.8 BUG-1 generatePassphrase 本身 ----
+        check("短语词表48词", PasswordGenerator.passphraseWordCount() == 48);
+        check("每词熵=log2(48)",
+                Math.abs(PasswordGenerator.passphraseBitsPerWord()
+                        - Math.log(48) / Math.log(2)) < 0.001);
+        String phrase = PasswordGenerator.generatePassphrase(5, "-");
+        check("短语词数与分隔符", phrase.split("-").length == 5);
+        boolean phraseShape = true;
+        for (String w : phrase.split("-")) {
+            if (!w.matches("[a-z]+[0-9]{0,2}")) phraseShape = false;
+        }
+        check("短语词形（小写词+可选1-2位数字）", phraseShape);
+        check("短语词数钳制下限",
+                PasswordGenerator.generatePassphrase(1, "-").split("-").length == 2);
+        check("短语分隔符可空",
+                !PasswordGenerator.generatePassphrase(4, null).contains("-"));
+        // 词表内 5 词无数字：约 27.9 bit -> 约 35 分，旧版虚高到 69
+        int fiveWords = PasswordGenerator.strength(
+                "amber-bison-cobalt-daisy-ember");
+        check("5词短语强度不虚高", fiveWords >= 25 && fiveWords < 45);
+        // 带数字后缀不落回字符熵虚高：5 词 1 组数字约 34.6 bit
+        int fiveWordsDigit = PasswordGenerator.strength(
+                "amber42-bison-cobalt-daisy-ember");
+        check("带数字短语强度不虚高",
+                fiveWordsDigit > fiveWords && fiveWordsDigit < 55);
+        check("8词短语强于5词",
+                PasswordGenerator.strength(
+                        "amber-bison-cobalt-daisy-ember-falcon-glacier-harbor")
+                        > fiveWords);
 
         System.out.println();
         System.out.println("===== 通过 " + passed + " / 失败 " + failed + " =====");

@@ -538,6 +538,13 @@ public class UnlockActivity extends BaseActivity {
                     // 拿它试只会把「密码不对」搅成别的错。
                     throw e;
                 } catch (Exception parseErr) {
+                    // 1.8.8 C线 BUG-3：版本太新不是损坏，不回退
+                    // .bak（回退写回会把新主库覆盖成旧数据），
+                    // 直接把「请升级」文案上屏
+                    if (com.kemi.vault.data.VaultData
+                            .isUnsupportedVersion(parseErr)) {
+                        throw parseErr;
+                    }
                     // 主库解析都过不去（损坏/写一半）：回退上次的 .bak
                     byte[] bak = VaultStore.readBackup(UnlockActivity.this);
                     if (bak == null) throw parseErr;
@@ -617,6 +624,9 @@ public class UnlockActivity extends BaseActivity {
                     if (Prefs.getUnlockFailCount(UnlockActivity.this) >= 3 && backupButton != null) {
                         backupButton.setVisibility(View.VISIBLE);
                     }
+                } else if (com.kemi.vault.data.VaultData
+                        .isUnsupportedVersion(finalErr)) {
+                    showError("打不开：" + finalErr.getMessage());
                 } else {
                     showError("打不开，库文件可能损坏。连错几次后会出现「用上次备份恢复」。"); if (backupButton != null) backupButton.setVisibility(View.VISIBLE);
                 }
@@ -766,6 +776,9 @@ public class UnlockActivity extends BaseActivity {
                 } else if (fe instanceof Vault.WrongPasswordException) {
                     Prefs.recordUnlockFail(this); // 星N6 计入限流
                     showError("备份也打不开：密码不对，或者备份是改密之前的旧密码。");
+                } else if (com.kemi.vault.data.VaultData
+                        .isUnsupportedVersion(fe)) {
+                    showError("备份打不开：" + fe.getMessage());
                 } else {
                     showError("没有可用的备份，或者备份也损坏了。");
                 }

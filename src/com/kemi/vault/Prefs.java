@@ -131,6 +131,9 @@ public final class Prefs {
     // ---------------- 备份提醒 / 排序 / 生成器记忆 ----------------
     public static long getLastExportAt(Context c) { return sp(c).getLong("lastExportAt", 0L); }
     public static void setLastExportAt(Context c, long t) { sp(c).edit().putLong("lastExportAt", t).apply(); }
+    /** 上次主动备份提醒时刻（节流用，判定见 LockPolicy.backupReminderDue） */
+    public static long getLastBackupRemindAt(Context c) { return sp(c).getLong("lastBackupRemindAt", 0L); }
+    public static void setLastBackupRemindAt(Context c, long t) { sp(c).edit().putLong("lastBackupRemindAt", t).apply(); }
     public static int getSortMode(Context c) { return sp(c).getInt("sortMode", 0); }
     public static void setSortMode(Context c, int m) { sp(c).edit().putInt("sortMode", m).apply(); }
     public static String getGenOptions(Context c) { return sp(c).getString("genOptions", ""); }

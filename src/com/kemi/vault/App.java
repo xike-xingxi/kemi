@@ -64,6 +64,9 @@ public class App extends Application {
                 startedCount = 0;
                 // 真的整个 APP 退到后台了
                 backgroundedAt = System.currentTimeMillis();
+                // 全后台停闲置 tick：离开线接管，不从后台拉解锁页
+                idleHandler.removeCallbacks(idleTick);
+                foreground = null;
             }
         }
 
@@ -162,40 +165,62 @@ public class App extends Application {
         @Override public void run() {
             android.app.Activity a = foreground == null ? null : foreground.get();
             if (a == null || a.isFinishing() || a.isDestroyed()) return;
-            if (isIdleDue()
-                    && !"com.kemi.vault.ui.UnlockActivity".equals(a.getClass().getName())) {
-                if (a instanceof IdleLockGuard
-                        && ((IdleLockGuard) a).hasUnsavedInput()) {
-                    // 未保存输入在手：暂缓本轮，下一轮再查（不刷新计时）
-                    idleHandler.postDelayed(this, 10000);
-                    return;
-                }
-                lock();
-                android.widget.Toast.makeText(a, "长时间没操作，已自动锁定",
-                        android.widget.Toast.LENGTH_LONG).show();
-                android.content.Intent i = new android.content.Intent();
-                i.setClassName(a, "com.kemi.vault.ui.UnlockActivity");
-                i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
-                        | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK);
-                a.startActivity(i);
-                return;
-            }
+            if (lockForIdleIfDue(a) == 2) return;
             idleHandler.postDelayed(this, 10000);
         }
     };
 
-    /** 只在有页面 resumed 时 tick；页面 paused 立刻停，不叠加循环 */
+    /**
+     * 闲置到期就锁并跳解锁页（tick 与 onResume 共用）。
+     * 脏输入页暂缓（不刷新计时，下一轮 tick 再查）。
+     * @return 0 未到期；1 脏输入暂缓（别续命、tick 继续盯）；
+     *         2 已锁并跳解锁页
+     */
+    private int lockForIdleIfDue(android.app.Activity a) {
+        if (!isIdleDue()
+                || "com.kemi.vault.ui.UnlockActivity"
+                        .equals(a.getClass().getName())) {
+            return 0;
+        }
+        if (a instanceof IdleLockGuard
+                && ((IdleLockGuard) a).hasUnsavedInput()) {
+            return 1;
+        }
+        lock();
+        android.widget.Toast.makeText(a, "长时间没操作，已自动锁定",
+                android.widget.Toast.LENGTH_LONG).show();
+        android.content.Intent i = new android.content.Intent();
+        i.setClassName(a, "com.kemi.vault.ui.UnlockActivity");
+        i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        a.startActivity(i);
+        return 2;
+    }
+
     private void onForegroundResumed(android.app.Activity a) {
         foreground = new java.lang.ref.WeakReference<>(a);
-        touchActivity();
+        // 1.8.8 A1：先查闲置线再续命。旧版无条件 touch，
+        // 分屏 paused 可见闲置再久、点回来计时也被清零。
+        // 脏输入暂缓时同样不续命，靠 tick 继续盯。
+        if (lockForIdleIfDue(a) == 0) {
+            touchActivity();
+        }
         idleHandler.removeCallbacks(idleTick);
         idleHandler.postDelayed(idleTick, 10000);
     }
 
     private void onForegroundPaused(android.app.Activity a) {
         if (foreground != null && foreground.get() == a) {
-            foreground = null;
-            idleHandler.removeCallbacks(idleTick);
+            // 1.8.8 A1：分屏（多窗口）下 paused 但仍可见，
+            // 明文还摊在半屏上，闲置 tick 不能停；普通暂停
+            // （切页/系统框/全后台）照旧停，离开线接管。
+            boolean visibleInMultiWindow = !a.isDestroyed()
+                    && android.os.Build.VERSION.SDK_INT >= 24
+                    && a.isInMultiWindowMode();
+            if (!visibleInMultiWindow) {
+                foreground = null;
+                idleHandler.removeCallbacks(idleTick);
+            }
         }
     }
 

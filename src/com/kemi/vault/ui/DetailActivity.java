@@ -896,6 +896,9 @@ public class DetailActivity extends BaseActivity {
         root.addView(Ui.spacer(this, 10));
     }
 
+    /** TOTP 定时链具名 Runnable，排程前先撤旧的防叠加（P4） */
+    private final Runnable totpTick = this::tickTotp;
+
     private void tickTotp() {
         if (!running) return;
         if (entry.totpSecret == null || entry.totpSecret.isEmpty()) return;
@@ -932,14 +935,24 @@ public class DetailActivity extends BaseActivity {
         }
 
         if (handler != null) {
-            handler.postDelayed(this::tickTotp, 1000);
+            handler.removeCallbacks(totpTick);
+            handler.postDelayed(totpTick, 1000);
         }
     }
 
     private void copyTotpNow() {
         if (totpCodeView == null) return;
+        // 1.8.8 BUG-2：密钥无效时码面是「密钥有误」，旧版只拦
+        // 含 - 的占位符，会把提示文字复制进剪贴板。先验密钥、
+        // 再验码面是纯数字，都过才复制。
+        if (entry.totpSecret == null
+                || !Totp.isValidSecret(entry.totpSecret)) {
+            Toast.makeText(this, "动态验证码密钥有误，复制不了",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
         String c = totpCodeView.getText().toString().replace(" ", "");
-        if (c.contains("-")) return;
+        if (!c.matches("[0-9]+")) return;
         int rem = Totp.secondsRemaining(entry.totpPeriod);
         copy(c, "验证码");
         if (rem <= 3) Toast.makeText(this, "这个码快刷新了，粘贴后核对一下", Toast.LENGTH_LONG).show();

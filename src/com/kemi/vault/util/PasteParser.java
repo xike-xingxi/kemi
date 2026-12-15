@@ -713,6 +713,46 @@ public final class PasteParser {
     }
 
     /**
+     * 首行是不是认得出的 CSV 表头（认出 >=2 列）。
+     * 单行数据 CSV（表头+1 条）靠它走批量导入路径，
+     * 不落通用粘贴识别把标题/账号认错（1.8.8 C线 BUG-4a）。
+     */
+    public static boolean hasCsvHeader(String raw) {
+        if (raw == null) return false;
+        List<List<String>> rows = splitCsv(stripBom(raw));
+        return !rows.isEmpty() && csvHeaderColumns(rows.get(0)).size() >= 2;
+    }
+
+    /** 剥 UTF-8 BOM：Excel 等工具导出的 CSV 常带，不剥表头首列认不出 */
+    private static String stripBom(String raw) {
+        return raw != null && raw.startsWith("\ufeff")
+                ? raw.substring(1) : raw;
+    }
+
+    /** 表头行 -> 列映射（认不出的列不进映射） */
+    private static Map<String, Integer> csvHeaderColumns(List<String> head) {
+        Map<String, Integer> col = new LinkedHashMap<>();
+        if (head == null) return col;
+        for (int i = 0; i < head.size(); i++) {
+            String h = head.get(i).replace("\ufeff", "")
+                    .trim().toLowerCase(Locale.ROOT);
+            if (h.equals("name") || h.equals("名称") || h.equals("标题") || h.equals("title")) col.put("title", i);
+            else if (h.equals("url") || h.equals("网址") || h.equals("网站") || h.equals("login_uri")) col.put("url", i);
+            else if (h.equals("username") || h.equals("用户名") || h.equals("账号") || h.equals("login_username")) col.put("user", i);
+            else if (h.equals("password") || h.equals("密码") || h.equals("login_password")) col.put("pass", i);
+            else if (h.equals("note") || h.equals("notes") || h.equals("备注") || h.equals("field_notes")) col.put("note", i);
+            else if (h.equals("login_totp") || h.equals("totp") || h.equals("动态验证码")) col.put("totp", i);
+            else if (h.equals("category") || h.equals("folder") || h.equals("分类") || h.equals("字段")) col.put("category", i);
+            else if (h.equals("pinned") || h.equals("favorite") || h.equals("favourite") || h.equals("置顶") || h.equals("收藏")) col.put("pinned", i);
+            else if (h.equals("package_names") || h.equals("packages") || h.equals("package") || h.equals("包名") || h.equals("应用包名")) col.put("packages", i);
+            else if (h.equals("email") || h.equals("邮箱") || h.equals("login_email")) col.put("email", i);
+            else if (h.equals("phone") || h.equals("mobile") || h.equals("手机") || h.equals("手机号") || h.equals("电话")) col.put("phone", i);
+            else if (h.equals("custom_fields") || h.equals("custom") || h.equals("自定义字段")) col.put("custom", i);
+        }
+        return col;
+    }
+
+    /**
      * 解析 CSV。
      *
      * Chrome / Google 密码管理器导出的格式：
@@ -732,32 +772,12 @@ public final class PasteParser {
         List<String[]> out = new ArrayList<>();
         if (raw == null) return out;
 
-        List<List<String>> rows = splitCsv(raw);
+        List<List<String>> rows = splitCsv(stripBom(raw));
         if (rows.isEmpty()) return out;
 
-        // 认表头，决定每列对应什么
-        Map<String, Integer> col = new LinkedHashMap<>();
-        int start = 0;
-        if (!rows.isEmpty()) {
-            List<String> head = rows.get(0);
-            for (int i = 0; i < head.size(); i++) {
-                String h = head.get(i).trim().toLowerCase(Locale.ROOT);
-                if (h.equals("name") || h.equals("名称") || h.equals("标题") || h.equals("title")) col.put("title", i);
-                else if (h.equals("url") || h.equals("网址") || h.equals("网站") || h.equals("login_uri")) col.put("url", i);
-                else if (h.equals("username") || h.equals("用户名") || h.equals("账号") || h.equals("login_username")) col.put("user", i);
-                else if (h.equals("password") || h.equals("密码") || h.equals("login_password")) col.put("pass", i);
-                else if (h.equals("note") || h.equals("notes") || h.equals("备注") || h.equals("field_notes")) col.put("note", i);
-                else if (h.equals("login_totp") || h.equals("totp") || h.equals("动态验证码")) col.put("totp", i);
-                else if (h.equals("category") || h.equals("folder") || h.equals("分类") || h.equals("字段")) col.put("category", i);
-                else if (h.equals("pinned") || h.equals("favorite") || h.equals("favourite") || h.equals("置顶") || h.equals("收藏")) col.put("pinned", i);
-                else if (h.equals("package_names") || h.equals("packages") || h.equals("package") || h.equals("包名") || h.equals("应用包名")) col.put("packages", i);
-                else if (h.equals("email") || h.equals("邮箱") || h.equals("login_email")) col.put("email", i);
-                else if (h.equals("phone") || h.equals("mobile") || h.equals("手机") || h.equals("手机号") || h.equals("电话")) col.put("phone", i);
-                else if (h.equals("custom_fields") || h.equals("custom") || h.equals("自定义字段")) col.put("custom", i);
-            }
-            // 认出表头了才跳过第一行
-            if (col.size() >= 2) start = 1;
-        }
+        // 认表头，决定每列对应什么；认出表头了才跳过第一行
+        Map<String, Integer> col = csvHeaderColumns(rows.get(0));
+        int start = col.size() >= 2 ? 1 : 0;
 
         // 没有表头就按 Chrome 的默认顺序
         if (col.isEmpty()) {
@@ -786,10 +806,11 @@ public final class PasteParser {
             String email = get(row, col.get("email"));
             String phone = get(row, col.get("phone"));
             String custom = getRaw(row, col.get("custom"));
-            // 全空的跳过（只有备注/邮箱/手机/自定义字段的笔记类也保留）
+            // 全空的跳过（只有备注/邮箱/手机/自定义字段/动态
+            // 验证码的也保留，1.8.8 C线 BUG-5：仅 TOTP 行旧版整行丢）
             if (title.isEmpty() && url.isEmpty() && user.isEmpty() && pass.isEmpty()
                     && note.isEmpty() && email.isEmpty() && phone.isEmpty()
-                    && custom.trim().isEmpty()) continue;
+                    && totp.isEmpty() && custom.trim().isEmpty()) continue;
             // 没名字的话用域名顶
             if (title.isEmpty() && !url.isEmpty()) {
                 title = DomainUtil.rootDomain(url);
@@ -975,12 +996,21 @@ public final class PasteParser {
         String custom = cell(row, 11);
         if (title.isEmpty() && user.isEmpty() && url.isEmpty()
                 && email.isEmpty() && phone.isEmpty() && note.isEmpty()
+                && pass.isEmpty() && totp.isEmpty()
                 && custom.trim().isEmpty()) return null;
+        // 只有一列动态验证码且密钥无效：整行无可导入内容，
+        // 返回 null 由调用方按无效计数提示，不建空条目
+        if (title.isEmpty() && user.isEmpty() && url.isEmpty()
+                && email.isEmpty() && phone.isEmpty() && note.isEmpty()
+                && pass.isEmpty() && custom.trim().isEmpty()
+                && csvRowTotpInvalid(row)) return null;
 
         com.kemi.vault.data.Entry e = new com.kemi.vault.data.Entry();
         e.type = com.kemi.vault.data.Entry.TYPE_LOGIN;
         e.categoryId = com.kemi.vault.data.Category.ID_LOGIN;
-        e.title = title.isEmpty() ? url : title;
+        e.title = !title.isEmpty() ? title
+                : (!url.isEmpty() ? url
+                    : (!totp.isEmpty() ? "动态验证码" : ""));
         for (String u : url.split(";")) {
             String t = u.trim();
             if (!t.isEmpty()) e.urls.add(t);
@@ -1020,6 +1050,18 @@ public final class PasteParser {
             }
         }
         return e;
+    }
+
+    /**
+     * CSV 行的动态验证码列是否填了但无效（1.8.8 C线 BUG-5）：
+     * 调用方据此计数并明确提示，不再静默丢密钥。空列不算无效；
+     * otpauth:// 链接能解析、或裸密钥合法，都不算无效。
+     */
+    public static boolean csvRowTotpInvalid(String[] row) {
+        String totp = cell(row, 5).trim();
+        if (totp.isEmpty()) return false;
+        return com.kemi.vault.crypto.Totp.parseOtpAuth(totp) == null
+                && !com.kemi.vault.crypto.Totp.isValidSecret(totp);
     }
 
     private static String cell(String[] row, int idx) {

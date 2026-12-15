@@ -41,6 +41,8 @@ public class AutofillAuthActivity extends BaseActivity {
     public static final String EXTRA_EMAIL_ID = "emailId";
     public static final String EXTRA_PHONE_ID = "phoneId";
     public static final String EXTRA_TARGET = "target";
+    /** 实际请求填充的 App 包名（A4：与目标域名一起显示供核对） */
+    public static final String EXTRA_PACKAGE = "actPackage";
 
     private String entryId;
     private AutofillId usernameId;
@@ -81,11 +83,21 @@ public class AutofillAuthActivity extends BaseActivity {
 
         String who = !e.username.isEmpty() ? e.username
                 : (!e.email.isEmpty() ? e.email : e.phone);
-        String msg = "把「" + (e.title.isEmpty() ? "未命名" : e.title) + "」"
-                + (who.isEmpty() ? "" : " / " + who)
-                + " 的账号密码填到当前页面？"
-                + (in.getStringExtra(EXTRA_TARGET) == null ? ""
-                   : "\n\n目标：" + in.getStringExtra(EXTRA_TARGET) + "\n核对一下是不是你要填的地方。");
+        String target = in.getStringExtra(EXTRA_TARGET);
+        String actPkg = in.getStringExtra(EXTRA_PACKAGE);
+        StringBuilder msgSb = new StringBuilder();
+        msgSb.append("把「").append(e.title.isEmpty() ? "未命名" : e.title).append("」");
+        if (!who.isEmpty()) msgSb.append(" / ").append(who);
+        msgSb.append(" 的账号密码填到当前页面？");
+        if (target != null || actPkg != null) {
+            msgSb.append("\n\n");
+            if (target != null) msgSb.append("目标：").append(target).append("\n");
+            // A4：域名之外同时报实际包名——内嵌 WebView 骗
+            // 候选时域名看着对、包名对不上，用户能看出来
+            if (actPkg != null) msgSb.append("来自应用：").append(actPkg).append("\n");
+            msgSb.append("核对一下是不是你要填的地方。");
+        }
+        String msg = msgSb.toString();
 
         dialog = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
                 .setTitle("填入这条？")

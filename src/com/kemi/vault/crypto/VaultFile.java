@@ -82,7 +82,8 @@ public final class VaultFile {
 
         int version = in.readInt();
         if (version < 1 || version > VERSION) {
-            throw new IllegalArgumentException("库文件版本不支持：" + version);
+            throw new IllegalArgumentException("库文件版本不支持：" + version
+                    + "（可能是新版本创建的库，请升级可密后再打开）");
         }
 
         int iterations = in.readInt();

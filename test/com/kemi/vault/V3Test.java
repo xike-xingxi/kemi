@@ -77,6 +77,7 @@ public class V3Test {
         testUnknownCategoryAndDedupe();
         testBlockingDiskMigrationFlags();
         test182Edges();
+        test188FuncFix();
 
         System.out.println();
         System.out.println("===== 通过 " + passed + " / 失败 " + failed + " =====");
@@ -932,5 +933,89 @@ public class V3Test {
         e.searchHaystack();
         e.clearSearchCache();
         check("N25 清缓存后仍可搜", e.matchesQuery("octocat"));
+    }
+
+    // ---------------- 1.8.8 功能修复批（C线）----------------
+
+    static void test188FuncFix() throws Exception {
+        System.out.println("== 1.8.8 覆盖墓碑/合并尾部/版本错误 ==");
+
+        // 覆盖导入旧备份不复活已彻底删除条目
+        Entry keep = mk("Keep188", NOW - 1000);
+        Entry dead = mk("Dead188", NOW - 1000);
+        Vault cur = vaultWith(dataOf(keep, dead));
+        VaultData oldBackup = cur.dataSnapshot();
+        cur.delete(dead.id);
+        cur.permanentlyDelete(dead.id);
+        check("188 彻底删除后条目不在", cur.findById(dead.id) == null
+                && cur.tombstoneFor(dead.id) != null);
+        cur.replaceWithData(oldBackup);
+        check("188 覆盖旧备份已删不复活", cur.findById(dead.id) == null
+                && cur.findById(keep.id) != null);
+        check("188 覆盖后本地墓碑保留", cur.tombstoneFor(dead.id) != null);
+
+        // 导入条目比本地删除新：条目赢
+        Entry revived = mk("Dead188", NOW + 60_000);
+        revived.id = dead.id;
+        VaultData newer = dataOf(revived);
+        cur.replaceWithData(newer);
+        check("188 覆盖时更新条目赢墓碑", cur.findById(dead.id) != null);
+
+        // 合并导入保留库级 unknownTail（目标为空）
+        Vault dst = newVault();
+        VaultData in = dataOf(mk("TailIn", NOW));
+        in.unknownTail = new byte[]{7, 7, 7};
+        dst.mergeData(in);
+        check("188 合并保留库级未知尾部", Arrays.equals(
+                dst.dataSnapshot().unknownTail, new byte[]{7, 7, 7}));
+        // 两边都有且不同：保留本地并标注
+        VaultData in2 = dataOf(mk("TailIn2", NOW));
+        in2.unknownTail = new byte[]{8, 8};
+        Vault.MergeResult mr = dst.mergeData(in2);
+        check("188 合并尾部冲突保留本地并标注",
+                Arrays.equals(dst.dataSnapshot().unknownTail,
+                        new byte[]{7, 7, 7})
+                        && mr.unknownTailKeptLocal
+                        && mr.describe().contains("保留本机"));
+
+        // 同 id 分类合并更新未知尾部
+        Vault dst2 = newVault();
+        Category cat = dst2.addCategory("尾部分类");
+        VaultData in3 = new VaultData();
+        Category sameCat = cat.copy();
+        sameCat.unknownTail = new byte[]{5, 6};
+        in3.categories.add(sameCat);
+        dst2.mergeData(in3);
+        check("188 同id分类合并更新尾部", Arrays.equals(
+                dst2.categoryById(cat.id).unknownTail, new byte[]{5, 6}));
+
+        // 墓碑等时刻合并更新尾部
+        Vault dst3 = vaultWith(dataOf(mk("TombTail", NOW)));
+        VaultData in4 = new VaultData();
+        in4.categories.addAll(Category.builtins());
+        Tombstone t1 = new Tombstone("tomb-x", NOW);
+        t1.unknownTail = new byte[]{1};
+        in4.tombstones.add(t1);
+        dst3.mergeData(in4);
+        VaultData in5 = new VaultData();
+        in5.categories.addAll(Category.builtins());
+        Tombstone t2 = new Tombstone("tomb-x", NOW);
+        t2.unknownTail = new byte[]{2, 3};
+        in5.tombstones.add(t2);
+        dst3.mergeData(in5);
+        check("188 墓碑等时刻更新尾部", Arrays.equals(
+                dst3.tombstoneFor("tomb-x").unknownTail, new byte[]{2, 3}));
+
+        // 版本太新错误可识别（UI 据此报请升级不吞成损坏）
+        boolean versionRecognized = false;
+        try {
+            VaultData.deserialize(new byte[]{0, 0, 0, 4, 0, 0, 0, 0});
+        } catch (IllegalArgumentException ex) {
+            versionRecognized = VaultData.isUnsupportedVersion(ex)
+                    && ex.getMessage().contains("请升级");
+        }
+        check("188 版本不支持错误可识别带请升级", versionRecognized);
+        check("188 普通损坏不误判版本", !VaultData.isUnsupportedVersion(
+                new IllegalArgumentException("文件可能损坏")));
     }
 }

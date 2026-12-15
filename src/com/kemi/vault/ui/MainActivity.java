@@ -204,6 +204,30 @@ public class MainActivity extends BaseActivity {
             navBar.syncTo(0);
         }
         maybePromptPending();
+        maybeRemindBackup();
+    }
+
+    /**
+     * 备份主动提醒（1.8.8 BUG-4）：距上次加密导出超 30 天
+     * （或从没导出过且库里有条目）进主界面轻提示一次，
+     * 7 天内不重复（判定/节流见 LockPolicy.backupReminderDue）。
+     * 只提示不弹窗、不改样式体系，去设置页导出。
+     */
+    private void maybeRemindBackup() {
+        if (vault == null) return;
+        long now = System.currentTimeMillis();
+        long lastExp = com.kemi.vault.Prefs.getLastExportAt(this);
+        if (!com.kemi.vault.util.LockPolicy.backupReminderDue(
+                lastExp, vault.entries().size(),
+                com.kemi.vault.Prefs.getLastBackupRemindAt(this), now)) {
+            return;
+        }
+        com.kemi.vault.Prefs.setLastBackupRemindAt(this, now);
+        String msg = lastExp <= 0
+                ? "还没导出过加密备份，建议去设置里备份一次"
+                : "上次导出备份是 " + ((now - lastExp) / 86400000L)
+                        + " 天前，建议去设置里再备份一次";
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
     }
 
     /**

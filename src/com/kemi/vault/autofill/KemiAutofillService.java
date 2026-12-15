@@ -70,6 +70,7 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
             AutofillId passwordId = null;
             AutofillId emailId = null;
             AutofillId phoneId = null;
+            FieldInfo passwordField = null;
 
             // 先单独把密码框定下来。
             // 之前是一遍扫描，谁在前面谁先占位；某些页面的密码框
@@ -83,11 +84,30 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
             if (!pwFields.isEmpty()) {
                 int[] kinds = new int[pwFields.size()];
                 for (int i = 0; i < kinds.length; i++) kinds[i] = pwFields.get(i).kind;
-                passwordId = pwFields.get(
-                        AutofillMatcher.chooseFillPasswordIndex(kinds)).id;
+                passwordField = pwFields.get(
+                        AutofillMatcher.chooseFillPasswordIndex(kinds));
+                passwordId = passwordField.id;
+            }
+            // 1.8.8 A4：域名与字段绑定。候选域名只认密码框
+            // 祖先链上的 webDomain（无密码框时认账号/邮箱框的），
+            // 不再全结构取第一个 webDomain——恶意 App 内嵌隐藏
+            // WebView 加载银行站 + 原生密码框，骗不到银行候选；
+            // 账号/邮箱/手机框也只收与密码框同域（或同为原生）
+            // 的，凭据不跨子树填。
+            String boundDomain = passwordField != null
+                    ? passwordField.webDomain : null;
+            if (passwordField == null) {
+                for (FieldInfo f : fields) {
+                    if (!f.isPassword && !f.isUrl
+                            && (f.isUsername || f.isEmail)) {
+                        boundDomain = f.webDomain;
+                        break;
+                    }
+                }
             }
             for (FieldInfo f : fields) {
                 if (f.isPassword || f.isUrl) continue;
+                if (!sameDomain(f.webDomain, boundDomain)) continue;
                 if (f.isEmail && emailId == null) emailId = f.id;
                 else if (f.isPhone && phoneId == null) phoneId = f.id;
                 else if (f.isUsername && usernameId == null) usernameId = f.id;
@@ -99,9 +119,9 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
                 return;
             }
 
-            // v3：域名与包名分开判定——有 webDomain 只认域名，
-            // 无 webDomain（原生 App）才按包名精确匹配，见 AutofillMatcher
-            String webDomain = webDomainOf(structure);
+            // v3：域名与包名分开判定——密码框在 webDomain 子树
+            // 里只认该域名，不在（原生 App）才按包名精确匹配
+            String webDomain = boundDomain;
             String query = webDomain != null && !webDomain.isEmpty() ? webDomain : actPkg;
 
             FillResponse.Builder resp = new FillResponse.Builder();
@@ -111,7 +131,7 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
                         vault.entries(), webDomain, actPkg);
                 for (Entry e : candidates) {
                     if (shown >= 8) break;
-                    Dataset ds = buildAuthDataset(this, e, usernameId, passwordId, emailId, phoneId, query);
+                    Dataset ds = buildAuthDataset(this, e, usernameId, passwordId, emailId, phoneId, query, actPkg);
                     if (ds != null) {
                         resp.addDataset(ds);
                         shown++;
@@ -131,7 +151,10 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
                 if (emailId != null) optional.add(emailId);
                 if (phoneId != null) optional.add(phoneId);
                 for (FieldInfo f : pwFields) {
-                    if (!f.id.equals(passwordId)) optional.add(f.id);
+                    if (!f.id.equals(passwordId)
+                            && sameDomain(f.webDomain, boundDomain)) {
+                        optional.add(f.id);
+                    }
                 }
                 if (!optional.isEmpty()) {
                     save.setOptionalIds(optional.toArray(new AutofillId[0]));
@@ -161,13 +184,21 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
         int n = structure.getWindowNodeCount();
         for (int i = 0; i < n; i++) {
             AssistStructure.ViewNode root = structure.getWindowNodeAt(i).getRootViewNode();
-            walk(root, out);
+            walk(root, out, null);
         }
         return out;
     }
 
-    private void walk(AssistStructure.ViewNode node, List<FieldInfo> out) {
+    /**
+     * 递归挑字段，并把祖先链 webDomain 随字段记录（A4）：
+     * 节点自己有 webDomain 就用自己的（内嵌 WebView 的域名），
+     * 没有就继承祖先的；都不在 webDomain 子树内为 null（原生）。
+     */
+    private void walk(AssistStructure.ViewNode node, List<FieldInfo> out,
+                      String inheritedDomain) {
         if (node == null) return;
+        String own = node.getWebDomain();
+        String domain = own != null && !own.isEmpty() ? own : inheritedDomain;
 
         AutofillId id = node.getAutofillId();
         if (id != null) {
@@ -191,6 +222,7 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
                 f.id = id;
                 f.inputType = inputType;
                 f.value = nodeValue;
+                f.webDomain = domain;
 
                 // T8：分类判定抽 AutofillMatcher.classifyField
                 // 纯函数（逐分支对照原 walk，行为不变）；
@@ -217,29 +249,16 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
 
         int children = node.getChildCount();
         for (int i = 0; i < children; i++) {
-            walk(node.getChildAt(i), out);
+            walk(node.getChildAt(i), out, domain);
         }
     }
 
-    /** 页面 webDomain（浏览器里最准）；原生 App 没有，返回 null */
-    private String webDomainOf(AssistStructure structure) {
-        for (int i = 0; i < structure.getWindowNodeCount(); i++) {
-            AssistStructure.ViewNode root = structure.getWindowNodeAt(i).getRootViewNode();
-            String domain = findWebDomain(root);
-            if (domain != null && !domain.isEmpty()) return domain;
-        }
-        return null;
-    }
-
-    private String findWebDomain(AssistStructure.ViewNode node) {
-        if (node == null) return null;
-        String d = node.getWebDomain();
-        if (d != null && !d.isEmpty()) return d;
-        for (int i = 0; i < node.getChildCount(); i++) {
-            String r = findWebDomain(node.getChildAt(i));
-            if (r != null) return r;
-        }
-        return null;
+    /** 两字段是否同域：同为原生（null/空）或域名全等 */
+    private static boolean sameDomain(String a, String b) {
+        boolean aNative = a == null || a.isEmpty();
+        boolean bNative = b == null || b.isEmpty();
+        if (aNative || bNative) return aNative && bNative;
+        return a.equalsIgnoreCase(b);
     }
 
     /**
@@ -272,7 +291,8 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
      */
     private Dataset buildAuthDataset(android.content.Context ctx, Entry e,
                                      AutofillId usernameId, AutofillId passwordId,
-                                     AutofillId emailId, AutofillId phoneId, String target) {
+                                     AutofillId emailId, AutofillId phoneId, String target,
+                                     String actPkg) {
         try {
             android.widget.RemoteViews presentation =
                     buildPresentation(ctx, displayLabel(e));
@@ -289,6 +309,9 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
                     ctx, com.kemi.vault.ui.AutofillAuthActivity.class);
             intent.putExtra(com.kemi.vault.ui.AutofillAuthActivity.EXTRA_ENTRY_ID, e.id);
             if (target != null) intent.putExtra(com.kemi.vault.ui.AutofillAuthActivity.EXTRA_TARGET, target);
+            // A4：认证框同时显示实际包名，域名对不上包名时用户能看出来
+            if (actPkg != null && !actPkg.isEmpty()) intent.putExtra(
+                    com.kemi.vault.ui.AutofillAuthActivity.EXTRA_PACKAGE, actPkg);
             if (usernameId != null) intent.putExtra(
                     com.kemi.vault.ui.AutofillAuthActivity.EXTRA_USERNAME_ID, usernameId);
             if (passwordId != null) intent.putExtra(
@@ -422,6 +445,10 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
             for (FieldInfo f : fields) {
                 if (f.isPassword) pwFields.add(f);
             }
+            // A4 保存侧同绑定：域名只认被抓密码框祖先链的
+            // webDomain，账号等只收同域字段，防原生框抓到的
+            // 密码被记成内嵌 WebView 的站点
+            String boundDomain = null;
             if (!pwFields.isEmpty()) {
                 int[] kinds = new int[pwFields.size()];
                 String[] values = new String[pwFields.size()];
@@ -431,7 +458,21 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
                     values[i] = v == null ? "" : v.toString();
                 }
                 int pick = AutofillMatcher.chooseSavePasswordIndex(kinds, values);
-                if (pick >= 0) password = values[pick];
+                if (pick >= 0) {
+                    password = values[pick];
+                    boundDomain = pwFields.get(pick).webDomain;
+                } else {
+                    boundDomain = pwFields.get(0).webDomain;
+                }
+            } else {
+                // 无密码框的保存（只有账号）：认账号框的域名，
+                // 别把浏览器包名记成原生来源
+                for (FieldInfo f : fields) {
+                    if (!f.isPassword && (f.isUsername || f.isEmail)) {
+                        boundDomain = f.webDomain;
+                        break;
+                    }
+                }
             }
             for (FieldInfo f : fields) {
                 CharSequence v = f.value;
@@ -439,6 +480,8 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
                 String s = v.toString();
                 if (s.isEmpty()) continue;
                 if (f.isPassword) continue;
+                if (!pwFields.isEmpty()
+                        && !sameDomain(f.webDomain, boundDomain)) continue;
                 else if (f.isEmail && email.isEmpty()) email = s;
                 else if (f.isPhone && phone.isEmpty()) phone = s;
                 else if (f.isUsername && username.isEmpty()) username = s;
@@ -449,9 +492,9 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
                 return;
             }
 
-            // 找到域或包名，作为标题；网址只记真域名，
-            // 原生 App 来源记包名（v3），浏览器来源不记浏览器包名
-            String domain = webDomainOf(structure);
+            // 找到域或包名，作为标题；网址只记密码框绑定的
+            // 真域名，原生 App 来源记包名（v3），浏览器不记包名
+            String domain = boundDomain;
             String pkg = structure.getActivityComponent() == null
                     ? "" : structure.getActivityComponent().getPackageName();
             boolean nativeApp = domain == null || domain.isEmpty();
@@ -490,6 +533,7 @@ public class KemiAutofillService extends android.service.autofill.AutofillServic
         boolean isPhone;
         int kind;             // AutofillMatcher.FIELD_*（星N2/N4）
         CharSequence value;   // onSaveRequest 时才有
+        String webDomain;     // 祖先链 webDomain，null=原生字段（A4）
     }
 
     private static String safe(String s) {
