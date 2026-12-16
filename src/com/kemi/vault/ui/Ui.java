@@ -71,10 +71,11 @@ public final class Ui {
     // 10.25–11.68:1；浅卡深字 8.77–9.59:1、次级
     // 6.02–6.58:1。五套全过 4.5:1。
     // 星V2/V5 销账（1.8.4）：压暗遮罩只到屏高 42%，滚动区
-    // 气泡外裸白字滚到屏中曾只有 2.23–3.33:1。字段名/
-    // 提示小字/强度文案等一律进 LABEL_GLASS 深玻璃衬底
-    // （label()/onBgBackdrop()），不再裸压壁纸；深字只进
-    // 浅玻璃卡。衬底 58% 全屏复算：白字 8.16–9.47:1、
+    // 气泡外裸白字滚到屏中曾只有 2.23–3.33:1。气泡外提示
+    // 小字一律进 LABEL_GLASS 深玻璃衬底（onBgBackdrop()），
+    // 不再裸压壁纸；深字只进浅玻璃卡。1.9.10 编辑页分组
+    // 后字段名改浅卡内小字标签（label()，无黑胶囊衬底）。
+    // 衬底 58% 全屏复算：白字 8.16–9.47:1、
     // 次级 90% 6.99–8.05:1、亮色强度字最差（危险粉）
     // 4.80:1，五套全过。
     public static final int GLASS_DARK = 0xFF120E22;   // 深玻璃基色（深紫黑）
@@ -694,16 +695,18 @@ public final class Ui {
         return btn;
     }
 
-    /** 「＋ 再添加…」pill 行（自绘加号 + 文字，48dp） */
+    /** 「＋ 再添加…」行（自绘加号 + 文字，48dp）。全仓仅编辑页
+     *  三处（再加网址/字段/再关联 App），1.9.10 起都在浅卡内：改浅面描边
+     *  圆角 12 + 深字，不再是深玻璃黑胶囊（老大：黑胶囊碍眼）。 */
     public static LinearLayout addAction(Context c, String label, String desc) {
         LinearLayout row = row(c);
-        row.setBackground(roundRectStroke(CHIP_GLASS, R_PILL,
-                GLASS_LINE_DARK, 1, c));
+        row.setBackground(roundRectStroke(0x1A000000, R_INPUT,
+                0x664A4A58, 1, c));
         row.setPadding(dp(c, CARD_PAD), dp(c, 6),
                 dp(c, CARD_PAD), dp(c, 6)); // 1.9.8 紧凑（触控 minHeight 48 不变）
         row.setMinimumHeight(dp(c, TOUCH_MIN));
-        row.addView(new IconView(c, IconView.PLUS, TEXT_ON_BG, 16f));
-        TextView t = text(c, label, T_BODY_S, TEXT_ON_BG);
+        row.addView(new IconView(c, IconView.PLUS, accent(c), 16f));
+        TextView t = text(c, label, T_BODY_S, TEXT);
         t.setPadding(dp(c, SPACE_S), 0, 0, 0);
         row.addView(t);
         pressable(row);
@@ -1199,16 +1202,12 @@ public final class Ui {
      * 一个方形勾选框，跟整体风格一致。
      * 系统默认 CheckBox 是 Material 绿，和这里不搭，自己染个色。
      *
-     * 全仓四处（EditActivity 邮箱/手机/QQ/微信可选字段）都在
-     * LABEL_GLASS 深衬底 pill 内，tint 必须按深衬底配
-     * （REVIEW-184 BLOCKING-1：旧未选 #4A4A58/已选深 accent()
-     * 对衬底只有 1.00–2.02:1，框被衬底吞掉）。改未选白 90%
-     * 描边、已选 accentGradTop 填充+白勾。复算（1080×2400
-     * 壁纸逐点合成+58% 衬底、全屏最差，紫曜/深海/夜色/
-     * 极简/森野）：未选描边对衬底 7.98/7.82/8.07/7.97/
-     * 7.02:1，已选白勾对填充 5.58/5.18/5.63/6.44/5.00:1，
-     * 状态图形均过 3:1；填充边界对衬底最差 1.45–1.77:1，
-     * 已选态靠白勾+标题文案辨认，不靠填充边界。
+     * 全仓四处（EditActivity 邮箱/手机/QQ/微信可选字段）。
+     * 1.9.10 分组后在浅卡内（原 LABEL_GLASS 深衬底 pill 已去），
+     * tint 按浅卡配：未选 TEXT_DIM 描边、已选 accent() 填充+白勾。
+     * 五套复算（浅卡气泡最差带）：TEXT_DIM 对卡最低 6.65:1、
+     * accent 对卡最低 6.39:1，状态图形过 3:1；已选态另靠标题
+     * 文案辨认，不只靠填充。
      */
     public static android.widget.CheckBox check(Context c) {
         android.widget.CheckBox cb = new android.widget.CheckBox(c);
@@ -1217,7 +1216,7 @@ public final class Ui {
                     {android.R.attr.state_checked},
                     {-android.R.attr.state_checked}
                 },
-                new int[]{accentGradTop(c), TEXT_ON_BG_DIM}));
+                new int[]{accent(c), TEXT_DIM}));
         int p = dp(c, 2);
         cb.setPadding(p, p, p, p);
         return cb;
@@ -1237,17 +1236,17 @@ public final class Ui {
         return t;
     }
 
+    /**
+     * 字段名小字标签（1.9.10）：编辑页分组后字段都在浅卡内，
+     * 字段名改深色小字贴输入框上方（下距 1dp≈3px），不再是
+     * 深玻璃黑胶囊（老大：这么多黑色胶囊太碍眼，去掉）。
+     * 全仓仅 EditActivity 调用。TEXT_DIM 压浅卡五套复算
+     * 最低 6.65:1，过 4.5:1。组间上距 6dp。
+     */
     public static TextView label(Context c, String s) {
-        TextView t = labelOnBg(c, s, T_LABEL);
-        // 星V2/V5：字段名进深玻璃 pill 衬底（同设置分区标题
-        // 做法），滚到屏高 42% 遮罩归零处也不裸压亮光晕。
-        // 上下间距改走 margin，padding 只留 pill 内边距。
-        t.setBackground(roundRectStroke(LABEL_GLASS, R_PILL,
-                GLASS_LINE_DARK, 1, c));
-        // 1.9.8 编辑页紧凑：pill 内距 6→2，字段名贴输入框
-        // （下距 6→1dp≈3px，同设置页分区名口径），组间上距 12→6。
-        t.setPadding(dp(c, 10), dp(c, COMPACT_CARD_PAD_V),
-                dp(c, 10), dp(c, COMPACT_CARD_PAD_V));
+        TextView t = text(c, s, T_LABEL, TEXT_DIM);
+        t.setTypeface(t.getTypeface(), android.graphics.Typeface.BOLD);
+        t.setPadding(dp(c, 2), 0, 0, 0);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);

@@ -128,6 +128,18 @@ public class AutofillMatchTest {
         check("isSameSite 已删不算", !AutofillMatcher.isSameSite(
                 del, "https://bank.com", null, "已删"));
 
+        // ---- 1.9.10 关联 App 多选：多包名任一命中 ----
+        Entry multi = new Entry();
+        multi.title = "多入口账号";
+        multi.packageNames.add("com.example.qq");
+        multi.packageNames.add("com.example.wechat");
+        check("多包名第一个命中", AutofillMatcher.findCandidates(
+                Arrays.asList(multi), null, "com.example.qq").size() == 1);
+        check("多包名第二个命中", AutofillMatcher.findCandidates(
+                Arrays.asList(multi), null, "com.example.wechat").size() == 1);
+        check("多包名未关联不命中", AutofillMatcher.findCandidates(
+                Arrays.asList(multi), null, "com.example.other").isEmpty());
+
         // ---- T8：classifyHints/choose* 空数组 ----
         check("classifyHints 空数组 NONE", AutofillMatcher.classifyHints(
                 new String[0]) == AutofillMatcher.FIELD_NONE);

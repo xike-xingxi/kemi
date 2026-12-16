@@ -313,13 +313,11 @@ public class HealthActivity extends BaseActivity {
     }
 
     private TextView groupTitle(String s) {
+        // 1.9.10 同类扫：分区名黑胶囊去掉，与设置页 1.9.3
+        // 「大项去胶囊裸白字+投影」口径一致（外距 4/2 不变）
         TextView t = Ui.labelOnBg(this, s, Ui.T_BODY_S);
-        t.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL,
-                Ui.GLASS_LINE_DARK, 1, this));
-        // 1.9.6 同类扫：体检分区名上下空白收紧（胶囊内距 6→3、
-        // 外距 16/8→4/2），与设置页紧贴口径一致
-        t.setPadding(Ui.dp(this, 12), Ui.dp(this, 3),
-                Ui.dp(this, 12), Ui.dp(this, 3));
+        t.setPadding(Ui.dp(this, 4), Ui.dp(this, 3),
+                Ui.dp(this, 4), Ui.dp(this, 3));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);

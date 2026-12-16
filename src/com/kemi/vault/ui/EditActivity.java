@@ -88,6 +88,22 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
     private final List<String> packages = new ArrayList<>();
     private LinearLayout packageBox;
     private EditText packageInput;
+    /** 已关联包名计数（多选一眼可见，renderPackages 同步） */
+    private TextView packageCountView;
+    /** 分类选择行（NEXT 链网址→分类→备注要用） */
+    private LinearLayout fieldRow;
+    /** 网址输入框（renderUrls 重建时同步，NEXT 链用） */
+    private final List<EditText> urlInputs = new ArrayList<>();
+    /** 自定义字段输入框（renderCustoms 重建时同步，NEXT 链用） */
+    private final List<EditText> customInputs = new ArrayList<>();
+    /** 高级组：折叠容器/标题行/状态字/展开态（折叠不算脏） */
+    private LinearLayout advancedBody;
+    private LinearLayout advancedHeader;
+    private TextView advancedStateView;
+    private View advancedCaretDown;
+    private View advancedCaretUp;
+    private boolean advancedExpanded = false;
+    private android.animation.ValueAnimator advancedAnimator;
     /** 「同站其他账号」区块，网址变化时重画 */
     private LinearLayout otherAccountsBox;
     /** 网址输入区容器 */
@@ -154,6 +170,10 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         // 旋转/被系统回收重建时，把上次没保存的输入恢复回来
         if (savedInstanceState != null) restoreInputs(savedInstanceState);
         refreshFieldRow();
+        // 1.9.10 分组：编辑已有高级值（包名/TOTP/自定义含过期）
+        // 自动展开，不把已有数据藏进折叠区；全空保持折叠。
+        // 展开态不进 snapshot，折叠/展开本身不算脏。
+        if (advancedHasValue()) setAdvancedExpanded(true, false);
         snapshot = formSnapshot();
     }
 
@@ -245,6 +265,26 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         }
     }
 
+    @Override
+    protected void onPause() {
+        // 高级组高度动画切后台即停并按展开态落位，不留半截残影
+        if (advancedAnimator != null) {
+            advancedAnimator.cancel();
+            advancedAnimator = null;
+        }
+        if (advancedBody != null) {
+            advancedBody.setAlpha(1f);
+            ViewGroup.LayoutParams lp = advancedBody.getLayoutParams();
+            if (lp != null) {
+                lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                advancedBody.setLayoutParams(lp);
+            }
+            advancedBody.setVisibility(
+                    advancedExpanded ? View.VISIBLE : View.GONE);
+        }
+        super.onPause();
+    }
+
     private void buildUi() {
         this.scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -301,12 +341,153 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // ---- 字段 ----
-        // 原来是「类型」四个写死的按钮。宝宝说那四个选项本身就是字段，
-        // 直接收进字段里当默认项，另外可以自己加（API / 工作 / 私人…）。
-        // 一条记录只归一个字段。
-        root.addView(Ui.label(this, "分类"));
-        LinearLayout fieldRow = Ui.row(this);
+        // ---- 1.9.10 分组：常用 / 次要 / 高级（默认折叠）----
+        // 只重排视图树：字段控件实例与校验逻辑不动。字段名
+        // 小字标签贴输入框上方（Ui.label 已去黑胶囊），都在
+        // 浅卡内（compactCard 上下 2+2、圆角 16、描边渐隐）。
+
+        // ===== 常用：名称、账号、关联账号、密码+生成 =====
+        root.addView(sectionHeader("常用", "一屏填完"));
+        LinearLayout commonCard = Ui.compactCard(this);
+        root.addView(commonCard);
+
+        TextView nameLabel = Ui.label(this, "名称");
+        commonCard.addView(nameLabel);
+        titleInput = Ui.input(this, "APP 名或网站名，比如 阿里云 / 招商银行");
+        Ui.bindLabel(nameLabel, titleInput); // 星A4
+        commonCard.addView(titleInput);
+
+        TextView userLabel = Ui.label(this, "账号");
+        commonCard.addView(userLabel);
+        usernameInput = Ui.input(this, "用户名 / 账号");
+        Ui.bindLabel(userLabel, usernameInput); // 星A4
+        commonCard.addView(usernameInput);
+
+        // 关联账号（邮箱/手机/QQ/微信）：登录标识，归常用组
+        // 紧跟账号（原相对顺序不变）。勾了才填。
+        commonCard.addView(Ui.label(this, "关联账号（选填，勾了才填）"));
+
+        emailCheck = Ui.check(this);
+        emailInput = buildOptionalField(commonCard, emailCheck, "邮箱", "有些站只用邮箱登录");
+        emailInput.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+
+        phoneCheck = Ui.check(this);
+        phoneInput = buildOptionalField(commonCard, phoneCheck, "手机号", "有些站用手机登录");
+        phoneInput.setInputType(InputType.TYPE_CLASS_PHONE);
+
+        qqCheck = Ui.check(this);
+        qqInput = buildOptionalField(commonCard, qqCheck, "QQ", "QQ 号或 QQ 邮箱");
+
+        wechatCheck = Ui.check(this);
+        wechatInput = buildOptionalField(commonCard, wechatCheck, "微信", "微信号");
+
+        TextView pwLabel = Ui.label(this, "密码");
+        commonCard.addView(pwLabel);
+        LinearLayout pwRow = Ui.row(this);
+        passwordInput = Ui.input(this, "密码");
+        Ui.bindLabel(pwLabel, passwordInput); // 星A4
+        passwordInput.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        pwRow.addView(passwordInput, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView eye = Ui.text(this, "阴", Ui.T_BODY, Ui.TEXT);
+        eye.setBackground(Ui.roundRectStroke(0x1A000000, Ui.R_INPUT, 0x664A4A58, 1, this));
+        eye.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); eye.setMinHeight(Ui.dp(this,48)); eye.setMinWidth(Ui.dp(this,56)); eye.setGravity(Gravity.CENTER); Ui.asButton(eye, "显示密码");
+        Ui.pressable(eye);
+        eye.setOnClickListener(v -> {
+            passwordVisible = !passwordVisible;
+            passwordInput.setInputType(InputType.TYPE_CLASS_TEXT
+                | (passwordVisible
+                    ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                    : InputType.TYPE_TEXT_VARIATION_PASSWORD));
+            eye.setText(passwordVisible ? "阳" : "阴");
+            eye.setContentDescription(passwordVisible ? "隐藏密码" : "显示密码");
+            passwordInput.setSelection(passwordInput.getText().length());
+        });
+        pwRow.addView(eye);
+        commonCard.addView(pwRow);
+
+        // 强度条（浅卡内深字版色，不再深衬底亮字）
+        strengthView = Ui.text(this, "", Ui.T_LABEL, Ui.TEXT_DIM);
+        strengthView.setPadding(Ui.dp(this, 2), Ui.dp(this, 2), 0, 0);
+        strengthView.setVisibility(View.GONE); // 空时不留空行
+        commonCard.addView(strengthView);
+
+        // 密码工具行：生成（主按钮）+ 复制（浅面次按钮）
+        LinearLayout pwTools = Ui.row(this);
+        TextView genBtn = Ui.primaryButton(this, "生成密码");
+        Ui.pressable(genBtn);
+        genBtn.setOnClickListener(v -> showGeneratorDialog());
+        pwTools.addView(genBtn, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView copyPw = Ui.surfaceButton(this, "复制");
+        Ui.pressable(copyPw);
+        copyPw.setOnClickListener(v -> {
+            String p = passwordInput.getText().toString();
+            if (p.isEmpty()) {
+                Toast.makeText(this, "密码是空的", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            com.kemi.vault.util.ClipboardUtil.copy(this, "密码", p);
+            Motion.copied(copyPw);
+            Toast.makeText(this, "已复制", Toast.LENGTH_SHORT).show();
+        });
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        clp.leftMargin = Ui.dp(this, 10);
+        pwTools.addView(copyPw, clp);
+        LinearLayout.LayoutParams pwtLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        pwtLp.topMargin = Ui.dp(this, 6);
+        commonCard.addView(pwTools, pwtLp);
+
+        // ===== 次要：网址、分类、备注（选填）=====
+        root.addView(sectionHeader("次要", "选填"));
+        LinearLayout secondaryCard = Ui.compactCard(this);
+        root.addView(secondaryCard);
+
+        secondaryCard.addView(Ui.label(this, "网址"));
+        urlBox = Ui.column(this);
+        secondaryCard.addView(urlBox);
+        renderUrls(urlBox);
+
+        LinearLayout addUrl = Ui.addAction(this, "再添加一个网址", "再添加一个网址");
+        addUrl.setOnClickListener(v -> {
+            syncUrlInputs(urlBox);
+            urls.add("");
+            renderUrls(urlBox);
+        });
+        LinearLayout.LayoutParams auLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        auLp.topMargin = Ui.dp(this, 6);
+        secondaryCard.addView(addUrl, auLp);
+
+        // 同一站点的其他账号（网址变化时重画，贴网址下方）
+        otherAccountsBox = Ui.column(this);
+        secondaryCard.addView(otherAccountsBox);
+        refreshOtherAccounts();
+
+        // 分类与备注并排半宽（样图口径；大字体靠权重长高不截断）
+        LinearLayout catNotesRow = Ui.row(this);
+        catNotesRow.setGravity(Gravity.TOP);
+        LinearLayout catCol = Ui.column(this);
+        LinearLayout notesCol = Ui.column(this);
+        catNotesRow.addView(catCol, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams ncLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        ncLp.leftMargin = Ui.dp(this, 8);
+        catNotesRow.addView(notesCol, ncLp);
+        secondaryCard.addView(catNotesRow);
+
+        // 分类（原「类型」四按钮收进分类，逻辑不变）
+        catCol.addView(Ui.label(this, "分类"));
+        fieldRow = Ui.row(this);
         fieldRow.setBackground(Ui.slot(Ui.R_INPUT, this));
         fieldRow.setGravity(Gravity.CENTER_VERTICAL);
         int fp = Ui.dp(this, 12);
@@ -322,40 +503,62 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                 Ui.IconView.CARET_DOWN, Ui.TEXT_DIM, 18f));
 
         fieldRow.setOnClickListener(v -> showFieldPicker()); Ui.asButton(fieldRow, "选择分类");
-        root.addView(fieldRow);
+        catCol.addView(fieldRow);
 
-        // ---- 标题 ----
-        TextView nameLabel = Ui.label(this, "名称");
-        root.addView(nameLabel);
-        titleInput = Ui.input(this, "APP 名或网站名，比如 阿里云 / 招商银行");
-        Ui.bindLabel(nameLabel, titleInput); // 星A4
-        root.addView(titleInput);
+        TextView notesLabel = Ui.label(this, "备注");
+        notesCol.addView(notesLabel);
+        notesInput = Ui.multiline(this, "密保问题答案、其他要记的");
+        Ui.bindLabel(notesLabel, notesInput); // 星A4
+        notesCol.addView(notesInput);
 
-        // ---- 网址（可多条） ----
-        root.addView(Ui.label(this, "网址"));
-        urlBox = Ui.column(this);
-        root.addView(urlBox);
-        renderUrls(urlBox);
+        // ===== 高级：关联 App（可多选）/ TOTP / 自定义（含过期）=====
+        root.addView(sectionHeader("高级", "包名 · TOTP · 过期"));
+        LinearLayout advancedCard = Ui.compactCard(this);
+        root.addView(advancedCard);
 
-        LinearLayout addUrl = Ui.addAction(this, "再添加一个网址", "再添加一个网址");
-        addUrl.setOnClickListener(v -> {
-            syncUrlInputs(urlBox);
-            urls.add("");
-            renderUrls(urlBox);
-        });
-        root.addView(addUrl);
+        // 折叠标题行（48dp 触控，点按展开/收起）
+        advancedHeader = Ui.row(this);
+        advancedHeader.setMinimumHeight(Ui.dp(this, 48));
+        advancedHeader.setPadding(Ui.dp(this, 2), 0, Ui.dp(this, 2), 0);
+        advancedCaretDown = new Ui.IconView(this,
+                Ui.IconView.CARET_DOWN, Ui.TEXT_DIM, 18f);
+        advancedCaretUp = new Ui.IconView(this,
+                Ui.IconView.CARET_UP, Ui.TEXT_DIM, 18f);
+        advancedCaretUp.setVisibility(View.GONE);
+        advancedHeader.addView(advancedCaretDown);
+        advancedHeader.addView(advancedCaretUp);
+        TextView advTitle = Ui.text(this, "高级选项", Ui.T_BODY, Ui.TEXT);
+        advTitle.setTypeface(advTitle.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        advTitle.setPadding(Ui.dp(this, 6), 0, 0, 0);
+        advancedHeader.addView(advTitle);
+        advancedHeader.addView(Ui.flexible(this));
+        advancedStateView = Ui.text(this, "点开展开", Ui.T_LABEL, Ui.TEXT_DIM);
+        advancedHeader.addView(advancedStateView);
+        Ui.pressable(advancedHeader);
+        advancedHeader.setOnClickListener(
+                v -> setAdvancedExpanded(!advancedExpanded, true));
+        advancedCard.addView(advancedHeader);
 
-        // ---- 关联的 App（v3 包名）----
-        root.addView(Ui.label(this, "关联的 App（选填）"));
+        // 折叠体：visibility 切换，控件不销毁、值不丢
+        advancedBody = Ui.column(this);
+        advancedBody.setVisibility(View.GONE);
+        advancedCard.addView(advancedBody);
+        advancedBody.addView(Ui.divider(this));
+
+        // 关联的 App（可多选：QQ、微信等各一条包名，任一命中）
+        advancedBody.addView(Ui.label(this, "关联的 App（可多选，选填）"));
         TextView pkgHint = Ui.text(this,
-            "填包名，打开该 App 可自动填（待确认存入的自动带）。",
-            Ui.T_LABEL, Ui.TEXT_ON_BG_DIM);
+            "可关联多个 App（如 QQ、微信各一条包名），打开任一 App 都能认出这条自动填。待确认存入的自动带。",
+            Ui.T_LABEL, Ui.TEXT_DIM);
         pkgHint.setLineSpacing(0, 1.15f);
         pkgHint.setPadding(Ui.dp(this, 2), 0, 0, Ui.dp(this, 2));
-        Ui.onBgBackdrop(pkgHint, Ui.R_BTN); // 星V2/V5
-        root.addView(pkgHint);
+        advancedBody.addView(pkgHint);
+        packageCountView = Ui.text(this, "", Ui.T_LABEL, Ui.TEXT_DIM);
+        packageCountView.setPadding(Ui.dp(this, 2), 0, 0, Ui.dp(this, 2));
+        advancedBody.addView(packageCountView);
         packageBox = Ui.column(this);
-        root.addView(packageBox);
+        advancedBody.addView(packageBox);
         renderPackages();
         LinearLayout pkgAddRow = Ui.row(this);
         packageInput = Ui.input(this, "包名，比如 com.example.app");
@@ -365,8 +568,13 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         packageInput.setContentDescription("要关联的 App 包名");
         pkgAddRow.addView(packageInput, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView pkgAdd = Ui.pill(this, "添加", Ui.TEXT_ON_BG, Ui.CHIP_GLASS);
-        pkgAdd.setContentDescription("添加这个包名");
+        TextView pkgAdd = Ui.text(this, "添加", Ui.T_BODY_S, Ui.TEXT);
+        pkgAdd.setGravity(Gravity.CENTER);
+        pkgAdd.setBackground(Ui.roundRectStroke(0x1A000000, Ui.R_INPUT, 0x664A4A58, 1, this));
+        pkgAdd.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
+        pkgAdd.setMinHeight(Ui.dp(this, 48));
+        pkgAdd.setMinWidth(Ui.dp(this, 48));
+        Ui.asButton(pkgAdd, "添加这个包名");
         Ui.pressable(pkgAdd);
         pkgAdd.setOnClickListener(v -> addPackageFromInput());
         LinearLayout.LayoutParams paLp = new LinearLayout.LayoutParams(
@@ -378,112 +586,30 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
         parLp.topMargin = Ui.dp(this, 4);
-        root.addView(pkgAddRow, parLp);
+        advancedBody.addView(pkgAddRow, parLp);
 
-        // ---- 同一站点的其他账号 ----
-        // 一个网站常有多个账号（小号、公司号、家人共用），
-        // 分开存很麻烦，所以这里把它们找出来摊开，点一下就能跳过去改。
-        otherAccountsBox = Ui.column(this);
-        root.addView(otherAccountsBox);
-        refreshOtherAccounts();
-
-        // ---- 账号 ----
-        TextView userLabel = Ui.label(this, "账号");
-        root.addView(userLabel);
-        usernameInput = Ui.input(this, "用户名 / 账号");
-        Ui.bindLabel(userLabel, usernameInput); // 星A4
-        root.addView(usernameInput);
-
-        // ---- 关联账号 ----
-        // 有些站用邮箱登、有些用手机、有些绑 QQ/微信。
-        // 先把邮箱提上来紧跟账号，比原来放在手机号后面顺手。
-        // QQ/微信是新增的（存在自定义字段里，不动库文件格式）。
-        root.addView(Ui.label(this, "关联账号（选填，勾了才填）"));
-
-        emailCheck = Ui.check(this);
-        emailInput = buildOptionalField(root, emailCheck, "邮箱", "有些站只用邮箱登录");
-        emailInput.setInputType(InputType.TYPE_CLASS_TEXT
-                | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
-
-        phoneCheck = Ui.check(this);
-        phoneInput = buildOptionalField(root, phoneCheck, "手机号", "有些站用手机登录");
-        phoneInput.setInputType(InputType.TYPE_CLASS_PHONE);
-
-        qqCheck = Ui.check(this);
-        qqInput = buildOptionalField(root, qqCheck, "QQ", "QQ 号或 QQ 邮箱");
-
-        wechatCheck = Ui.check(this);
-        wechatInput = buildOptionalField(root, wechatCheck, "微信", "微信号");
-
-        // ---- 密码 ----
-        TextView pwLabel = Ui.label(this, "密码");
-        root.addView(pwLabel);
-        LinearLayout pwRow = Ui.row(this);
-        passwordInput = Ui.input(this, "密码");
-        Ui.bindLabel(pwLabel, passwordInput); // 星A4
-        passwordInput.setInputType(InputType.TYPE_CLASS_TEXT
-                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        pwRow.addView(passwordInput, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView eye = Ui.text(this, "阴", Ui.T_BODY, Ui.TEXT_ON_BG);
-        eye.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL, Ui.GLASS_LINE_DARK, 1, this));
-        eye.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10)); eye.setMinHeight(Ui.dp(this,48)); eye.setMinWidth(Ui.dp(this,56)); eye.setGravity(Gravity.CENTER); Ui.asButton(eye, "显示密码");
-        Ui.pressable(eye);
-        eye.setOnClickListener(v -> {
-            passwordVisible = !passwordVisible;
-            // 这里原来两个分支写的是同一个常量（都是 VISIBLE_PASSWORD），
-            // 所以点了等于没点。改成按状态分别设成明文/密文。
-            passwordInput.setInputType(InputType.TYPE_CLASS_TEXT
-                | (passwordVisible
-                    ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                    : InputType.TYPE_TEXT_VARIATION_PASSWORD));
-            eye.setText(passwordVisible ? "阳" : "阴");
-            eye.setContentDescription(passwordVisible ? "隐藏密码" : "显示密码");
-            passwordInput.setSelection(passwordInput.getText().length());
+        // 多选入口一眼可见：点它先把框里已填的入列，再聚焦接着填下一个
+        LinearLayout addPkg = Ui.addAction(this,
+                "再关联一个 App", "再关联一个 App");
+        addPkg.setOnClickListener(v -> {
+            if (!addPackageFromInput()) return;
+            packageInput.requestFocus();
+            scrollToView(packageInput);
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager)
+                    getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showSoftInput(packageInput,
+                    android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
         });
-        pwRow.addView(eye);
-        root.addView(pwRow);
+        LinearLayout.LayoutParams apLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        apLp.topMargin = Ui.dp(this, 6);
+        advancedBody.addView(addPkg, apLp);
 
-        // 强度条
-        strengthView = Ui.text(this, "", Ui.T_LABEL, Ui.TEXT_ON_BG_DIM);
-        strengthView.setPadding(Ui.dp(this, 2), Ui.dp(this, 2), 0, 0);
-        Ui.onBgBackdrop(strengthView, Ui.R_PILL); // 星V2/V5 亮色字衬底
-        strengthView.setVisibility(View.GONE); // 空时不留空 pill
-        root.addView(strengthView);
-
-        // 密码工具行
-        LinearLayout pwTools = Ui.row(this);
-        TextView genBtn = Ui.secondaryButton(this, "生成密码");
-        Ui.pressable(genBtn);
-        genBtn.setOnClickListener(v -> showGeneratorDialog());
-        pwTools.addView(genBtn, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView copyPw = Ui.secondaryButton(this, "复制");
-        Ui.pressable(copyPw);
-        copyPw.setOnClickListener(v -> {
-            String p = passwordInput.getText().toString();
-            if (p.isEmpty()) {
-                Toast.makeText(this, "密码是空的", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            // 以前这里复制完不安排清理，密码能在剪贴板躺一天；统一走 ClipboardUtil
-            com.kemi.vault.util.ClipboardUtil.copy(this, "密码", p);
-            Motion.copied(copyPw);
-            Toast.makeText(this, "已复制", Toast.LENGTH_SHORT).show();
-        });
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        clp.leftMargin = Ui.dp(this, 10);
-        pwTools.addView(copyPw, clp);
-        root.addView(pwTools);
-
-        // ---- TOTP ----
+        // TOTP
         TextView totpLabel = Ui.label(this, "动态验证码密钥（选填）");
-        root.addView(totpLabel);
-        // 星N11：TOTP 密钥默认掩码 + 显示切换（仿密码框），
-        // 不再明文摊在编辑页
+        advancedBody.addView(totpLabel);
         LinearLayout totpRow = Ui.row(this);
         totpInput = Ui.input(this, "Base32 密钥，比如 JBSWY3DPEHPK3PXP");
         Ui.bindLabel(totpLabel, totpInput); // 星A4
@@ -491,8 +617,8 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                 | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         totpRow.addView(totpInput, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView totpEye = Ui.text(this, "阴", Ui.T_BODY, Ui.TEXT_ON_BG);
-        totpEye.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL, Ui.GLASS_LINE_DARK, 1, this));
+        TextView totpEye = Ui.text(this, "阴", Ui.T_BODY, Ui.TEXT);
+        totpEye.setBackground(Ui.roundRectStroke(0x1A000000, Ui.R_INPUT, 0x664A4A58, 1, this));
         totpEye.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
         totpEye.setMinHeight(Ui.dp(this, 48));
         totpEye.setMinWidth(Ui.dp(this, 56));
@@ -512,41 +638,30 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             totpInput.setSelection(totpInput.getText().length());
         });
         totpRow.addView(totpEye);
-        root.addView(totpRow);
+        advancedBody.addView(totpRow);
 
         TextView totpHint = Ui.text(this,
             "两步验证的密钥填这里，可整条粘 otpauth:// 自动拆。",
-            Ui.T_LABEL, Ui.TEXT_ON_BG_DIM);
+            Ui.T_LABEL, Ui.TEXT_DIM);
         totpHint.setPadding(Ui.dp(this, 2), Ui.dp(this, 2), 0, 0);
         totpHint.setLineSpacing(0, 1.15f);
-        Ui.onBgBackdrop(totpHint, Ui.R_BTN); // 星V2/V5
-        root.addView(totpHint);
+        advancedBody.addView(totpHint);
 
-        totpParamsView = Ui.text(this, "", Ui.T_LABEL, Ui.INFO_ON_BG);
+        totpParamsView = Ui.text(this, "", Ui.T_LABEL, Ui.LINK);
         totpParamsView.setPadding(Ui.dp(this, 2), Ui.dp(this, 2), 0, 0);
-        Ui.onBgBackdrop(totpParamsView, Ui.R_PILL); // 星V2/V5
         totpParamsView.setVisibility(View.GONE);
-        root.addView(totpParamsView);
+        advancedBody.addView(totpParamsView);
 
-        // ---- 备注 ----
-        TextView notesLabel = Ui.label(this, "备注");
-        root.addView(notesLabel);
-        notesInput = Ui.multiline(this, "密保问题答案、其他要记的");
-        Ui.bindLabel(notesLabel, notesInput); // 星A4
-        root.addView(notesInput);
-
-        // ---- 自定义字段 ----
-        root.addView(Ui.label(this, "自定义字段"));
-        // F14 轻量过期提醒提示（零格式变更）
+        // 自定义字段（含「过期」提醒项，归高级组）
+        advancedBody.addView(Ui.label(this, "自定义字段"));
         TextView expiryHint = Ui.text(this,
                 "字段名带「过期」+日期（如 2027-01-31），临期标红。",
-                Ui.T_LABEL, Ui.TEXT_ON_BG_DIM);
+                Ui.T_LABEL, Ui.TEXT_DIM);
         expiryHint.setLineSpacing(0, 1.15f);
         expiryHint.setPadding(Ui.dp(this, 2), 0, 0, Ui.dp(this, 2));
-        Ui.onBgBackdrop(expiryHint, Ui.R_BTN);
-        root.addView(expiryHint);
+        advancedBody.addView(expiryHint);
         customContainer = Ui.column(this);
-        root.addView(customContainer);
+        advancedBody.addView(customContainer);
         renderCustoms();
 
         LinearLayout addCustom = Ui.addAction(this, "再加一个字段", "再加一个字段");
@@ -555,7 +670,11 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             customs.add(new String[]{"", ""});
             renderCustoms();
         });
-        root.addView(addCustom);
+        LinearLayout.LayoutParams acLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        acLp.topMargin = Ui.dp(this, 6);
+        advancedBody.addView(addCustom, acLp);
 
         root.addView(Ui.spacer(this, 8)); // 1.9.8 原 24
 
@@ -628,27 +747,15 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         // 再给 scroll 加会顶出双倍空白，这就是顶部空一块的原因
         Ui.useLightSystemBarIcons(this);
 
-        // 星I5 IME 链：标题→账号→关联账号→密码→TOTP 逐个
-        // NEXT 跳（nextFocusForward 指明去向，不靠系统猜）；
-        // TOTP 完成只收键盘，不直接保存（误触回车丢核对机会）
-        EditText[] chain = {titleInput, usernameInput, emailInput,
-                phoneInput, qqInput, wechatInput, passwordInput};
-        for (int i = 0; i < chain.length; i++) {
-            if (chain[i].getId() == View.NO_ID) {
-                chain[i].setId(View.generateViewId());
+        // 1.9.10 NEXT 链（refreshNextChain 按分组/折叠/勾选
+        // 动态排，见该方法注释）；TOTP 完成只收键盘不保存
+        refreshNextChain();
+        // 只处理 DONE（无自定义字段时 TOTP 是链尾）；展开且有
+        // 自定义时 TOTP 是 NEXT，监听不许吞 NEXT（REVIEW-110 B1）
+        totpInput.setOnEditorActionListener((v, a, ev) -> {
+            if (a != android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+                return false;
             }
-            chain[i].setSaveEnabled(false); // 星N10：明文不进 Bundle
-            chain[i].setImeOptions(
-                    android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
-            chain[i].setNextFocusForwardId(
-                    (i + 1 < chain.length ? chain[i + 1] : totpInput).getId());
-        }
-        if (totpInput.getId() == View.NO_ID) {
-            totpInput.setId(View.generateViewId());
-        }
-        totpInput.setSaveEnabled(false); // 星N10：明文不进 Bundle
-        totpInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
-        totpInput.setOnEditorActionListener((v, a, e) -> {
             android.view.inputmethod.InputMethodManager imm =
                     (android.view.inputmethod.InputMethodManager)
                     getSystemService(INPUT_METHOD_SERVICE);
@@ -671,6 +778,274 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             }
             @Override public void afterTextChanged(android.text.Editable s) {}
         });
+    }
+
+
+    /** 分区名行（照设置页口径：裸白字+投影、圆点 10、贴卡 1dp） */
+    private LinearLayout sectionHeader(String title, String hint) {
+        LinearLayout row = Ui.row(this);
+        View dot = Ui.dot(this, Ui.accent(this), (int) Ui.COMPACT_DOT);
+        LinearLayout.LayoutParams dlp =
+                (LinearLayout.LayoutParams) dot.getLayoutParams();
+        dlp.setMarginEnd(Ui.dp(this, 6));
+        row.addView(dot);
+        TextView t = Ui.labelOnBg(this, title, Ui.T_BODY_S);
+        row.addView(t);
+        row.addView(Ui.flexible(this));
+        TextView h = Ui.text(this, hint, Ui.T_LABEL, Ui.TEXT_ON_BG_DIM);
+        h.setShadowLayer(Ui.dp(this, 1.5f), 0, Ui.dp(this, 1), 0x66000000);
+        row.addView(h);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Ui.dp(this, 6);
+        lp.bottomMargin = Ui.dp(this, Ui.COMPACT_SECTION_GAP);
+        row.setLayoutParams(lp);
+        return row;
+    }
+
+    /** 高级组任一字段有值（包名列表/输入框、TOTP 密钥或非默认
+     *  参数、自定义字段任一键值含「过期」项） */
+    private boolean advancedHasValue() {
+        if (!packages.isEmpty()) return true;
+        if (packageInput != null
+                && !packageInput.getText().toString().trim().isEmpty()) return true;
+        if (totpInput != null
+                && !totpInput.getText().toString().trim().isEmpty()) return true;
+        if (!"SHA1".equals(totpAlgo) || totpDigits != 6 || totpPeriod != 30) return true;
+        for (String[] kv : customs) {
+            if (kv == null) continue;
+            if (kv.length > 0 && kv[0] != null && !kv[0].trim().isEmpty()) return true;
+            if (kv.length > 1 && kv[1] != null && !kv[1].trim().isEmpty()) return true;
+        }
+        return false;
+    }
+
+    /**
+     * 高级组展开/收起。折叠用 visibility，控件不销毁、值不丢；
+     * 展开态不进脏检查 snapshot。动画：FULL 高度+淡入，
+     * FADE_ONLY 只淡入，减动效（OFF）直接切。
+     */
+    private void setAdvancedExpanded(boolean expanded, boolean animate) {
+        if (advancedBody == null) { advancedExpanded = expanded; return; }
+        // REVIEW-110 B2：同态早退。已展开时校验失败再调展开
+        // 不重播高度动画（不打回 0 再展开），调用方只滚动；
+        // 动画进行中同态调用也不打断。visibility 与目标态
+        // 不一致时（异常落位）不早退，走下面正常落位。
+        if (expanded == advancedExpanded
+                && (advancedAnimator != null
+                    || advancedBody.getVisibility()
+                            == (expanded ? View.VISIBLE : View.GONE))) {
+            return;
+        }
+        advancedExpanded = expanded;
+        if (advancedStateView != null) {
+            advancedStateView.setText(expanded ? "点按收起" : "点开展开");
+        }
+        if (advancedCaretDown != null) {
+            advancedCaretDown.setVisibility(expanded ? View.GONE : View.VISIBLE);
+        }
+        if (advancedCaretUp != null) {
+            advancedCaretUp.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        }
+        if (advancedHeader != null) {
+            Ui.asButton(advancedHeader, expanded
+                    ? "高级选项，已展开，点按收起"
+                    : "高级选项，已折叠，点按展开");
+        }
+        if (advancedAnimator != null) {
+            advancedAnimator.cancel();
+            advancedAnimator = null;
+        }
+        // 收起时焦点若在高级组内，挪回标题行，不把焦点留在不可见控件
+        if (!expanded && advancedBody.findFocus() != null
+                && advancedHeader != null) {
+            advancedHeader.requestFocus();
+        }
+        int mode = Motion.mode(this);
+        if (!animate || mode == Motion.OFF) {
+            advancedBody.animate().cancel();
+            advancedBody.setAlpha(1f);
+            ViewGroup.LayoutParams lp = advancedBody.getLayoutParams();
+            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+            advancedBody.setLayoutParams(lp);
+            advancedBody.setVisibility(expanded ? View.VISIBLE : View.GONE);
+            refreshNextChain();
+            return;
+        }
+        if (mode == Motion.FADE_ONLY) {
+            if (expanded) {
+                advancedBody.setVisibility(View.VISIBLE);
+                Motion.fadeIn(advancedBody, Motion.CHIP_MS);
+            } else {
+                Motion.fadeOutGone(advancedBody, Motion.CHIP_MS);
+            }
+            refreshNextChain();
+            return;
+        }
+        // FULL：高度 + 淡入/淡出
+        final ViewGroup.LayoutParams lp = advancedBody.getLayoutParams();
+        if (expanded) {
+            advancedBody.setVisibility(View.VISIBLE);
+            int width = advancedBody.getWidth();
+            if (width <= 0 && advancedBody.getParent() instanceof View) {
+                View parent = (View) advancedBody.getParent();
+                width = parent.getWidth() - parent.getPaddingLeft()
+                        - parent.getPaddingRight();
+            }
+            advancedBody.measure(
+                    View.MeasureSpec.makeMeasureSpec(
+                            Math.max(width, 0), View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(
+                            0, View.MeasureSpec.UNSPECIFIED));
+            final int target = advancedBody.getMeasuredHeight();
+            lp.height = 0;
+            advancedBody.setLayoutParams(lp);
+            advancedBody.setAlpha(0f);
+            advancedAnimator = android.animation.ValueAnimator.ofInt(0, target);
+            advancedAnimator.setDuration(Motion.LIST_ITEM_MS);
+            advancedAnimator.addUpdateListener(a -> {
+                lp.height = (Integer) a.getAnimatedValue();
+                advancedBody.setLayoutParams(lp);
+                advancedBody.setAlpha(a.getAnimatedFraction());
+            });
+            advancedAnimator.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(android.animation.Animator a) {
+                    lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                    advancedBody.setLayoutParams(lp);
+                    advancedBody.setAlpha(1f);
+                    advancedAnimator = null;
+                }
+                @Override public void onAnimationCancel(android.animation.Animator a) {
+                    lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                    advancedBody.setLayoutParams(lp);
+                    advancedBody.setAlpha(1f);
+                    advancedAnimator = null;
+                }
+            });
+            advancedAnimator.start();
+        } else {
+            final int startH = advancedBody.getHeight();
+            if (startH <= 0) {
+                advancedBody.setVisibility(View.GONE);
+                refreshNextChain();
+                return;
+            }
+            advancedAnimator = android.animation.ValueAnimator.ofInt(startH, 0);
+            advancedAnimator.setDuration(Motion.LIST_ITEM_MS);
+            advancedAnimator.addUpdateListener(a -> {
+                lp.height = (Integer) a.getAnimatedValue();
+                advancedBody.setLayoutParams(lp);
+                advancedBody.setAlpha(1f - a.getAnimatedFraction());
+            });
+            advancedAnimator.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(android.animation.Animator a) {
+                    advancedBody.setVisibility(View.GONE);
+                    lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                    advancedBody.setLayoutParams(lp);
+                    advancedBody.setAlpha(1f);
+                    advancedAnimator = null;
+                }
+                @Override public void onAnimationCancel(android.animation.Animator a) {
+                    // 取消（切后台 cancelAll 等）：按当前展开态落位
+                    advancedBody.setVisibility(
+                            advancedExpanded ? View.VISIBLE : View.GONE);
+                    lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                    advancedBody.setLayoutParams(lp);
+                    advancedBody.setAlpha(1f);
+                    advancedAnimator = null;
+                }
+            });
+            advancedAnimator.start();
+        }
+        refreshNextChain();
+    }
+
+    /** 校验/粘贴填入高级字段时：展开并滚到该控件 */
+    private void expandAdvancedAndScroll(final View target) {
+        boolean was = advancedExpanded;
+        setAdvancedExpanded(true, true);
+        if (target == null) return;
+        if (was || Motion.mode(this) == Motion.OFF) {
+            scrollToView(target);
+        } else {
+            // 等高度动画落位再滚，位置才准
+            target.postDelayed(() -> scrollToView(target),
+                    Motion.LIST_ITEM_MS + 40);
+        }
+    }
+
+    /**
+     * 键盘 NEXT 链（1.9.10 分组版）：
+     * 名称→账号→关联账号(仅勾选的邮箱/手机/QQ/微信)→密码
+     * →网址(多条逐个)→分类→备注→高级展开时 包名→TOTP
+     * →自定义字段(键→值逐对，含过期项)→完成(收键盘)；
+     * 高级折叠时备注直达保存钮，焦点不进不可见控件。
+     * 备注多行：回车保留换行不劫持，只设 nextFocusForward
+     * 供键盘/读屏导航。分类是按钮行，网址 NEXT 落到它。
+     */
+    private void refreshNextChain() {
+        if (titleInput == null || saveBtn == null || fieldRow == null) return;
+        List<View> chain = new ArrayList<>();
+        chain.add(titleInput);
+        chain.add(usernameInput);
+        if (emailCheck != null && emailCheck.isChecked()) chain.add(emailInput);
+        if (phoneCheck != null && phoneCheck.isChecked()) chain.add(phoneInput);
+        if (qqCheck != null && qqCheck.isChecked()) chain.add(qqInput);
+        if (wechatCheck != null && wechatCheck.isChecked()) chain.add(wechatInput);
+        chain.add(passwordInput);
+        chain.addAll(urlInputs);
+        chain.add(fieldRow);
+        chain.add(notesInput);
+        if (advancedExpanded) {
+            chain.add(packageInput);
+            chain.add(totpInput);
+            chain.addAll(customInputs);
+        }
+        if (saveBtn.getId() == View.NO_ID) saveBtn.setId(View.generateViewId());
+        for (int i = 0; i < chain.size(); i++) {
+            View v = chain.get(i);
+            if (v == null) continue;
+            if (v.getId() == View.NO_ID) v.setId(View.generateViewId());
+            View next = i + 1 < chain.size() ? chain.get(i + 1) : null;
+            v.setNextFocusForwardId(next != null ? next.getId() : saveBtn.getId());
+            if (v instanceof EditText) {
+                v.setSaveEnabled(false); // 星N10：明文不进 Bundle
+                EditText et = (EditText) v;
+                if (et == notesInput) {
+                    // 多行回车换行，不设 IME NEXT
+                    et.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NONE);
+                    et.setOnEditorActionListener(null);
+                } else if (next != null) {
+                    et.setImeOptions(
+                            android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
+                    // REVIEW-110 B1：曾是链尾装过收键盘监听的框
+                    // （TOTP/自定义末项）改 NEXT 时清掉，不吞 NEXT
+                    et.setOnEditorActionListener(null);
+                } else {
+                    et.setImeOptions(
+                            android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+                    et.setOnEditorActionListener((vv, a, ev) -> {
+                        android.view.inputmethod.InputMethodManager imm =
+                                (android.view.inputmethod.InputMethodManager)
+                                getSystemService(INPUT_METHOD_SERVICE);
+                        if (imm != null) imm.hideSoftInputFromWindow(
+                                vv.getWindowToken(), 0);
+                        return true;
+                    });
+                }
+            }
+        }
+        // 折叠时高级控件的去向也指保存，双保险不送进不可见区
+        if (!advancedExpanded) {
+            View[] adv = {packageInput, totpInput};
+            for (View v : adv) {
+                if (v != null) v.setNextFocusForwardId(saveBtn.getId());
+            }
+            for (EditText et : customInputs) {
+                et.setNextFocusForwardId(saveBtn.getId());
+            }
+        }
     }
 
     /** 分类 id -> 本机编号（库内定义优先，老 SP 兜底） */
@@ -811,11 +1186,13 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
     private void renderPackages() {
         if (packageBox == null) return;
         packageBox.removeAllViews();
+        if (packageCountView != null) {
+            packageCountView.setText(packages.isEmpty()
+                    ? "还没关联 App"
+                    : "已关联 " + packages.size() + " 个 App，任一打开都能认出这条");
+            packageCountView.setVisibility(View.VISIBLE);
+        }
         if (packages.isEmpty()) {
-            TextView none = Ui.text(this, "还没关联 App", Ui.T_BODY_S, Ui.TEXT_ON_BG_DIM);
-            none.setPadding(Ui.dp(this, 2), Ui.dp(this, 2), 0, Ui.dp(this, 2));
-            Ui.onBgBackdrop(none, Ui.R_PILL); // 星V2/V5
-            packageBox.addView(none);
             return;
         }
         for (final String pkg : packages) {
@@ -871,12 +1248,13 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             if (!Entry.isValidPackageName(t)) {
                 packageInput.setError("「" + t + "」不像包名：至少两段、"
                         + "每段字母开头，比如 com.example.app");
+                expandAdvancedAndScroll(packageInput);
                 packageInput.requestFocus();
-                scrollToView(packageInput);
                 return false;
             }
             if (packages.contains(t)) {
                 packageInput.setError("「" + t + "」已经关联过了");
+                expandAdvancedAndScroll(packageInput);
                 packageInput.requestFocus();
                 return false;
             }
@@ -890,6 +1268,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
     private void renderUrls(LinearLayout box) {
         box.removeAllViews();
+        urlInputs.clear();
         for (int i = 0; i < urls.size(); i++) {
             final int idx = i;
 
@@ -898,6 +1277,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
             LinearLayout row = Ui.row(this);
             final EditText in = Ui.input(this, "https://");
+            urlInputs.add(in);
             in.setContentDescription("网址 " + (i + 1));
             in.setText(urls.get(i));
             in.setInputType(InputType.TYPE_CLASS_TEXT
@@ -971,6 +1351,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             if (i > 0) lp.topMargin = Ui.dp(this, 4);
             box.addView(one, lp);
         }
+        refreshNextChain();
     }
 
     /**
@@ -1191,6 +1572,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
     /** 把识别结果填进界面（空的不覆盖已填的） */
     private void applyParsed(com.kemi.vault.util.PasteParser.Result r) {
+        boolean advBefore = advancedHasValue();
         if (!r.title.isEmpty()) titleInput.setText(r.title);
         if (!r.username.isEmpty()) usernameInput.setText(r.username);
         if (!r.email.isEmpty()) {
@@ -1211,6 +1593,12 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             if (urls.isEmpty()) urls.add(r.url);
             else urls.set(0, r.url);
             if (urlBox != null) renderUrls(urlBox);
+        }
+        // 1.9.10：粘贴填入高级字段（现行 PasteParser 只产出
+        // 常用/次要字段，此钩子保证日后产出包名/TOTP/过期时
+        // 自动展开并滚到高级组，让用户看见填了什么）
+        if (!advBefore && advancedHasValue()) {
+            expandAdvancedAndScroll(advancedHeader);
         }
         toast("填好了，核对一下再保存");
     }
@@ -1377,13 +1765,17 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
         // 标题
         TextView head = Ui.text(this,
-                "这个网站你还有 " + same.size() + " 个账号", Ui.T_LABEL, Ui.TEXT_ON_BG_DIM);
+                "这个网站你还有 " + same.size() + " 个账号", Ui.T_LABEL, Ui.TEXT_DIM);
+        head.setTypeface(head.getTypeface(), android.graphics.Typeface.BOLD);
         head.setPadding(Ui.dp(this, 2), Ui.dp(this, 6), 0, Ui.dp(this, 1));
-        Ui.onBgBackdrop(head, Ui.R_PILL); // 星V2/V5
         otherAccountsBox.addView(head);
 
         for (com.kemi.vault.data.Entry e : same) {
-            LinearLayout card = Ui.compactCard(this); // 1.9.8 上下 14→2
+            // 1.9.10 已在次要卡内：改条目圆角 12 的 slot 面，不再卡套卡
+            LinearLayout card = Ui.column(this);
+            card.setBackground(Ui.slot(Ui.R_ROW, this));
+            card.setPadding(Ui.dp(this, 12), Ui.dp(this, 2),
+                    Ui.dp(this, 12), Ui.dp(this, 2));
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1620,11 +2012,9 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         final TextView label = Ui.text(this, title, Ui.T_BODY_S, Ui.TEXT_DIM);
         label.setPadding(Ui.dp(this, 4), 0, Ui.dp(this, 8), 0);
         left.addView(label);
-        // 星V2/V5：勾选+标题整块进深玻璃衬底，白/次级字
-        // 不裸压壁纸（applyOptionalState 换字色口径不变）
-        left.setPadding(Ui.dp(this, 6), Ui.dp(this, 2),
+        // 1.9.10 浅卡内：去深玻璃衬底胶囊，深字直贴卡面
+        left.setPadding(Ui.dp(this, 2), Ui.dp(this, 2),
                 Ui.dp(this, 2), Ui.dp(this, 2));
-        Ui.onBgBackdrop(left, Ui.R_PILL);
 
         // 星A7：92dp 改最小宽度，大字体时标题能长开不截断
         left.setMinimumWidth(Ui.dp(this, 92));
@@ -1678,19 +2068,22 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         label.setText(on ? title : title + (willClear ? "（未启用，保存将清空）" : "（未启用）"));
         Ui.asCheckable(left, title + (on ? "，已启用" : willClear
                 ? "，未启用，保存将清空已填内容" : "，未启用，点按启用"), on);
-        label.setTextColor(on ? Ui.TEXT_ON_BG : Ui.TEXT_ON_BG_DIM);
+        label.setTextColor(on ? Ui.TEXT : Ui.TEXT_DIM);
+        refreshNextChain(); // 勾选变化进/出 NEXT 链
         // X03：取消勾选保留值，保存时才按未勾选存空，手滑不丢
     }
 
     private void renderCustoms() {
         if (customContainer == null) return;
         customContainer.removeAllViews();
+        customInputs.clear();
         for (int i = 0; i < customs.size(); i++) {
             final int idx = i;
             String[] kv = customs.get(i);
 
             LinearLayout row = Ui.row(this);
             EditText keyIn = Ui.input(this, "字段名");
+            customInputs.add(keyIn);
             keyIn.setContentDescription("自定义字段名");
             keyIn.setText(kv[0]);
             row.addView(keyIn, new LinearLayout.LayoutParams(
@@ -1701,6 +2094,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             EditText valIn = Ui.input(this,
                     com.kemi.vault.util.ExpiryUtil.isExpiryKey(kv[0])
                             ? "日期，如 2027-01-31" : "值");
+            customInputs.add(valIn);
             valIn.setContentDescription("自定义字段值");
             valIn.setText(kv[1]);
             row.addView(valIn, new LinearLayout.LayoutParams(
@@ -1746,6 +2140,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             if (i > 0) lp.topMargin = Ui.dp(this, 4);
             customContainer.addView(row, lp);
         }
+        refreshNextChain();
     }
 
     private void syncCustomInputs() {
@@ -1853,10 +2248,11 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         int score = PasswordGenerator.strength(pw);
         String label;
         int color;
-        if (score < 30) { label = "弱"; color = Ui.DANGER_ON_BG; }
-        else if (score < 60) { label = "一般"; color = Ui.WARN_ON_BG; }
-        else if (score < 80) { label = "够用"; color = Ui.INFO_ON_BG; }
-        else { label = "强"; color = Ui.OK_ON_BG; }
+        // 1.9.10 浅卡内深字版（五套复算最低 DANGER 6.24:1）
+        if (score < 30) { label = "弱"; color = Ui.DANGER; }
+        else if (score < 60) { label = "一般"; color = Ui.WARN; }
+        else if (score < 80) { label = "够用"; color = Ui.LINK; }
+        else { label = "强"; color = Ui.OK; }
         strengthView.setText("强度：" + label + "  " + score + "/100");
         strengthView.setTextColor(color);
         // 星A5：强度档位变化才播报，不逐字刷屏
@@ -2191,8 +2587,8 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         editing.categoryId = fieldId;
         if (!editing.setPackageNames(packages)) {
             packageInput.setError("包名格式不对，检查一下");
+            expandAdvancedAndScroll(packageInput);
             packageInput.requestFocus();
-            scrollToView(packageInput);
             return;
         }
 
@@ -2235,8 +2631,8 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                 totpInput.setError(totpRaw.toLowerCase(java.util.Locale.ROOT).startsWith("otpauth://hotp")
                         ? "这是计数器型（HOTP）链接，可密只支持 TOTP"
                         : "这个 otpauth 链接拆不出有效密钥，检查一下");
+                expandAdvancedAndScroll(totpInput);
                 totpInput.requestFocus();
-                scrollToView(totpInput);
                 return;
             }
             totp = parsed.secret;
@@ -2251,8 +2647,8 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         }
         if (!totp.isEmpty() && !Totp.isValidSecret(totp)) {
             totpInput.setError("动态验证码密钥格式不对，检查一下");
+            expandAdvancedAndScroll(totpInput);
             totpInput.requestFocus();
-            scrollToView(totpInput);
             return;
         }
         editing.totpSecret = totp;
