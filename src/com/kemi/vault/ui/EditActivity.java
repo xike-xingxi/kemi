@@ -248,15 +248,17 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
     private void buildUi() {
         this.scroll = new ScrollView(this);
         scroll.setFillViewport(true);
-        // 1.9.8 键盘/保存栏避让：底部保存面板是叠层（高 64+下距 10），
-        // 给滚动区留同高下内距，聚焦字段滚入可视区时不钻到面板底下；
-        // clipToPadding 关掉，内容仍能滚到面板后方不留硬边。
-        scroll.setPadding(0, 0, 0, Ui.dp(this, 74));
-        scroll.setClipToPadding(false);
+        // 1.9.9 R1：保存面板避让不在这里做。1.9.8 给 ScrollView 加
+        // 74dp 下内距只扩大可滚范围——ScrollView 焦点矩形计算
+        // （computeScrollDeltaToGetChildRectOnScreen）不计 paddingBottom，
+        // 键盘 NEXT 链自动滚入时聚焦字段仍可对齐滚动区底边、钻到
+        // 保存面板底下。真修在下方 outer 等高下内距：滚动区底边
+        // 直接抬到面板顶边，字段物理上进不了面板区。
 
         LinearLayout root = Ui.column(this);
         int pad = Ui.dp(this, 18);
-        // X01 删除钮不被保存栏面板压：下距 36 + 滚动区预留 74 ≈ 原 124
+        // X01 删除钮不被保存栏面板压：滚动区底边已抬到面板顶边
+        // （见下方 outer 下内距），滚到底时删除钮距面板顶 36dp
         root.setPadding(pad, Ui.dp(this, 2), pad, Ui.dp(this, 36));
         scroll.addView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -580,6 +582,24 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         // 叠层：顶栏固定在最上，内容在中间滚，大按钮压在底部
         topWrap.setPadding(pad, Ui.dp(this, 6), pad, Ui.dp(this, 2));
         outer = Ui.pinnedTop(this, topWrap, scroll);
+        // 1.9.9 R1 真修：outer 下内距 = 保存面板叠层占高
+        // （面板高 6+保存钮+10，下距 10；正常字号保存钮 48，
+        // 合计 74dp）。必须在 applySystemBarInsets(outer) 之前设：
+        // 那边把当前内距记为基数、再叠 max(导航栏, IME)，bottomBar
+        // 同样叠同一 inset，故键盘弹起/收起时滚动区底边恒与面板
+        // 顶边齐平——NEXT 链、点选、光标移动等一切自动滚入都
+        // 不可能把聚焦字段送进面板区，保存钮照旧在键盘上方。
+        // 保存钮高按实测取（大字体时按钮长高、面板同步长高，
+        // 写死 74 会差出长高那截）；实测异常时 74dp 兜底。
+        saveBtn.measure(
+                View.MeasureSpec.makeMeasureSpec(
+                        getResources().getDisplayMetrics().widthPixels,
+                        View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(
+                        0, View.MeasureSpec.UNSPECIFIED));
+        int saveOverlay = Math.max(Ui.dp(this, 74),
+                saveBtn.getMeasuredHeight() + Ui.dp(this, 26));
+        outer.setPadding(0, 0, 0, saveOverlay);
         outer.setBackground(com.kemi.vault.ui.Wallpaper.create(this,
                 com.kemi.vault.ui.Wallpaper.current(this)));
 
