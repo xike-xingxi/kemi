@@ -316,13 +316,15 @@ public class HealthActivity extends BaseActivity {
         TextView t = Ui.labelOnBg(this, s, Ui.T_BODY_S);
         t.setBackground(Ui.roundRectStroke(Ui.CHIP_GLASS, Ui.R_PILL,
                 Ui.GLASS_LINE_DARK, 1, this));
-        t.setPadding(Ui.dp(this, 12), Ui.dp(this, 6),
-                Ui.dp(this, 12), Ui.dp(this, 6));
+        // 1.9.6 同类扫：体检分区名上下空白收紧（胶囊内距 6→3、
+        // 外距 16/8→4/2），与设置页紧贴口径一致
+        t.setPadding(Ui.dp(this, 12), Ui.dp(this, 3),
+                Ui.dp(this, 12), Ui.dp(this, 3));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = Ui.dp(this, 16);
-        lp.bottomMargin = Ui.dp(this, 8);
+        lp.topMargin = Ui.dp(this, 4);
+        lp.bottomMargin = Ui.dp(this, 2);
         t.setLayoutParams(lp);
         return t;
     }

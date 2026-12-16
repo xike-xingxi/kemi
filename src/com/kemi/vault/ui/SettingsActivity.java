@@ -125,7 +125,7 @@ public class SettingsActivity extends BaseActivity {
         LinearLayout root = Ui.column(this);
         int pad = Ui.dp(this, 18);
         // 底留白给凹槽底栏（含＋钮凸出）让位，与主界面 C5 同口径
-        root.setPadding(pad, Ui.dp(this, 4), pad,
+        root.setPadding(pad, 0, pad, // 1.9.6 首分区贴顶栏（原上距 4）
                 Ui.dp(this, NavGeometry.contentBottomPadDp(0)));
         scroll.addView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -157,7 +157,7 @@ public class SettingsActivity extends BaseActivity {
                     ? "查不到当前服务，点上面去系统设置确认选「可密」。"
                     : "点上面，在系统列表选「可密」并授权。",
                 Ui.T_LABEL, Ui.WARN);
-            afHint.setPadding(Ui.dp(this, 15), Ui.dp(this, 2), 0, Ui.dp(this, 4));
+            afHint.setPadding(Ui.dp(this, 20), Ui.dp(this, 1), 0, Ui.dp(this, 2)); // 1.9.6 对齐圆点后标签
             afHint.setLineSpacing(0, 1.3f);
             af.addView(afHint);
         }
@@ -216,7 +216,7 @@ public class SettingsActivity extends BaseActivity {
         TextView bioNote = Ui.text(this,
             "可用锁屏密码；换指纹后失效，只能输主密码，别忘。",
             Ui.T_LABEL, Ui.TEXT_DIM);
-        bioNote.setPadding(Ui.dp(this, 15), Ui.dp(this, 0), 0, Ui.dp(this, 4));
+        bioNote.setPadding(Ui.dp(this, 20), Ui.dp(this, 0), 0, Ui.dp(this, 2)); // 1.9.6 对齐圆点后标签
         bioNote.setLineSpacing(0, 1.3f);
         sec.addView(bioNote);
         // B-7/B-8：指纹行长按 3 秒出诊断弹层（钉死旧钥匙
@@ -321,7 +321,7 @@ public class SettingsActivity extends BaseActivity {
         TextView dataHint = Ui.text(this,
             "超期彻底删除，导入旧备份不复活。",
             Ui.T_LABEL, Ui.TEXT_DIM);
-        dataHint.setPadding(Ui.dp(this, 15), Ui.dp(this, 2), 0, Ui.dp(this, 4));
+        dataHint.setPadding(Ui.dp(this, 20), Ui.dp(this, 1), 0, Ui.dp(this, 2)); // 1.9.6 对齐圆点后标签
         dataHint.setLineSpacing(0, 1.3f);
         data.addView(dataHint);
         root.addView(data);
@@ -331,11 +331,14 @@ public class SettingsActivity extends BaseActivity {
                 "选文件有 5 分钟宽限，不被自动锁定打断。",
                 Ui.T_LABEL, Ui.TEXT_ON_BG_DIM);
         Ui.onBgBackdrop(safNote, Ui.R_SMALL);
+        // 1.9.6 衬底上下内边距 6→2，贴数据卡与下分区
+        safNote.setPadding(Ui.dp(this, 10), Ui.dp(this, 2),
+                Ui.dp(this, 10), Ui.dp(this, 2));
         safNote.setLineSpacing(0, 1.3f);
         LinearLayout.LayoutParams safLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        safLp.topMargin = Ui.dp(this, Ui.SPACE_S);
+        safLp.topMargin = Ui.dp(this, 1); // 1.9.6 原 8，卡—提示紧贴
         root.addView(safNote, safLp);
 
 
@@ -366,8 +369,11 @@ public class SettingsActivity extends BaseActivity {
         aboutHead.addView(sectionTitle("关于"));
         aboutHead.addView(Ui.flexible(this));
         TextView verTv = Ui.text(this, "v" + ver, Ui.T_LABEL, Ui.TEXT_ON_BG_DIM);
-        verTv.setPadding(0, 0, Ui.dp(this, 4), Ui.dp(this, 4));
+        verTv.setPadding(0, 0, Ui.dp(this, 4), 0);
         Ui.onBgBackdrop(verTv, Ui.R_PILL); // 星V2/V5
+        // 1.9.6 版本胶囊上下内边距 6→2，不撑高「关于」行
+        verTv.setPadding(Ui.dp(this, 10), Ui.dp(this, 2),
+                Ui.dp(this, 14), Ui.dp(this, 2));
         aboutHead.addView(verTv);
         root.addView(aboutHead);
 
@@ -378,7 +384,7 @@ public class SettingsActivity extends BaseActivity {
         devRow.setGravity(Gravity.CENTER_VERTICAL);
         devRow.addView(Ui.text(this, "开发者：", Ui.T_BODY, Ui.TEXT_DIM));
         devRow.addView(Ui.text(this, "星稀挚爱沈小可", Ui.T_BODY, Ui.TEXT));
-        devRow.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
+        devRow.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 2)); // 1.9.6
         about.addView(devRow);
 
         addDivider(about);
@@ -386,13 +392,13 @@ public class SettingsActivity extends BaseActivity {
         TextView cryptoInfo = Ui.text(this,
             "PBKDF2-HMAC-SHA256（新库 60 万次）→ AES-256-GCM。主密码不落盘，指纹开启时以 Keystore 密文托管。",
             Ui.T_LABEL, Ui.TEXT_DIM);
-        cryptoInfo.setPadding(Ui.dp(this, 15), Ui.dp(this, 4), 0, Ui.dp(this, 2));
+        cryptoInfo.setPadding(Ui.dp(this, 15), Ui.dp(this, 2), 0, 0); // 1.9.6
         cryptoInfo.setLineSpacing(0, 1.3f);
         about.addView(cryptoInfo);
 
         root.addView(about);
 
-        root.addView(Ui.spacer(this, 14));
+        root.addView(Ui.spacer(this, 6)); // 1.9.6 原 14，锁定钮贴关于卡
 
         // ---- 锁定按钮 ----
         TextView lockBtn = Ui.secondaryButton(this, "立即锁定");
@@ -546,11 +552,12 @@ public class SettingsActivity extends BaseActivity {
         return "生物识别解锁";
     }
 
-    /** 1.9.5 紧凑卡：左右仍 14，上下内边距 14→6（描边渐隐口径不变） */
+    /** 1.9.6 紧凑卡：左右仍 14，上下内边距 6→2 紧贴首末行
+     *  （描边渐隐口径不变，底部无白条；行触控高仍 48） */
     private LinearLayout compactCard() {
         LinearLayout c = Ui.card(this);
-        c.setPadding(Ui.dp(this, 14), Ui.dp(this, 6),
-                Ui.dp(this, 14), Ui.dp(this, 6));
+        c.setPadding(Ui.dp(this, 14), Ui.dp(this, 2),
+                Ui.dp(this, 14), Ui.dp(this, 2));
         return c;
     }
 
@@ -562,15 +569,17 @@ public class SettingsActivity extends BaseActivity {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = Ui.dp(this, 10);
-        lp.bottomMargin = Ui.dp(this, 4);
+        // 1.9.6 卡—分区名—卡紧贴：上下距 10/4→1/1dp
+        // （1dp≈3px @density 3.0，≈2.6px @2.625，老大「留 3px」）
+        lp.topMargin = Ui.dp(this, 1);
+        lp.bottomMargin = Ui.dp(this, 1);
         t.setLayoutParams(lp);
         return t;
     }
 
-    /** 小项左侧圆点：缩进内容，拉开与小项文字的主次 */
+    /** 小项左侧圆点：1.9.6 直径 5→10dp（×2，颜色/居中对齐不变） */
     private View itemDot() {
-        View dot = Ui.dot(this, Ui.accent(this), 5);
+        View dot = Ui.dot(this, Ui.accent(this), 10);
         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) dot.getLayoutParams();
         lp.setMarginEnd(Ui.dp(this, 10));
         return dot;
@@ -1048,7 +1057,7 @@ public class SettingsActivity extends BaseActivity {
     private void addChoiceRow(LinearLayout parent, String label, String value,
                               View.OnClickListener onClick) {
         LinearLayout row = Ui.row(this);
-        row.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 8)); // 1.9.5 行高收紧，minHeight 48 触控不变
+        row.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4)); // 1.9.6 上下距 8→4，minHeight 48 触控不变
         row.setMinimumHeight(Ui.dp(this, 48));
         row.addView(itemDot());
 
@@ -1074,11 +1083,13 @@ public class SettingsActivity extends BaseActivity {
         parent.addView(row);
     }
 
-    /** 开关视觉高 36dp、触控高仍 48dp（上下各内缩 6） */
+    /** 1.9.6 开关视觉 64×36→48×27dp（×0.75），触控仍 64×48dp：
+     *  背景左右各内缩 8、上下各内缩 10.5（48-21=27） */
     private android.graphics.drawable.Drawable switchBg(boolean on) {
         return new android.graphics.drawable.InsetDrawable(
             Ui.roundRect(on ? 0x2230A46C : 0x225C5C68, Ui.R_CHIP, this),
-            0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
+            Ui.dp(this, 8), Ui.dp(this, 10.5f),
+            Ui.dp(this, 8), Ui.dp(this, 10.5f));
     }
 
     private interface OnSwitch {
@@ -1088,7 +1099,7 @@ public class SettingsActivity extends BaseActivity {
     /** B-6：返回行容器（指纹行要挂长按诊断）；其它调用点忽略返回值 */
     private LinearLayout addSwitchRow(LinearLayout parent, String label, boolean checked, OnSwitch cb) {
         LinearLayout row = Ui.row(this);
-        row.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 2)); // 1.9.5 开关行 68→52dp
+        row.setPadding(0, 0, 0, 0); // 1.9.6 开关行 52→48dp（开关触控 48 不变）
         row.setMinimumHeight(Ui.dp(this, 48));
         row.addView(itemDot());
         TextView switchLabel = Ui.text(this, label, Ui.T_BODY, Ui.TEXT);
