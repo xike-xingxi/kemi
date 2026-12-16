@@ -105,9 +105,9 @@ public final class Ui {
     // 只换引用。字号阶梯大改不做（星M4 待议，逐页迁移口径）。
     // R_DIALOG 与 res/drawable/dialog_bg.xml 的 28dp 必须同步
     // （xml 引不了 Java 常量，改一处改两处）。
-    public static final float R_CARD = 26f;
-    /** 条目行圆角（1.8.7 C3-2，行高收到 ~64dp 后不用 R_CARD） */
-    public static final float R_ROW = 18f;
+    public static final float R_CARD = 16f;   // 1.9.7 老大：26 太大看着怪，收小两档（直径 52>行高 48）
+    /** 条目行圆角（1.8.7 C3-2；1.9.7 随大卡收小 18→12） */
+    public static final float R_ROW = 12f;
     public static final float R_BAR = 30f;
     public static final float R_DIALOG = 28f;
     public static final float R_UNDO = 20f;
@@ -516,12 +516,12 @@ public final class Ui {
         return bubble(radiusDp, c);
     }
 
-    /** 列表行卡：圆角统一 26（星语 V7 收敛 token：卡 26/栏 30） */
+    /** 列表行卡：圆角随 R_CARD（1.9.7 卡 16/栏 30，浮层仍更圆） */
     public static Drawable cardStardust(Context c) {
         return bubble(R_CARD, c);
     }
 
-    /** 条目行卡（1.8.7 C3-2）：R_ROW=18 浅玻璃 */
+    /** 条目行卡（1.8.7 C3-2）：R_ROW=12 浅玻璃（1.9.7 收小） */
     public static Drawable cardRow(Context c) {
         return bubble(R_ROW, c);
     }

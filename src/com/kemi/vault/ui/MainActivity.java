@@ -1327,7 +1327,7 @@ public class MainActivity extends BaseActivity {
     private View buildRow(Entry e, String query) {
         LinearLayout row = Ui.row(this);
         row.setTag(e.id); // 撤销恢复淡入按 id 精确找行
-        row.setBackground(Ui.cardRow(this)); // C3-2 R_ROW=18
+        row.setBackground(Ui.cardRow(this)); // C3-2 R_ROW=12（1.9.7）
         Ui.elevate(row, Ui.R_ROW, 2f);
         // C3-2 行高 ~64dp：上下 8 + 复制钮触控 48
         row.setPadding(Ui.dp(this, 14), Ui.dp(this, 8),
