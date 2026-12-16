@@ -311,9 +311,15 @@ public final class NavGeometry {
     }
 
     /**
-     * 距端点 d 处底边 y：圆头时向中线收；斜坡端（圆度 0）
-     * 在最后 8dp 内底边升向顶边闭合成菜菜定稿的收底斜坡
-     * （quadTo 先小凸 1.5 再收 8 的采样近似）。
+     * 距端点 d 处底边 y：圆头时向中线收；内侧端（圆度 0）
+     * 在最后 14dp 内底边平滑升向顶边但不闭合到尖点
+     * （1.9.4 收圆）：端点处底边停在顶-底间距 45% 处，
+     * 与顶边之间留约 4.4dp 钝端，采样路径的竖直端段
+     * + quadTo 平滑读作圆润鼻端，与静止 cubic 收圆
+     * 衔接，落点不 snap 出尖角。旧版最后 8dp 以
+     * pow(d/8,0.65) 升到顶边闭合，端点导数无穷大，
+     * 形变近落点帧与静止态同为尖角尾巴。smoothstep
+     * 两端导数为 0，底边接回肚底无折角。
      */
     private static float endBottomY(float d, float rEnd, float roundness,
                                     float w, float p, float x) {
@@ -326,10 +332,12 @@ public final class NavGeometry {
             float roundY = (float) (NAV_H / 2f + dy);
             y = Math.min(y, lerp(bellyBottom, roundY, roundness));
         }
-        if (d < 8f) {
+        if (d < 14f) {
             float top = Math.max(NAV_H / 2f - rEnd, cavityTopY(x, w, p));
+            float t = d / 14f;
+            float smooth = t * t * (3f - 2f * t);
             float slopeY = top + (bellyBottom - top)
-                    * (float) Math.pow(d / 8f, 0.65);
+                    * (0.45f + 0.55f * smooth);
             y = Math.min(y, lerp(slopeY, bellyBottom, roundness));
         }
         return y;

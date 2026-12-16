@@ -4,7 +4,7 @@
 
     弹层内容全是深字系统（输入框/标签/按钮），所以弹层保留浅玻璃
     不改深玻璃（星语 §5.4 弹层深玻璃会打翻全部弹层深字，差异留痕
-    见 UI-GLASS.md）。白 80%→70% 纵向渐变 + 白 60% 描边 + 大圆角；
+    见 UI-GLASS.md）。白 80%→70% 纵向渐变 + 白 20% 描边 + 大圆角；
     API 31+ 窗口 blur-behind 24dp 真模糊身后内容（Ui.showSecure），
     API<31 退为本半透明面 + 系统压暗。
     对比度：底端 70% 白压纯黑底（最坏）深字 9.18:1、次级字 6.30:1。
@@ -18,5 +18,8 @@
         android:endColor="#B3FFFFFF"
         android:angle="270" />
     <corners android:radius="28dp" />
-    <stroke android:width="1.5dp" android:color="#99FFFFFF" />
+    <!-- 1.9.4 描边白 60%→20%：shape 描边无渐变，均匀
+         60% 在填充最透的底边读作细长白条（同卡片问题）；
+         弹层层级靠 80%→70% 填充+压暗+blur，不靠亮描边 -->
+    <stroke android:width="1.5dp" android:color="#33FFFFFF" />
 </shape>

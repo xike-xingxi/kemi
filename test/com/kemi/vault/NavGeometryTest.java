@@ -140,6 +140,24 @@ public class NavGeometryTest {
         check("腰顶不与＋钮重叠（腰顶 y>钮底 34）",
                 NavGeometry.topYAt(cx, w, 0.5f) > NavGeometry.R_BTN);
 
+        // ---- 1.9.4 内侧端收圆（去尖角尾巴）----
+        float stopX = NavGeometry.xStop(w);
+        float endTop = NavGeometry.topYAt(stopX, w, 0f);
+        float endBot = NavGeometry.bottomYAt(stopX, w, 0f);
+        check("1.9.4 静止内侧端钝端不闭尖（端高>3dp）",
+                endBot - endTop > 3f);
+        check("1.9.4 内侧端 14dp 外底边回肚底 49.5",
+                near(NavGeometry.bottomYAt(stopX - 14f, w, 0f),
+                        49.5, 0.05));
+        float[] lrNear = NavGeometry.flowInterval(w, 0.02f);
+        check("1.9.4 近落点帧内侧端不闭尖",
+                NavGeometry.bottomYAt(lrNear[1], w, 0.02f)
+                        - NavGeometry.topYAt(lrNear[1], w, 0.02f) > 2f);
+        float[] lrNearR = NavGeometry.flowInterval(w, 0.98f);
+        check("1.9.4 右落点近帧内侧端不闭尖",
+                NavGeometry.bottomYAt(lrNearR[0], w, 0.98f)
+                        - NavGeometry.topYAt(lrNearR[0], w, 0.98f) > 2f);
+
         // ---- 连点反向时长 ----
         check("全程反向 600ms",
                 NavGeometry.reverseDurationMs(0f, 1f) == 600);

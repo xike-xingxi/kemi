@@ -17,7 +17,10 @@ import android.graphics.drawable.Drawable;
  *
  * 四要素：纵向渐变底（上实下透）+ 顶部高光（白峰值 10%，
  * 到面板高 45% 处渐隐）+ 底部内阴影（黑峰值 5%，面板高
- * 70% 处起渐深，1.8.9 补玻璃厚度）+ 亮白描边 1.5dp。
+ * 70% 处起渐深，1.8.9 补玻璃厚度）+ 亮白描边 1.5dp
+ * （1.9.4 起描边自上而下渐隐到底端 15%：边缘反光
+ * 来自上方，旧版均匀描边在填充最透的底边反差最大，
+ * 浅卡底部读作一条细长白条，真机 1.9.3 反馈）。
  * 底部阴影对深玻璃白字是加分项；对浅卡深字最差端
  * 复算仍远过 4.5:1（见 IMPL-189 对比度表）。
  * GradientDrawable 叠不出高光渐隐层，所以自绘；
@@ -44,6 +47,7 @@ public final class GlassDrawable extends Drawable {
     private ColorFilter colorFilter;
     private int cachedW = -1;
     private int cachedH = -1;
+    private int cachedTop = Integer.MIN_VALUE;
 
     public GlassDrawable(Context c, int topColor, int bottomColor,
                          int strokeColor, float radiusDp) {
@@ -62,9 +66,10 @@ public final class GlassDrawable extends Drawable {
         int w = b.width();
         int h = b.height();
         if (w <= 0 || h <= 0) return;
-        if (w != cachedW || h != cachedH) {
+        if (w != cachedW || h != cachedH || b.top != cachedTop) {
             cachedW = w;
             cachedH = h;
+            cachedTop = b.top;
             fillPaint.setShader(new LinearGradient(
                     0, b.top, 0, b.bottom,
                     topColor, bottomColor, Shader.TileMode.CLAMP));
@@ -76,6 +81,15 @@ public final class GlassDrawable extends Drawable {
             shadePaint.setShader(new LinearGradient(
                     0, b.top + h * 0.70f, 0, b.bottom,
                     0x00000000, 0x0D000000, Shader.TileMode.CLAMP));
+            // 描边渐隐：顶端全强度 → 底端 15%（1.9.4 去
+            // 卡片底部白条；顶/侧上段轮廓不变，底边只留
+            // 微光，层级靠填充+柔影不靠底边亮线）
+            int strokeBottom = (strokeColor & 0x00FFFFFF)
+                    | ((int) (android.graphics.Color.alpha(strokeColor)
+                            * 0.15f) << 24);
+            strokePaint.setShader(new LinearGradient(
+                    0, b.top, 0, b.bottom,
+                    strokeColor, strokeBottom, Shader.TileMode.CLAMP));
         }
         rectF.set(b);
         clipPath.reset();
@@ -98,8 +112,9 @@ public final class GlassDrawable extends Drawable {
         float inset = strokePx / 2f;
         rectF.set(b.left + inset, b.top + inset,
                 b.right - inset, b.bottom - inset);
-        strokePaint.setColor(strokeColor);
-        strokePaint.setAlpha((android.graphics.Color.alpha(strokeColor) * alpha) / 255);
+        // shader 已带描边自身 alpha，paint alpha 只乘
+        // Drawable 整体 alpha，避免双重衰减
+        strokePaint.setAlpha(alpha);
         strokePaint.setColorFilter(colorFilter);
         canvas.drawRoundRect(rectF,
                 Math.max(0f, radiusPx - inset),

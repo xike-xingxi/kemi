@@ -428,11 +428,17 @@ public final class NotchNavBar extends FrameLayout {
     }
 
     /**
-     * 静止选中块 Path（C4-4）：inset 6.5 四边等距，
-     * 左侧起点 (rEnd,6.5)→顶边→fillet r15.5→凹槽弧
-     * r48.5 只扫 -34.7° 到 (X_STOP,39.6)→quadTo 收底
-     * （先小凸 1.5 再收 8）→底边→左端半圆 r21.5。
-     * 右侧关于 cx 镜像（x'=2cx-x），用矩阵翻转同一路径。
+     * 静止选中块 Path（C4-4，1.9.4 收圆）：inset 6.5
+     * 四边等距，左侧起点 (rEnd,6.5)→顶边→fillet r15.5
+     * →凹槽弧 r48.5 只扫 -34.7° 到 (X_STOP,39.6)→
+     * cubicTo 收底→底边→左端半圆 r21.5。旧 quadTo
+     * （控制点先小凸 1.5 再收 8）在弧端切线（下右
+     * 35°）与控制点方向（近竖直）之间折出约 55° 尖角，
+     * 底座描边被删后衬成对话气泡式尖角尾巴（真机
+     * 1.9.3）；新 cubic 首控制点沿弧端切线走 8dp、
+     * 末控制点与底边同高，静止态是圆润鼻端（最右
+     * 约 X_STOP+1.8），且全程距凹槽圆心 ≥48.5，
+     * 凹口间隙不小于 inset。右侧关于 cx 镜像。
      */
     static Path buildSelectedPath(float wDp, float scale, int side) {
         float w = wDp * scale;
@@ -450,8 +456,13 @@ public final class NotchNavBar extends FrameLayout {
                 NavGeometry.selectedFilletR() * scale), -90f, 69.9f, false);
         path.arcTo(oval(cx, 0, NavGeometry.selectedCradleR() * scale),
                 159.9f, -34.7f, false);
-        // 收底斜坡：控制点先向右小凸 1.5，终点向左收 8
-        path.quadTo(xStop + 1.5f * scale, yb, xStop - 8f * scale, yb);
+        // 收底收圆（1.9.4）：弧端 (xStop,39.6) 切线方向
+        // (sin125.2°, -cos125.2°)=(0.82,0.58)，首控制点
+        // 沿切线 8dp 保切线连续不折角；末控制点与底边
+        // 同高，终点收 14dp，底边切线水平。鼻端最右约
+        // xStop+1.8dp 且圆润，无尖角尾巴。
+        path.cubicTo(xStop + 6.5f * scale, 44.2f * scale,
+                xStop - 6f * scale, yb, xStop - 14f * scale, yb);
         path.lineTo(rEnd, yb);
         path.arcTo(oval(rEnd, h / 2f, rEnd - inset), 90f, 180f, false);
         path.close();
@@ -570,8 +581,9 @@ public final class NotchNavBar extends FrameLayout {
             canvas.translate(0, top);
             canvas.clipPath(barPath);
 
-            // 1.9.1：去掉整条底座的白色渐变填充（星稀：导航栏下面像有
-            // 一条条形遮片），只留选中面团 + 图标文字。
+            // 1.9.1 去掉整条底座白色渐变填充（条形遮片感），
+            // 只删白雾 fill；底座描边 1.9.4 恢复（见下）。
+            paint.setStyle(Paint.Style.FILL);
 
             // 选中面团：静止用定稿弧段，中间帧用采样形变。
             // 填充主色玻璃渐变（五套壁纸合成白字对比度
@@ -600,7 +612,19 @@ public final class NotchNavBar extends FrameLayout {
 
             canvas.restoreToCount(save);
 
-            // 1.9.1：底座描边一并去掉（同一条「条形」观感）
+            // 1.9.4 恢复底座白描边（白 56% 1dp 沿凹槽
+            // barPath，取回蒂可支 1.9.2/菜菜裁定画法）：
+            // 描边是凹槽胶囊轮廓本体不是遮片，1.9.1 去
+            // 白雾时连描边一起删过头，真机底栏无轮廓、
+            // ＋钮与未选中图标裸在背景上。描边画在裁剪
+            // 外，整圈均匀（含凹口托钮段）。
+            int save2 = canvas.save();
+            canvas.translate(0, top);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(density);
+            paint.setColor(0x8FFFFFFF);
+            canvas.drawPath(barPath, paint);
+            canvas.restoreToCount(save2);
 
             if (pressedSide >= 0) {
                 float pcx = NavGeometry.readableCenter(wDp, pressedSide)
@@ -639,7 +663,7 @@ public final class NotchNavBar extends FrameLayout {
                 float gap = 6f * density;
                 float groupW = iconSize + (labelW + gap) * labelAlpha;
                 float iconCx = centerX - groupW / 2f + iconSize / 2f;
-                int iconAlpha = (int) (255 * (0.68f + 0.32f * selectedness));
+                int iconAlpha = (int) (255 * (0.80f + 0.20f * selectedness)); // 1.9.4 未选中 68%→80%（同 1.9.2）
                 drawIcon(canvas, side, iconCx, cy, iconSize, iconAlpha);
                 if (labelAlpha > 0.01f) {
                     textPaint.setAlpha((int) (255 * labelAlpha));
