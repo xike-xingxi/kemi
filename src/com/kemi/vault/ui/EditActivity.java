@@ -25,6 +25,7 @@ import com.kemi.vault.crypto.PasswordGenerator;
 import com.kemi.vault.crypto.Totp;
 import com.kemi.vault.data.Entry;
 import com.kemi.vault.data.FieldStore;
+import com.kemi.vault.data.LinkedAccounts;
 import com.kemi.vault.data.Vault;
 
 import java.util.ArrayList;
@@ -47,15 +48,18 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
     private EditText titleInput;
     private EditText urlInput;
     private EditText usernameInput;
-    private EditText emailInput;
-    private EditText phoneInput;
-    private EditText qqInput;
-    private EditText wechatInput;
-    /** 关联账号各字段的勾选框（勾上才能填） */
-    private android.widget.CheckBox emailCheck;
-    private android.widget.CheckBox phoneCheck;
-    private android.widget.CheckBox qqCheck;
-    private android.widget.CheckBox wechatCheck;
+    /**
+     * 关联账号（2.0.0 弹窗多选）：已选方式键（主流名或
+     * 「关联·名字」）按清单顺序 + 各自填写框。勾选确认后
+     * 填写框出现在常用组对应位置；值只活在输入框里，
+     * 保存时经 LinkedAccounts.apply 落位（邮箱/手机走
+     * 专用字段，其余走 custom，数据格式不变）。
+     */
+    private final List<String> linkedSelected = new ArrayList<>();
+    private final java.util.Map<String, EditText> linkedInputs =
+            new java.util.LinkedHashMap<>();
+    private LinearLayout linkedBox;
+    private TextView linkedBtn;
     private EditText passwordInput;
     private EditText totpInput;
     /** TOTP 非默认参数时的一行小字提示（算法/位数/周期） */
@@ -71,9 +75,6 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
     private String fieldId = FieldStore.ID_LOGIN;
     /** 「字段」那一行右边显示当前字段名的控件 */
     private TextView fieldValueView;
-    /** QQ/微信在自定义字段里的键名 */
-    private static final String KEY_QQ = "QQ";
-    private static final String KEY_WECHAT = "微信";
     private TextView[] typeButtons;
     private TextView strengthView;
     private String lastStrengthLabel; // 星A5 强度播报去重
@@ -151,8 +152,9 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         if (urls.isEmpty()) urls.add("");
         customs.clear();
         for (Map.Entry<String, String> e : editing.custom.entrySet()) {
-            // QQ / 微信有自己的勾选框，不再当普通自定义字段重复显示
-            if (KEY_QQ.equals(e.getKey()) || KEY_WECHAT.equals(e.getKey())) continue;
+            // 关联账号的键（QQ/微信/支付宝…/关联·名字）有自己的
+            // 填写框，不再当普通自定义字段重复显示
+            if (LinkedAccounts.isLinkedKey(e.getKey())) continue;
             customs.add(new String[]{e.getKey(), e.getValue()});
         }
 
@@ -181,16 +183,20 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
     private String formSnapshot() {
         if (titleInput == null) return "";
         StringBuilder sb = new StringBuilder();
-        EditText[] ins = {titleInput, usernameInput, emailInput, phoneInput, qqInput, wechatInput,
+        EditText[] ins = {titleInput, usernameInput,
                 passwordInput, totpInput, notesInput};
         for (EditText e : ins) sb.append(e == null ? "" : e.getText().toString()).append('\n');
+        // 关联账号：勾选变化本身算脏（哪怕还没填值），值也算
+        for (String k : linkedSelected) {
+            EditText in = linkedInputs.get(k);
+            sb.append("linked:").append(k).append('=')
+              .append(in == null ? "" : in.getText().toString()).append('\n');
+        }
         sb.append(fieldId).append('\n').append(urls).append('\n');
         sb.append(packages).append('\n')
           .append(packageInput == null ? "" : packageInput.getText().toString())
           .append('\n');
         for (String[] kv : customs) sb.append(kv[0]).append('=').append(kv[1]).append('\n');
-        sb.append(emailCheck.isChecked()).append(phoneCheck.isChecked())
-          .append(qqCheck.isChecked()).append(wechatCheck.isChecked());
         return sb.toString();
     }
     private boolean isDirty() { return !formSnapshot().equals(snapshot); }
@@ -214,10 +220,9 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         if (titleInput == null) return;
-        out.putBoolean("emailCheck", emailCheck.isChecked());
-        out.putBoolean("phoneCheck", phoneCheck.isChecked());
-        out.putBoolean("qqCheck", qqCheck.isChecked());
-        out.putBoolean("wechatCheck", wechatCheck.isChecked());
+        // 只存勾选了哪些方式（方式名不是明文账号值），不存值
+        out.putStringArrayList("linkedSelected",
+                new ArrayList<>(linkedSelected));
         out.putString("fieldId", fieldId);
         out.putString("totpAlgo", totpAlgo);
         out.putInt("totpDigits", totpDigits);
@@ -226,10 +231,17 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
     /** 恢复非明文状态（勾选/分类/TOTP 参数），内容靠 fillFromEntry */
     private void restoreInputs(Bundle b) {
-        emailCheck.setChecked(b.getBoolean("emailCheck", false));
-        phoneCheck.setChecked(b.getBoolean("phoneCheck", false));
-        qqCheck.setChecked(b.getBoolean("qqCheck", false));
-        wechatCheck.setChecked(b.getBoolean("wechatCheck", false));
+        ArrayList<String> sel = b.getStringArrayList("linkedSelected");
+        if (sel != null) {
+            // 恢复勾选态（含勾了没填的），已回填的值保留
+            java.util.Map<String, String> cur = currentLinkedValues();
+            List<String> keys = new ArrayList<>();
+            for (String k : sel) {
+                String nk = LinkedAccounts.normalizeKey(k);
+                if (nk != null && !keys.contains(nk)) keys.add(nk);
+            }
+            applyLinkedSelection(keys, cur);
+        }
         String fid = b.getString("fieldId", null);
         if (fid != null) {
             fieldId = fid;
@@ -363,24 +375,22 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         Ui.bindLabel(userLabel, usernameInput); // 星A4
         commonCard.addView(usernameInput);
 
-        // 关联账号（邮箱/手机/QQ/微信）：登录标识，归常用组
-        // 紧跟账号（原相对顺序不变）。勾了才填。
-        commonCard.addView(Ui.label(this, "关联账号（选填，勾了才填）"));
-
-        emailCheck = Ui.check(this);
-        emailInput = buildOptionalField(commonCard, emailCheck, "邮箱", "有些站只用邮箱登录");
-        emailInput.setInputType(InputType.TYPE_CLASS_TEXT
-                | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
-
-        phoneCheck = Ui.check(this);
-        phoneInput = buildOptionalField(commonCard, phoneCheck, "手机号", "有些站用手机登录");
-        phoneInput.setInputType(InputType.TYPE_CLASS_PHONE);
-
-        qqCheck = Ui.check(this);
-        qqInput = buildOptionalField(commonCard, qqCheck, "QQ", "QQ 号或 QQ 邮箱");
-
-        wechatCheck = Ui.check(this);
-        wechatInput = buildOptionalField(commonCard, wechatCheck, "微信", "微信号");
+        // 关联账号（2.0.0）：按键弹窗多选第三方登录方式
+        // （QQ/微信/支付宝…/手机号/邮箱/其他），确认后各
+        // 方式填写框出现在这里（常用组紧跟账号，老大口径
+        // 「新建页对应位置出现填写框」）。替代旧版固定四行
+        // 勾选框，不留两个同名入口；与高级组「关联的 App
+        // （包名，自动填认 App）」是两回事，文案分清。
+        commonCard.addView(Ui.label(this, "关联账号（选填，第三方登录）"));
+        linkedBtn = Ui.surfaceButton(this, "关联账号：未选，点按选择");
+        Ui.pressable(linkedBtn);
+        linkedBtn.setOnClickListener(v -> showLinkedPicker());
+        commonCard.addView(linkedBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        linkedBox = Ui.column(this);
+        commonCard.addView(linkedBox);
+        renderLinked();
 
         TextView pwLabel = Ui.label(this, "密码");
         commonCard.addView(pwLabel);
@@ -549,7 +559,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         // 关联的 App（可多选：QQ、微信等各一条包名，任一命中）
         advancedBody.addView(Ui.label(this, "关联的 App（可多选，选填）"));
         TextView pkgHint = Ui.text(this,
-            "可关联多个 App（如 QQ、微信各一条包名），打开任一 App 都能认出这条自动填。待确认存入的自动带。",
+            "可关联多个 App（如 QQ、微信各一条包名），打开任一 App 都能认出这条自动填。待确认存入的自动带。这是自动填认 App 用的包名，和常用组的「关联账号」（第三方登录账号）不是一回事。",
             Ui.T_LABEL, Ui.TEXT_DIM);
         pkgHint.setLineSpacing(0, 1.15f);
         pkgHint.setPadding(Ui.dp(this, 2), 0, 0, Ui.dp(this, 2));
@@ -977,7 +987,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
     /**
      * 键盘 NEXT 链（1.9.10 分组版）：
-     * 名称→账号→关联账号(仅勾选的邮箱/手机/QQ/微信)→密码
+     * 名称→账号→关联账号(已选方式填写框，按清单顺序)→密码
      * →网址(多条逐个)→分类→备注→高级展开时 包名→TOTP
      * →自定义字段(键→值逐对，含过期项)→完成(收键盘)；
      * 高级折叠时备注直达保存钮，焦点不进不可见控件。
@@ -989,10 +999,10 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         List<View> chain = new ArrayList<>();
         chain.add(titleInput);
         chain.add(usernameInput);
-        if (emailCheck != null && emailCheck.isChecked()) chain.add(emailInput);
-        if (phoneCheck != null && phoneCheck.isChecked()) chain.add(phoneInput);
-        if (qqCheck != null && qqCheck.isChecked()) chain.add(qqInput);
-        if (wechatCheck != null && wechatCheck.isChecked()) chain.add(wechatInput);
+        for (String k : linkedSelected) {
+            EditText in = linkedInputs.get(k);
+            if (in != null) chain.add(in);
+        }
         chain.add(passwordInput);
         chain.addAll(urlInputs);
         chain.add(fieldRow);
@@ -1466,11 +1476,12 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
     /** 有没有填过东西 */
     private boolean hasAnyInput() {
         if (nonEmpty(titleInput) || nonEmpty(urlInput) || nonEmpty(usernameInput)
-                || nonEmpty(emailInput) || nonEmpty(phoneInput)
                 || nonEmpty(passwordInput) || nonEmpty(notesInput)
-                || nonEmpty(totpInput)
-                || nonEmpty(qqInput) || nonEmpty(wechatInput)) {
+                || nonEmpty(totpInput)) {
             return true;
+        }
+        for (EditText in : linkedInputs.values()) {
+            if (nonEmpty(in)) return true;
         }
         // 网址不在 urlInput 里（那个字段从未被赋值，恒为 null）：
         // 网址框的内容由 TextWatcher 实时同步进 urls 列表，要查列表本身
@@ -1575,14 +1586,8 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         boolean advBefore = advancedHasValue();
         if (!r.title.isEmpty()) titleInput.setText(r.title);
         if (!r.username.isEmpty()) usernameInput.setText(r.username);
-        if (!r.email.isEmpty()) {
-            emailCheck.setChecked(true);
-            emailInput.setText(r.email);
-        }
-        if (!r.phone.isEmpty()) {
-            phoneCheck.setChecked(true);
-            phoneInput.setText(r.phone);
-        }
+        if (!r.email.isEmpty()) setLinkedValue(LinkedAccounts.EMAIL, r.email);
+        if (!r.phone.isEmpty()) setLinkedValue(LinkedAccounts.PHONE, r.phone);
         if (!r.password.isEmpty()) {
             passwordInput.setText(r.password);
             updateStrength(r.password);
@@ -1986,91 +1991,332 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         // 已经在 TextWatcher 里实时同步了，这里不用再扫一遍
     }
 
-    /**
-     * 一个「可选」字段：左边勾选框 + 标题，右边输入框。
-     *
-     * 没勾的时候整个字段变暗、输入框不可编辑 —— 视觉上一眼看出"这项没启用"，
-     * 也不会误点进去打字。勾上才亮起来、才能填。
-     *
-     * 已有内容的字段创建时会自动勾上，不用每次手动点。
-     */
-    private EditText buildOptionalField(LinearLayout parent,
-                                        final android.widget.CheckBox box,
-                                        String title, String hint) {
-        LinearLayout row = Ui.row(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        int pv = Ui.dp(this, 2); // 1.9.8 行 56→52（输入框 48 不变）
-        row.setPadding(0, pv, 0, pv);
+    // ===== 关联账号（2.0.0 弹窗多选）=====
 
-        // 勾选框 + 标题
-        LinearLayout left = Ui.row(this);
-        left.setGravity(Gravity.CENTER_VERTICAL);
-        left.addView(box, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        final TextView label = Ui.text(this, title, Ui.T_BODY_S, Ui.TEXT_DIM);
-        label.setPadding(Ui.dp(this, 4), 0, Ui.dp(this, 8), 0);
-        left.addView(label);
-        // 1.9.10 浅卡内：去深玻璃衬底胶囊，深字直贴卡面
-        left.setPadding(Ui.dp(this, 2), Ui.dp(this, 2),
-                Ui.dp(this, 2), Ui.dp(this, 2));
-
-        // 星A7：92dp 改最小宽度，大字体时标题能长开不截断
-        left.setMinimumWidth(Ui.dp(this, 92));
-        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        row.addView(left, leftLp);
-
-        final EditText input = Ui.input(this, hint);
-        input.setEnabled(false);
-        input.setAlpha(0.4f); Motion.noteAlpha(input, 0.4f);
-        row.addView(input, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        // REVIEW-181：隐藏 CheckBox 不带描述（会抢停靠），
-        // 左侧整块 asCheckable 同步状态（星A2/I9）
-        box.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        Ui.bindLabel(label, input); // 星A4
-        left.setMinimumHeight(Ui.dp(this, 48));
-        // 点标题也能切换勾选，手指不用非要点那个小方框
-        View.OnClickListener toggle = v -> {
-            box.setChecked(!box.isChecked());
-            applyOptionalState(box, input, label, title, left);
-        };
-        left.setOnClickListener(toggle);
-
-        box.setOnCheckedChangeListener((b, checked) -> {
-            applyOptionalState(box, input, label, title, left);
-            if (checked) {
-                input.requestFocus();
-                android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager)
-                        getSystemService(INPUT_METHOD_SERVICE);
-                if (imm != null) imm.showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
-            }
-        });
-
-        parent.addView(row);
-
-        // 创建时先按当前内容定状态（编辑已有记录时用得上）
-        applyOptionalState(box, input, label, title, left);
-        return input;
+    /** 各方式填写框的提示文案 */
+    private static String linkedHint(String key) {
+        switch (LinkedAccounts.displayName(key)) {
+            case "QQ": return "QQ 号或 QQ 邮箱";
+            case "微信": return "微信号";
+            case "支付宝": return "支付宝账号（手机号/邮箱）";
+            case "微博": return "微博账号/昵称";
+            case "抖音": return "抖音号";
+            case "淘宝": return "淘宝账号";
+            case "京东": return "京东账号";
+            case "网易": return "网易账号/邮箱";
+            case "Apple": return "Apple ID";
+            case "Google": return "Google 账号/邮箱";
+            case "手机号": return "有些站用手机登录";
+            case "邮箱": return "有些站只用邮箱登录";
+            default: return LinkedAccounts.displayName(key) + "账号";
+        }
     }
 
-    /** 勾选态 -> 输入框可编辑 / 变暗 / 左侧 checkable 描述同步 */
-    private void applyOptionalState(android.widget.CheckBox box, EditText input,
-                                    TextView label, String title, View left) {
-        boolean on = box.isChecked();
-        input.setEnabled(on);
-        input.setAlpha(on ? 1f : 0.4f); Motion.noteAlpha(input, on ? 1f : 0.4f);
-        // 星I9：取消勾选且已有内容，明确提示保存将清空（值先保留，手滑可勾回）
-        boolean willClear = !on && input.getText().toString().trim().length() > 0;
-        label.setText(on ? title : title + (willClear ? "（未启用，保存将清空）" : "（未启用）"));
-        Ui.asCheckable(left, title + (on ? "，已启用" : willClear
-                ? "，未启用，保存将清空已填内容" : "，未启用，点按启用"), on);
-        label.setTextColor(on ? Ui.TEXT : Ui.TEXT_DIM);
-        refreshNextChain(); // 勾选变化进/出 NEXT 链
-        // X03：取消勾选保留值，保存时才按未勾选存空，手滑不丢
+    /** 当前填写框的键 -> 值（原样不 trim，脏检查/算账用） */
+    private java.util.Map<String, String> currentLinkedValues() {
+        java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
+        for (String k : linkedSelected) {
+            EditText in = linkedInputs.get(k);
+            out.put(k, in == null ? "" : in.getText().toString());
+        }
+        return out;
+    }
+
+    /**
+     * 落一份新勾选：主流方式按清单顺序、其他方式保传入序
+     * 排在后面；仍选中的保留已填值，新选的空框出现，
+     * 取消的框移除（有值时调用方已先弹确认）。
+     */
+    private void applyLinkedSelection(List<String> keys,
+            java.util.Map<String, String> keepValues) {
+        List<String> ordered = new ArrayList<>();
+        for (String p : LinkedAccounts.providers()) {
+            if (keys.contains(p)) ordered.add(p);
+        }
+        for (String k : keys) {
+            if (!ordered.contains(k)) ordered.add(k);
+        }
+        linkedSelected.clear();
+        linkedSelected.addAll(ordered);
+        renderLinked(keepValues);
+    }
+
+    private void renderLinked() {
+        renderLinked(currentLinkedValues());
+    }
+
+    /**
+     * 按已选方式重画填写框（常用组按键下方）。每行：
+     * 方式名 + 填写框 + 删除钮（48dp）；删有值的先确认。
+     * 输入框走 Ui.input（setSaveEnabled(false) 一处收口，
+     * 明文不进 Bundle）。重画后刷 NEXT 链与按键文案。
+     */
+    private void renderLinked(java.util.Map<String, String> values) {
+        if (linkedBox == null) return;
+        linkedBox.removeAllViews();
+        linkedInputs.clear();
+        for (final String key : linkedSelected) {
+            final String name = LinkedAccounts.displayName(key);
+            LinearLayout row = Ui.row(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            int pv = Ui.dp(this, 2);
+            row.setPadding(0, pv, 0, pv);
+
+            TextView label = Ui.text(this, name, Ui.T_BODY_S, Ui.TEXT);
+            label.setTypeface(label.getTypeface(),
+                    android.graphics.Typeface.BOLD);
+            label.setPadding(Ui.dp(this, 2), 0, Ui.dp(this, 8), 0);
+            label.setMinimumWidth(Ui.dp(this, 64));
+            row.addView(label);
+
+            final EditText input = Ui.input(this, linkedHint(key));
+            if (LinkedAccounts.EMAIL.equals(key)
+                    || "Google".equals(key) || "Apple".equals(key)
+                    || "网易".equals(key)) {
+                input.setInputType(InputType.TYPE_CLASS_TEXT
+                        | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+            } else if (LinkedAccounts.PHONE.equals(key)) {
+                input.setInputType(InputType.TYPE_CLASS_PHONE);
+            }
+            String v = values == null ? null : values.get(key);
+            if (v != null) input.setText(v);
+            Ui.bindLabel(label, input); // 星A4
+            row.addView(input, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            linkedInputs.put(key, input);
+
+            View rm = Ui.iconButton(this, Ui.IconView.CLOSE,
+                    Ui.TEXT_DIM, "移除" + name + "关联账号", null);
+            rm.setOnClickListener(x -> removeLinked(key));
+            row.addView(rm);
+            linkedBox.addView(row);
+        }
+        if (linkedBtn != null) {
+            if (linkedSelected.isEmpty()) {
+                linkedBtn.setText("关联账号：未选，点按选择");
+                Ui.asButton(linkedBtn, "关联账号，未选，点按选择登录方式");
+            } else {
+                StringBuilder sb = new StringBuilder("关联账号：");
+                for (int i = 0; i < linkedSelected.size(); i++) {
+                    if (i > 0) sb.append("、");
+                    sb.append(LinkedAccounts.displayName(
+                            linkedSelected.get(i)));
+                }
+                sb.append("，点按增减");
+                linkedBtn.setText(sb.toString());
+                Ui.asButton(linkedBtn, sb.toString());
+            }
+        }
+        refreshNextChain();
+    }
+
+    /** 移除一个已选方式；框里有值先确认，防手滑丢账号 */
+    private void removeLinked(final String key) {
+        EditText in = linkedInputs.get(key);
+        String v = in == null ? "" : in.getText().toString().trim();
+        if (v.isEmpty()) {
+            java.util.Map<String, String> keep = currentLinkedValues();
+            List<String> keys = new ArrayList<>(linkedSelected);
+            keys.remove(key);
+            applyLinkedSelection(keys, keep);
+            return;
+        }
+        Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
+            .setTitle("移除" + LinkedAccounts.displayName(key) + "关联？")
+            .setMessage("已填的账号会一起删掉，保存后就没了。")
+            .setNegativeButton("保留", null)
+            .setPositiveButton("移除", (d, w) -> {
+                java.util.Map<String, String> keep = currentLinkedValues();
+                List<String> keys = new ArrayList<>(linkedSelected);
+                keys.remove(key);
+                applyLinkedSelection(keys, keep);
+            }).create());
+    }
+
+    /** 粘贴识别等外部填入：确保该方式已选并填值，其余不动 */
+    private void setLinkedValue(String key, String value) {
+        java.util.Map<String, String> keep = currentLinkedValues();
+        keep.put(key, value);
+        List<String> keys = new ArrayList<>(linkedSelected);
+        if (!keys.contains(key)) keys.add(key);
+        applyLinkedSelection(keys, keep);
+    }
+
+    /**
+     * 关联账号弹窗（老大口径：按键弹窗、可多选）：半屏内
+     * 滚动（Ui.dialogScroll 52% 上限）、玻璃弹层主题与
+     * 全仓一致；主流 12 种 + 已有其他方式 + 「其他」自填
+     * 一行。确认后填写框出现在常用组；取消勾选已填方式
+     * 先弹确认防丢（弹窗不关，可改主意重新勾上）。
+     */
+    private void showLinkedPicker() {
+        final java.util.Map<String, String> cur = currentLinkedValues();
+        LinearLayout box = Ui.column(this);
+        int bp = Ui.dp(this, 18);
+        box.setPadding(bp, Ui.dp(this, 8), bp, Ui.dp(this, 8));
+        TextView tip = Ui.text(this,
+                "勾选这个账号能用哪些方式登录，确认后在常用组出现填写框。"
+                        + "这是第三方登录账号，和高级里的「关联的 App」"
+                        + "（自动填认 App 的包名）不是一回事。",
+                Ui.T_LABEL, Ui.TEXT_DIM);
+        tip.setLineSpacing(0, 1.15f);
+        tip.setPadding(0, 0, 0, Ui.dp(this, 6));
+        box.addView(tip);
+
+        // 候选：主流清单 + 已选的其他方式（回显勾选态）
+        List<String> candidates = LinkedAccounts.providers();
+        for (String k : linkedSelected) {
+            if (!candidates.contains(k)) candidates.add(k);
+        }
+        final java.util.Map<String, android.widget.CheckBox> checks =
+                new java.util.LinkedHashMap<>();
+        for (final String key : candidates) {
+            final String name = LinkedAccounts.displayName(key);
+            LinearLayout row = Ui.row(this);
+            row.setMinimumHeight(Ui.dp(this, 48));
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            final android.widget.CheckBox cb = Ui.check(this);
+            cb.setChecked(linkedSelected.contains(key));
+            cb.setImportantForAccessibility(
+                    View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            row.addView(cb);
+            TextView label = Ui.text(this, name, Ui.T_BODY, Ui.TEXT);
+            label.setPadding(Ui.dp(this, 6), 0, 0, 0);
+            row.addView(label, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            String v = cur.get(key);
+            if (v != null && !v.trim().isEmpty()) {
+                TextView filled = Ui.text(this, "已填",
+                        Ui.T_LABEL, Ui.TEXT_DIM);
+                row.addView(filled);
+            }
+            Ui.pressable(row);
+            Ui.asCheckable(row, name, cb.isChecked());
+            // 直点勾选框本身也同步行无障碍勾选态
+            cb.setOnCheckedChangeListener((b, checked) ->
+                    Ui.asCheckable(row, name, checked));
+            row.setOnClickListener(x -> cb.setChecked(!cb.isChecked()));
+            checks.put(key, cb);
+            box.addView(row);
+        }
+
+        // 其他：勾上后填名字（如 B站），确认后同主流方式出框
+        LinearLayout otherRow = Ui.row(this);
+        otherRow.setMinimumHeight(Ui.dp(this, 48));
+        otherRow.setGravity(Gravity.CENTER_VERTICAL);
+        final android.widget.CheckBox otherCheck = Ui.check(this);
+        otherCheck.setImportantForAccessibility(
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        otherRow.addView(otherCheck);
+        TextView otherLabel = Ui.text(this, "其他", Ui.T_BODY, Ui.TEXT);
+        otherLabel.setPadding(Ui.dp(this, 6), 0, Ui.dp(this, 8), 0);
+        otherRow.addView(otherLabel);
+        final EditText otherInput = Ui.input(this, "方式名，比如 B站");
+        otherInput.setContentDescription("其他登录方式名字");
+        otherInput.setEnabled(false);
+        otherInput.setAlpha(0.4f);
+        Motion.noteAlpha(otherInput, 0.4f);
+        otherRow.addView(otherInput, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Ui.pressable(otherRow);
+        Ui.asCheckable(otherRow, "其他登录方式", false);
+        // asCheckable 会隐藏子元素，名字输入框要单独放回来读屏
+        otherInput.setImportantForAccessibility(
+                View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        // 同步全放 checked-change 监听里：行点击只切换勾选
+        // （setChecked 会触发监听），正点勾选框本身也走同一
+        // 条同步，两种点法名字框启用/透明度/聚焦都一致。
+        // 只写在行点击里的话直点勾选框会被 CheckBox 吃掉
+        // 点击、名字框仍禁用，确定时被空名拦截（B2）。
+        otherCheck.setOnCheckedChangeListener((b, checked) -> {
+            otherInput.setEnabled(checked);
+            otherInput.setAlpha(checked ? 1f : 0.4f);
+            Motion.noteAlpha(otherInput, checked ? 1f : 0.4f);
+            Ui.asCheckable(otherRow, "其他登录方式", checked);
+            // asCheckable 会再隐藏子元素，名字框读屏态放回来
+            otherInput.setImportantForAccessibility(
+                    View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+            if (checked) otherInput.requestFocus();
+        });
+        otherRow.setOnClickListener(x ->
+                // 点在输入框上不切换（输入框自己吃点击，这里只管行空白）
+                otherCheck.setChecked(!otherCheck.isChecked()));
+        box.addView(otherRow);
+
+        final android.app.AlertDialog[] dlgRef =
+                new android.app.AlertDialog[1];
+        android.app.AlertDialog dlg = Ui.showSecure(
+                new AlertDialog.Builder(this, Ui.dialogTheme(this))
+            .setTitle("关联账号")
+            .setView(Ui.dialogScroll(this, box))
+            .setNegativeButton("取消", null)
+            .setPositiveButton("确定", null)
+            .create());
+        dlgRef[0] = dlg;
+        Ui.keepOpen(dlg, () -> {
+            List<String> keys = new ArrayList<>();
+            for (Map.Entry<String, android.widget.CheckBox> en
+                    : checks.entrySet()) {
+                if (en.getValue().isChecked()) keys.add(en.getKey());
+            }
+            if (otherCheck.isChecked()) {
+                String k = LinkedAccounts.keyForOther(
+                        otherInput.getText().toString());
+                if (k == null) {
+                    otherInput.setError("给这个方式起个名字");
+                    otherInput.requestFocus();
+                    return false;
+                }
+                if (!keys.contains(k)) keys.add(k);
+            }
+            java.util.Set<String> newSel =
+                    new java.util.LinkedHashSet<>(keys);
+            List<String> removed =
+                    LinkedAccounts.removedWithValue(cur, newSel);
+            if (!removed.isEmpty()) {
+                // 取消勾选有值方式：先确认，弹窗留着可改主意
+                StringBuilder names = new StringBuilder();
+                for (int i = 0; i < removed.size(); i++) {
+                    if (i > 0) names.append("、");
+                    names.append(removed.get(i));
+                }
+                Ui.showSecure(new AlertDialog.Builder(
+                        this, Ui.dialogTheme(this))
+                    .setTitle("取消勾选会删掉已填账号")
+                    .setMessage(names + " 已填了账号，取消勾选后"
+                            + "填写框和账号一起移除，保存后就没了。")
+                    .setNegativeButton("保留", null)
+                    .setPositiveButton("删掉并确认", (d, w) -> {
+                        applyLinkedSelection(keys, cur);
+                        focusFirstNewLinked(keys, cur.keySet());
+                        if (dlgRef[0] != null) dlgRef[0].dismiss();
+                    }).create());
+                return false;
+            }
+            applyLinkedSelection(keys, cur);
+            focusFirstNewLinked(keys, cur.keySet());
+            return true;
+        });
+    }
+
+    /** 确认后聚焦第一个新出现的填写框，顺手就能填 */
+    private void focusFirstNewLinked(List<String> keys,
+            java.util.Set<String> before) {
+        for (String k : keys) {
+            if (before.contains(k)) continue; // 只聚焦新出现的框
+            EditText in = linkedInputs.get(k);
+            if (in != null && in.getText().toString().trim().isEmpty()) {
+                in.requestFocus();
+                scrollToView(in);
+                android.view.inputmethod.InputMethodManager imm =
+                        (android.view.inputmethod.InputMethodManager)
+                        getSystemService(INPUT_METHOD_SERVICE);
+                if (imm != null) imm.showSoftInput(in,
+                        android.view.inputmethod.InputMethodManager
+                                .SHOW_IMPLICIT);
+                return;
+            }
+        }
     }
 
     private void renderCustoms() {
@@ -2150,25 +2396,11 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
     private void fillFromEntry() {
         titleInput.setText(editing.title);
         usernameInput.setText(editing.username);
-        // 有内容就自动勾上，不用每次手点
-        if (!editing.email.isEmpty()) {
-            emailCheck.setChecked(true);
-            emailInput.setText(editing.email);
-        }
-        if (!editing.phone.isEmpty()) {
-            phoneCheck.setChecked(true);
-            phoneInput.setText(editing.phone);
-        }
-        String qq = editing.custom.get(KEY_QQ);
-        if (qq != null && !qq.isEmpty()) {
-            qqCheck.setChecked(true);
-            qqInput.setText(qq);
-        }
-        String wx = editing.custom.get(KEY_WECHAT);
-        if (wx != null && !wx.isEmpty()) {
-            wechatCheck.setChecked(true);
-            wechatInput.setText(wx);
-        }
+        // 关联账号回显：已有值的都算已选，填写框+值一起出现
+        // （旧条目邮箱/手机/QQ/微信原存法直接映射，无需迁移）
+        java.util.Map<String, String> linked =
+                LinkedAccounts.read(editing);
+        applyLinkedSelection(new ArrayList<>(linked.keySet()), linked);
         passwordInput.setText(editing.password);
         totpInput.setText(editing.totpSecret);
         totpAlgo = editing.totpAlgo == null ? "SHA1" : editing.totpAlgo;
@@ -2559,14 +2791,16 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             return;
         }
         // 软提示不拦截：邮箱/手机格式明显不对时提醒一句
-        if (emailCheck.isChecked()) {
-            String em = emailInput.getText().toString().trim();
-            if (!em.isEmpty() && !em.contains("@")) emailInput.setError("这邮箱看着少了 @，核对一下（不拦保存）");
+        EditText emailIn = linkedInputs.get(LinkedAccounts.EMAIL);
+        if (emailIn != null) {
+            String em = emailIn.getText().toString().trim();
+            if (!em.isEmpty() && !em.contains("@")) emailIn.setError("这邮箱看着少了 @，核对一下（不拦保存）");
         }
-        if (phoneCheck.isChecked()) {
-            String ph = phoneInput.getText().toString().trim();
+        EditText phoneIn = linkedInputs.get(LinkedAccounts.PHONE);
+        if (phoneIn != null) {
+            String ph = phoneIn.getText().toString().trim();
             if (!ph.isEmpty() && ph.replaceAll("[^0-9]", "").length() < 7) {
-                phoneInput.setError("这手机号看着太短，核对一下（不拦保存）");
+                phoneIn.setError("这手机号看着太短，核对一下（不拦保存）");
             }
         }
         if (type == Entry.TYPE_LOGIN && passwordInput.getText().toString().isEmpty()
@@ -2600,18 +2834,12 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         }
 
         editing.username = usernameInput.getText().toString().trim();
-        // 没勾选的字段一律存空 —— 勾选框就是"这项要不要"的开关
-        editing.email = emailCheck.isChecked()
-                ? emailInput.getText().toString().trim() : "";
-        editing.phone = phoneCheck.isChecked()
-                ? phoneInput.getText().toString().trim() : "";
-
-        // QQ / 微信先记在临时变量里，等下面 custom.clear() 重建完之后再写进去。
+        // 关联账号先记在临时表里，等下面 custom.clear() 重建
+        // 完之后经 LinkedAccounts.apply 写进去（邮箱/手机走
+        // 专用字段、其余走 custom；没选/空值不存）。
         // 直接 put 会被 clear() 擦掉 —— 这个顺序踩过一次坑。
-        final String qqVal = qqCheck.isChecked()
-                ? qqInput.getText().toString().trim() : "";
-        final String wxVal = wechatCheck.isChecked()
-                ? wechatInput.getText().toString().trim() : "";
+        final java.util.Map<String, String> linkedVals =
+                currentLinkedValues();
         editing.notes = notesInput.getText().toString();
 
         String newPw = passwordInput.getText().toString();
@@ -2656,16 +2884,19 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         editing.totpDigits = totpDigits;
         editing.totpPeriod = totpPeriod;
 
-        // 自定义字段：去掉空键
+        // 自定义字段：去掉空键；关联账号的键不从这里进
+        // （手工把自定义字段名改成「淘宝」之类，以关联账号
+        // 填写框为准，防同一账号两份打架）
         editing.custom.clear();
         for (String[] kv : customs) {
             String k = kv[0] == null ? "" : kv[0].trim();
             String v = kv[1] == null ? "" : kv[1];
-            if (!k.isEmpty()) editing.custom.put(k, v);
+            if (!k.isEmpty() && !LinkedAccounts.isLinkedKey(k)) {
+                editing.custom.put(k, v);
+            }
         }
-        // 现在才写 QQ/微信（必须在 clear() 之后）
-        if (!qqVal.isEmpty()) editing.custom.put(KEY_QQ, qqVal);
-        if (!wxVal.isEmpty()) editing.custom.put(KEY_WECHAT, wxVal);
+        // 现在才写关联账号（必须在 clear() 之后）
+        LinkedAccounts.apply(editing, linkedVals);
 
         Vault vault = App.get().getVault();
         if (vault == null) {

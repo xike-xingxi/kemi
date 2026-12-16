@@ -1202,7 +1202,7 @@ public final class Ui {
      * 一个方形勾选框，跟整体风格一致。
      * 系统默认 CheckBox 是 Material 绿，和这里不搭，自己染个色。
      *
-     * 全仓四处（EditActivity 邮箱/手机/QQ/微信可选字段）。
+     * 2.0.0 起用于 EditActivity 关联账号弹窗多选行。
      * 1.9.10 分组后在浅卡内（原 LABEL_GLASS 深衬底 pill 已去），
      * tint 按浅卡配：未选 TEXT_DIM 描边、已选 accent() 填充+白勾。
      * 五套复算（浅卡气泡最差带）：TEXT_DIM 对卡最低 6.65:1、

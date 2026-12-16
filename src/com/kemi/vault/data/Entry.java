@@ -215,6 +215,16 @@ public final class Entry {
         for (String u : urls) {
             if (u != null && u.toLowerCase(java.util.Locale.ROOT).contains(q)) return u;
         }
+        // 关联账号命中（2.0.0）：副标题说明是哪个方式命中的
+        for (Map.Entry<String, String> en
+                : LinkedAccounts.read(this).entrySet()) {
+            String name = LinkedAccounts.displayName(en.getKey());
+            if (name.toLowerCase(java.util.Locale.ROOT).contains(q)
+                    || en.getValue().toLowerCase(
+                            java.util.Locale.ROOT).contains(q)) {
+                return name + "：" + en.getValue();
+            }
+        }
         return subtitle();
     }
 
@@ -470,6 +480,14 @@ public final class Entry {
         if (urls != null) for (String u : urls) appendLower(sb, u);
         if (custom != null) for (Map.Entry<String, String> e : custom.entrySet()) {
             appendLower(sb, e.getKey()); appendLower(sb, e.getValue());
+        }
+        // 关联账号方式名进索引（2.0.0）：邮箱/手机号走
+        // 专用字段、custom 里没有键名，不补的话搜方式名
+        // 不命中（其余方式键名本就在 custom 里）；其他
+        // 方式补去前缀的显示名。read() 的输入（email/
+        // phone/custom）都在指纹里，缓存失效口径不变。
+        for (String k : LinkedAccounts.read(this).keySet()) {
+            appendLower(sb, LinkedAccounts.displayName(k));
         }
         cachedHaystack = sb.toString();
         cachedHaystackHash = h;

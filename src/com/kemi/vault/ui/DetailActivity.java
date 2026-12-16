@@ -20,6 +20,7 @@ import com.kemi.vault.App;
 import com.kemi.vault.Prefs;
 import com.kemi.vault.crypto.Totp;
 import com.kemi.vault.data.Entry;
+import com.kemi.vault.data.LinkedAccounts;
 import com.kemi.vault.data.Vault;
 
 import java.text.SimpleDateFormat;
@@ -225,7 +226,8 @@ public class DetailActivity extends BaseActivity {
 
         root.addView(Ui.spacer(this, 6)); // 1.9.8 原 18
         if (entry.username.isEmpty() && entry.email.isEmpty() && entry.password.isEmpty()
-                && entry.urls.isEmpty() && (entry.totpSecret == null || entry.totpSecret.isEmpty())) {
+                && entry.urls.isEmpty() && (entry.totpSecret == null || entry.totpSecret.isEmpty())
+                && LinkedAccounts.read(entry).isEmpty()) {
             LinearLayout hint = Ui.compactCard(this) /*1.9.8*/;
             hint.addView(Ui.text(this, "这条还没填账号密码，点右上「编辑」补上。", Ui.T_BODY, Ui.TEXT_DIM));
             root.addView(hint);
@@ -318,11 +320,18 @@ public class DetailActivity extends BaseActivity {
             root.addView(Ui.spacer(this, 4)); // 1.9.8 卡距 10→4
         }
 
-        // 账号类合并一张卡（U09）
-        if (!entry.username.isEmpty() || !entry.email.isEmpty() || !entry.phone.isEmpty()) {
+        // 账号类合并一张卡（U09）。邮箱/手机号经
+        // LinkedAccounts.read 取值：专用字段为空时回退
+        // custom 同名键（旧手工字段存量），与编辑回显一致，
+        // 不然详情看不见、关联卡又跳过这两项等于藏数据。
+        java.util.Map<String, String> linkedAcct =
+                LinkedAccounts.read(entry);
+        String emailVal = linkedAcct.get(LinkedAccounts.EMAIL);
+        String phoneVal = linkedAcct.get(LinkedAccounts.PHONE);
+        if (!entry.username.isEmpty() || emailVal != null || phoneVal != null) {
             LinearLayout card = Ui.compactCard(this) /*1.9.8*/;
             boolean firstRow = true;
-            String[][] acct = {{"账号", entry.username}, {"邮箱", entry.email}, {"手机号", entry.phone}};
+            String[][] acct = {{"账号", entry.username}, {"邮箱", emailVal}, {"手机号", phoneVal}};
             for (String[] a : acct) {
                 if (a[1] == null || a[1].isEmpty()) continue;
                 if (!firstRow) card.addView(Ui.divider(this));
@@ -440,22 +449,21 @@ public class DetailActivity extends BaseActivity {
             root.addView(Ui.spacer(this, 4)); // 1.9.8 卡距 10→4
         }
 
-        // QQ / 微信
+        // 关联账号（2.0.0 弹窗多选的全部方式：QQ/微信/
+        // 支付宝…/其他；邮箱/手机号已在上面账号卡里，不重复）
         //
-        // 这两个在编辑页是独立的勾选框（跟邮箱、手机号并排），
-        // 但存的时候是塞在 custom 里的 —— 因为库文件格式已经定型，
-        // 加新字段要改协议，老库就读不了了。
-        //
-        // 存法藏在实现里没关系，显示上不该露馅：这里把它们当正式账号
-        // 拎出来单独一张卡，别混进「自定义字段」让人以为降级了。
-        renderImAccounts(root);
+        // 存的时候塞在 custom 里（键名即方式名）——库文件
+        // 格式不变、老库照读。存法藏在实现里没关系，显示上
+        // 不该露馅：拎出来单独一张「关联账号」卡，别混进
+        // 「自定义字段」让人以为降级了。
+        renderLinkedAccounts(root);
 
-        // 自定义字段（QQ / 微信已经在上面单独显示，这里跳过）
+        // 自定义字段（关联账号已经在上面单独显示，这里跳过）
         if (hasPlainCustom()) {
             LinearLayout card = Ui.compactCard(this) /*1.9.8*/;
             card.addView(Ui.labelInCard(this, "自定义字段"));
             for (Map.Entry<String, String> e : entry.custom.entrySet()) {
-                if (KEY_QQ.equals(e.getKey()) || KEY_WECHAT.equals(e.getKey())) continue;
+                if (LinkedAccounts.isLinkedKey(e.getKey())) continue;
                 LinearLayout row = Ui.row(this);
                 TextView k = Ui.text(this, e.getKey(), Ui.T_BODY_S, Ui.TEXT_DIM);
                 row.addView(k);
@@ -755,38 +763,34 @@ public class DetailActivity extends BaseActivity {
      * 只对 QQ / 微信这两个字段有意义 —— 别的字段（比如「API」）
      * 没法"打开"，硬给个按钮反而是干扰。
      */
-    /** QQ / 微信在 custom 里的键名，跟编辑页保持一致 */
-    private static final String KEY_QQ = "QQ";
-    private static final String KEY_WECHAT = "微信";
-
-    /** 除了 QQ / 微信，还有没有别的自定义字段 */
+    /** 除了关联账号，还有没有别的自定义字段 */
     private boolean hasPlainCustom() {
         for (String k : entry.custom.keySet()) {
-            if (!KEY_QQ.equals(k) && !KEY_WECHAT.equals(k)) return true;
+            if (!LinkedAccounts.isLinkedKey(k)) return true;
         }
         return false;
     }
 
     /**
-     * 「更多账号」卡：把 QQ / 微信按正式账号显示。
-     *
-     * 它们跟邮箱、手机号是同一类东西（都是登录用的另一个身份），
-     * 所以标题不叫「自定义字段」，就叫「更多账号」。
+     * 「关联账号」卡（2.0.0）：弹窗多选的全部方式按正式
+     * 账号只读展示（标签+值+复制，QQ/微信另挂「打开」），
+     * 紧凑口径同账号卡。邮箱/手机号已在账号卡展示，
+     * 这里跳过不重复；其他方式显示名去掉「关联·」前缀。
      */
-    private void renderImAccounts(LinearLayout root) {
-        String qq = entry.custom.get(KEY_QQ);
-        String wx = entry.custom.get(KEY_WECHAT);
-        boolean hasQq = qq != null && !qq.trim().isEmpty();
-        boolean hasWx = wx != null && !wx.trim().isEmpty();
-        if (!hasQq && !hasWx) return;
+    private void renderLinkedAccounts(LinearLayout root) {
+        java.util.Map<String, String> linked = LinkedAccounts.read(entry);
+        linked.remove(LinkedAccounts.EMAIL);
+        linked.remove(LinkedAccounts.PHONE);
+        if (linked.isEmpty()) return;
 
         LinearLayout card = Ui.compactCard(this) /*1.9.8*/;
-        if (hasQq) {
-            addAccountRow(card, "QQ", qq, true);
-        }
-        if (hasWx) {
-            if (hasQq) card.addView(Ui.spacer(this, 4));
-            addAccountRow(card, "微信", wx, true);
+        card.addView(Ui.labelInCard(this, "关联账号"));
+        boolean first = true;
+        for (Map.Entry<String, String> en : linked.entrySet()) {
+            if (!first) card.addView(Ui.spacer(this, 4));
+            first = false;
+            addAccountRow(card, LinkedAccounts.displayName(en.getKey()),
+                    en.getValue(), true);
         }
         root.addView(card);
         root.addView(Ui.spacer(this, 4)); // 1.9.8 卡距 10→4
