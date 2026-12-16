@@ -248,10 +248,16 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
     private void buildUi() {
         this.scroll = new ScrollView(this);
         scroll.setFillViewport(true);
+        // 1.9.8 键盘/保存栏避让：底部保存面板是叠层（高 64+下距 10），
+        // 给滚动区留同高下内距，聚焦字段滚入可视区时不钻到面板底下；
+        // clipToPadding 关掉，内容仍能滚到面板后方不留硬边。
+        scroll.setPadding(0, 0, 0, Ui.dp(this, 74));
+        scroll.setClipToPadding(false);
 
         LinearLayout root = Ui.column(this);
         int pad = Ui.dp(this, 18);
-        root.setPadding(pad, Ui.dp(this, 4), pad, Ui.dp(this, 124)); // X01 删除钮不被保存栏面板压
+        // X01 删除钮不被保存栏面板压：下距 36 + 滚动区预留 74 ≈ 原 124
+        root.setPadding(pad, Ui.dp(this, 2), pad, Ui.dp(this, 36));
         scroll.addView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -268,7 +274,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         top.addView(Ui.flexible(this));
 
         TextView paste = Ui.text(this, "粘贴识别", Ui.T_BUTTON, Ui.TEXT_ON_BG_DIM);
-        paste.setPadding(Ui.dp(this, 12), Ui.dp(this, 14), 0, Ui.dp(this, 14));
+        paste.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), 0, Ui.dp(this, 10));
         paste.setMinHeight(Ui.dp(this, 48)); paste.setMinWidth(Ui.dp(this, 48));
         paste.setGravity(Gravity.CENTER_VERTICAL);
         Ui.asButton(paste, "粘贴识别");
@@ -293,8 +299,6 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        root.addView(Ui.spacer(this, 6));
-
         // ---- 字段 ----
         // 原来是「类型」四个写死的按钮。宝宝说那四个选项本身就是字段，
         // 直接收进字段里当默认项，另外可以自己加（API / 工作 / 私人…）。
@@ -304,7 +308,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         fieldRow.setBackground(Ui.slot(Ui.R_INPUT, this));
         fieldRow.setGravity(Gravity.CENTER_VERTICAL);
         int fp = Ui.dp(this, 12);
-        fieldRow.setPadding(fp, Ui.dp(this, 11), fp, Ui.dp(this, 11)); fieldRow.setMinimumHeight(Ui.dp(this,48));
+        fieldRow.setPadding(fp, Ui.dp(this, 8), fp, Ui.dp(this, 8)); fieldRow.setMinimumHeight(Ui.dp(this,48));
         Ui.pressable(fieldRow);
 
         fieldValueView = Ui.text(this, FieldStore.displayName(this, fieldId), Ui.T_BODY, Ui.TEXT);
@@ -317,8 +321,6 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
         fieldRow.setOnClickListener(v -> showFieldPicker()); Ui.asButton(fieldRow, "选择分类");
         root.addView(fieldRow);
-
-        root.addView(Ui.spacer(this, 6));
 
         // ---- 标题 ----
         TextView nameLabel = Ui.label(this, "名称");
@@ -344,12 +346,10 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         // ---- 关联的 App（v3 包名）----
         root.addView(Ui.label(this, "关联的 App（选填）"));
         TextView pkgHint = Ui.text(this,
-            "填上这个账号所在 App 的包名（长这样：com.example.app），"
-            + "打开那个 App 登录时可密能认出这条并自动填。"
-            + "从「待确认」存进来的会自动带上，不用手填。",
+            "填包名，打开该 App 可自动填（待确认存入的自动带）。",
             Ui.T_LABEL, Ui.TEXT_ON_BG_DIM);
-        pkgHint.setLineSpacing(0, 1.3f);
-        pkgHint.setPadding(Ui.dp(this, 2), 0, 0, Ui.dp(this, 6));
+        pkgHint.setLineSpacing(0, 1.15f);
+        pkgHint.setPadding(Ui.dp(this, 2), 0, 0, Ui.dp(this, 2));
         Ui.onBgBackdrop(pkgHint, Ui.R_BTN); // 星V2/V5
         root.addView(pkgHint);
         packageBox = Ui.column(this);
@@ -375,7 +375,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         LinearLayout.LayoutParams parLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        parLp.topMargin = Ui.dp(this, 8);
+        parLp.topMargin = Ui.dp(this, 4);
         root.addView(pkgAddRow, parLp);
 
         // ---- 同一站点的其他账号 ----
@@ -445,7 +445,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
         // 强度条
         strengthView = Ui.text(this, "", Ui.T_LABEL, Ui.TEXT_ON_BG_DIM);
-        strengthView.setPadding(Ui.dp(this, 2), Ui.dp(this, 6), 0, 0);
+        strengthView.setPadding(Ui.dp(this, 2), Ui.dp(this, 2), 0, 0);
         Ui.onBgBackdrop(strengthView, Ui.R_PILL); // 星V2/V5 亮色字衬底
         strengthView.setVisibility(View.GONE); // 空时不留空 pill
         root.addView(strengthView);
@@ -513,15 +513,15 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         root.addView(totpRow);
 
         TextView totpHint = Ui.text(this,
-            "阿里云、GitHub 这类站「两步验证」给的那串密钥填这里，以后直接出码，不用另装验证器。也可以整条粘 otpauth:// 链接，会自动拆出密钥和参数。",
+            "两步验证的密钥填这里，可整条粘 otpauth:// 自动拆。",
             Ui.T_LABEL, Ui.TEXT_ON_BG_DIM);
-        totpHint.setPadding(Ui.dp(this, 2), Ui.dp(this, 5), 0, 0);
-        totpHint.setLineSpacing(0, 1.2f);
+        totpHint.setPadding(Ui.dp(this, 2), Ui.dp(this, 2), 0, 0);
+        totpHint.setLineSpacing(0, 1.15f);
         Ui.onBgBackdrop(totpHint, Ui.R_BTN); // 星V2/V5
         root.addView(totpHint);
 
         totpParamsView = Ui.text(this, "", Ui.T_LABEL, Ui.INFO_ON_BG);
-        totpParamsView.setPadding(Ui.dp(this, 2), Ui.dp(this, 3), 0, 0);
+        totpParamsView.setPadding(Ui.dp(this, 2), Ui.dp(this, 2), 0, 0);
         Ui.onBgBackdrop(totpParamsView, Ui.R_PILL); // 星V2/V5
         totpParamsView.setVisibility(View.GONE);
         root.addView(totpParamsView);
@@ -537,11 +537,10 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         root.addView(Ui.label(this, "自定义字段"));
         // F14 轻量过期提醒提示（零格式变更）
         TextView expiryHint = Ui.text(this,
-                "小提示：字段名带「过期」、值填日期（如 2027-01-31），"
-                        + "详情页临期/过期会标红提醒。",
+                "字段名带「过期」+日期（如 2027-01-31），临期标红。",
                 Ui.T_LABEL, Ui.TEXT_ON_BG_DIM);
-        expiryHint.setLineSpacing(0, 1.3f);
-        expiryHint.setPadding(Ui.dp(this, 2), 0, 0, Ui.dp(this, 6));
+        expiryHint.setLineSpacing(0, 1.15f);
+        expiryHint.setPadding(Ui.dp(this, 2), 0, 0, Ui.dp(this, 2));
         Ui.onBgBackdrop(expiryHint, Ui.R_BTN);
         root.addView(expiryHint);
         customContainer = Ui.column(this);
@@ -556,7 +555,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         });
         root.addView(addCustom);
 
-        root.addView(Ui.spacer(this, 24));
+        root.addView(Ui.spacer(this, 8)); // 1.9.8 原 24
 
         // 删除按钮（只有编辑已有条目才显示）
         if (!isNew) {
@@ -571,7 +570,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         // 填完一路滑到底顺手就能点，不用再滑回顶上去。
         // 跟首页「新增一条」同一个样式，视觉统一。
         LinearLayout bottomBar = Ui.row(this);
-        bottomBar.setPadding(Ui.dp(this, 18), Ui.dp(this, 10), Ui.dp(this, 18), Ui.dp(this, 18));
+        bottomBar.setPadding(Ui.dp(this, 18), Ui.dp(this, 6), Ui.dp(this, 18), Ui.dp(this, 10)); // 1.9.8 面板 76→64
         saveBtn = Ui.primaryButton(this, "保存");
         Ui.pressable(saveBtn);
         saveBtn.setOnClickListener(v -> onSave());
@@ -739,10 +738,9 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         LinearLayout box = Ui.column(this);
         int bp = Ui.dp(this, 18);
         box.setPadding(bp, Ui.dp(this, 8), bp, Ui.dp(this, 8));
-        TextView tip = Ui.text(this, "新分类会加进列表，以后可以一直用，"
-                + "也会随加密备份一起走。\n建好之后能在设置里改名或删除。",
+        TextView tip = Ui.text(this, "随加密备份走，设置里可改名/删除。",
                 Ui.T_LABEL, Ui.TEXT_DIM);
-        tip.setPadding(0, 0, 0, Ui.dp(this, 10));
+        tip.setPadding(0, 0, 0, Ui.dp(this, 6));
         box.addView(tip);
         box.addView(in);
 
@@ -795,7 +793,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         packageBox.removeAllViews();
         if (packages.isEmpty()) {
             TextView none = Ui.text(this, "还没关联 App", Ui.T_BODY_S, Ui.TEXT_ON_BG_DIM);
-            none.setPadding(Ui.dp(this, 2), Ui.dp(this, 4), 0, Ui.dp(this, 4));
+            none.setPadding(Ui.dp(this, 2), Ui.dp(this, 2), 0, Ui.dp(this, 2));
             Ui.onBgBackdrop(none, Ui.R_PILL); // 星V2/V5
             packageBox.addView(none);
             return;
@@ -828,7 +826,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = Ui.dp(this, 6);
+            lp.topMargin = Ui.dp(this, 4);
             packageBox.addView(row, lp);
         }
     }
@@ -917,7 +915,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
-            sbLp.topMargin = Ui.dp(this, 6);
+            sbLp.topMargin = Ui.dp(this, 4);
             one.addView(suggestBar, sbLp);
 
             // 基线修复：View 没有 removeCallbacksAndMessages（那是 Handler 的），
@@ -950,7 +948,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (i > 0) lp.topMargin = Ui.dp(this, 8);
+            if (i > 0) lp.topMargin = Ui.dp(this, 4);
             box.addView(one, lp);
         }
     }
@@ -982,9 +980,9 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         box.setPadding(pad, Ui.dp(this, 8), pad, Ui.dp(this, 8));
 
         TextView tip = Ui.text(this,
-                "把网址、账号、密码那段话整段粘进来，可密自动认。\n"
-                + "比如：淘宝账号 xingxi 密码 abc123", Ui.T_LABEL, Ui.TEXT_DIM);
-        tip.setPadding(0, 0, 0, Ui.dp(this, 10));
+                "整段粘进来自动认，如：淘宝账号 xingxi 密码 abc123",
+                Ui.T_LABEL, Ui.TEXT_DIM);
+        tip.setPadding(0, 0, 0, Ui.dp(this, 6));
         box.addView(tip);
 
         final EditText pasteInput = new EditText(this);
@@ -1001,7 +999,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         if (prefill != null) pasteInput.setText(prefill);
         pasteInput.setGravity(Gravity.TOP | Gravity.START);
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 140));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 112)); // 1.9.8 原 140
         box.addView(pasteInput, ilp);
 
         android.app.AlertDialog pasteDlg = Ui.showSecure(new AlertDialog.Builder(this, Ui.dialogTheme(this))
@@ -1360,16 +1358,16 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         // 标题
         TextView head = Ui.text(this,
                 "这个网站你还有 " + same.size() + " 个账号", Ui.T_LABEL, Ui.TEXT_ON_BG_DIM);
-        head.setPadding(Ui.dp(this, 2), Ui.dp(this, 12), 0, Ui.dp(this, 2));
+        head.setPadding(Ui.dp(this, 2), Ui.dp(this, 6), 0, Ui.dp(this, 1));
         Ui.onBgBackdrop(head, Ui.R_PILL); // 星V2/V5
         otherAccountsBox.addView(head);
 
         for (com.kemi.vault.data.Entry e : same) {
-            LinearLayout card = Ui.card(this);
+            LinearLayout card = Ui.compactCard(this); // 1.9.8 上下 14→2
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
-            clp.topMargin = Ui.dp(this, 6);
+            clp.topMargin = Ui.dp(this, 4);
 
             LinearLayout row = Ui.row(this);
             LinearLayout texts = Ui.column(this);
@@ -1456,8 +1454,8 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
             boolean usedBefore = containsSite(mine, site);
 
             LinearLayout item = Ui.row(this);
-            item.setPadding(Ui.dp(this, 10), Ui.dp(this, 10),
-                    Ui.dp(this, 10), Ui.dp(this, 10));
+            item.setPadding(Ui.dp(this, 10), Ui.dp(this, 6),
+                    Ui.dp(this, 10), Ui.dp(this, 6));
             item.setMinimumHeight(Ui.dp(this, 48)); // 星A8
             Ui.asButton(item, "填入网址 " + site[1] + "，域名 " + site[0]); // 星A8
             // 按下有反馈
@@ -1589,7 +1587,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                                         String title, String hint) {
         LinearLayout row = Ui.row(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        int pv = Ui.dp(this, 4);
+        int pv = Ui.dp(this, 2); // 1.9.8 行 56→52（输入框 48 不变）
         row.setPadding(0, pv, 0, pv);
 
         // 勾选框 + 标题
@@ -1604,8 +1602,8 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         left.addView(label);
         // 星V2/V5：勾选+标题整块进深玻璃衬底，白/次级字
         // 不裸压壁纸（applyOptionalState 换字色口径不变）
-        left.setPadding(Ui.dp(this, 6), Ui.dp(this, 4),
-                Ui.dp(this, 2), Ui.dp(this, 4));
+        left.setPadding(Ui.dp(this, 6), Ui.dp(this, 2),
+                Ui.dp(this, 2), Ui.dp(this, 2));
         Ui.onBgBackdrop(left, Ui.R_PILL);
 
         // 星A7：92dp 改最小宽度，大字体时标题能长开不截断
@@ -1725,7 +1723,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (i > 0) lp.topMargin = Ui.dp(this, 8);
+            if (i > 0) lp.topMargin = Ui.dp(this, 4);
             customContainer.addView(row, lp);
         }
     }
@@ -1850,7 +1848,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
     private void showGeneratorDialog() {
         LinearLayout box = Ui.column(this);
-        int pad = Ui.dp(this, 20);
+        int pad = Ui.dp(this, 14); // 1.9.8 原 20
         box.setPadding(pad, pad, pad, pad);
 
         // F13 记住上次选项：len,lower,upper,digits,symbols,noAmb,phrase,words
@@ -1894,11 +1892,11 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         result.setTypeface(android.graphics.Typeface.MONOSPACE);
         box.addView(result);
         TextView genStrength = Ui.text(this, "", Ui.T_LABEL, Ui.TEXT_DIM);
-        genStrength.setPadding(0, Ui.dp(this, 6), 0, 0);
+        genStrength.setPadding(0, Ui.dp(this, 4), 0, 0);
         box.addView(genStrength);
 
         TextView lenLabel = Ui.text(this, "", Ui.T_BODY_S, Ui.TEXT_DIM);
-        lenLabel.setPadding(0, Ui.dp(this, 14), 0, 0);
+        lenLabel.setPadding(0, Ui.dp(this, 8), 0, 0);
         box.addView(lenLabel);
         LinearLayout lenRow = Ui.row(this);
         View minus = Ui.iconButton(this, Ui.IconView.MINUS, Ui.TEXT,
@@ -1994,7 +1992,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
 
         // 模式切换
         LinearLayout modeRow = Ui.row(this);
-        modeRow.setPadding(0, Ui.dp(this, 12), 0, 0);
+        modeRow.setPadding(0, Ui.dp(this, 8), 0, 0);
         TextView modeChar = Ui.text(this, "", Ui.T_BODY_S, Color.WHITE);
         TextView modePhrase = Ui.text(this, "", Ui.T_BODY_S, Color.WHITE);
         Runnable paintMode = () -> {
@@ -2041,7 +2039,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         paintMode.run();
 
         LinearLayout opts = Ui.row(this);
-        opts.setPadding(0, Ui.dp(this, 12), 0, 0);
+        opts.setPadding(0, Ui.dp(this, 8), 0, 0);
         String[] names = {"小写", "大写", "数字", "符号"};
         boolean[][] state = {lower, upper, digits, symbols};
         for (int i = 0; i < names.length; i++) {
@@ -2094,11 +2092,11 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
         TextView copyGen = Ui.surfaceButton(this, "复制");
         LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        rLp.topMargin = Ui.dp(this, 14);
+        rLp.topMargin = Ui.dp(this, 8);
         btnRow.addView(regen, rLp);
         LinearLayout.LayoutParams cLp2 = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        cLp2.topMargin = Ui.dp(this, 14);
+        cLp2.topMargin = Ui.dp(this, 8);
         cLp2.leftMargin = Ui.dp(this, 8);
         btnRow.addView(copyGen, cLp2);
         box.addView(btnRow);

@@ -152,6 +152,16 @@ public final class Ui {
     public static final float CARD_PAD = 14f;
     public static final float TOUCH_MIN = 48f;
 
+    // ---- 紧凑口径 token（1.9.6 设置页定版，1.9.8 编辑/详情统一引用）----
+    // 分区名与卡片上下距 1dp（≈3px @density 3.0，老大「留 3px」）；
+    // 大卡上下内边距 2+2；小项圆点直径 10；开关视觉 48×27（原 64×36
+    // 缩小四分之一，触控仍 64×48）。新页面只引 token，不另起数值。
+    public static final float COMPACT_SECTION_GAP = 1f;
+    public static final float COMPACT_CARD_PAD_V = 2f;
+    public static final float COMPACT_DOT = 10f;
+    public static final float COMPACT_SWITCH_W = 48f;
+    public static final float COMPACT_SWITCH_H = 27f;
+
     private Ui() {
     }
 
@@ -689,8 +699,8 @@ public final class Ui {
         LinearLayout row = row(c);
         row.setBackground(roundRectStroke(CHIP_GLASS, R_PILL,
                 GLASS_LINE_DARK, 1, c));
-        row.setPadding(dp(c, CARD_PAD), dp(c, 10),
-                dp(c, CARD_PAD), dp(c, 10));
+        row.setPadding(dp(c, CARD_PAD), dp(c, 6),
+                dp(c, CARD_PAD), dp(c, 6)); // 1.9.8 紧凑（触控 minHeight 48 不变）
         row.setMinimumHeight(dp(c, TOUCH_MIN));
         row.addView(new IconView(c, IconView.PLUS, TEXT_ON_BG, 16f));
         TextView t = text(c, label, T_BODY_S, TEXT_ON_BG);
@@ -1076,6 +1086,15 @@ public final class Ui {
         return ll;
     }
 
+    /** 紧凑卡（1.9.6 设置页口径）：左右 CARD_PAD，上下 2+2 紧贴首末行。
+     *  描边渐隐/圆角 R_CARD 不变，底部无白条；行触控高仍 48。 */
+    public static LinearLayout compactCard(Context c) {
+        LinearLayout ll = card(c);
+        ll.setPadding(dp(c, CARD_PAD), dp(c, COMPACT_CARD_PAD_V),
+                dp(c, CARD_PAD), dp(c, COMPACT_CARD_PAD_V));
+        return ll;
+    }
+
     /** 标准卡片样式（card 与 SkeletonCard 共用，防两处漂移） */
     private static void styleCard(LinearLayout ll, Context c) {
         ll.setOrientation(LinearLayout.VERTICAL);
@@ -1225,12 +1244,15 @@ public final class Ui {
         // 上下间距改走 margin，padding 只留 pill 内边距。
         t.setBackground(roundRectStroke(LABEL_GLASS, R_PILL,
                 GLASS_LINE_DARK, 1, c));
-        t.setPadding(dp(c, 12), dp(c, 6), dp(c, 12), dp(c, 6));
+        // 1.9.8 编辑页紧凑：pill 内距 6→2，字段名贴输入框
+        // （下距 6→1dp≈3px，同设置页分区名口径），组间上距 12→6。
+        t.setPadding(dp(c, 10), dp(c, COMPACT_CARD_PAD_V),
+                dp(c, 10), dp(c, COMPACT_CARD_PAD_V));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(c, 12);
-        lp.bottomMargin = dp(c, 6);
+        lp.topMargin = dp(c, 6);
+        lp.bottomMargin = dp(c, COMPACT_SECTION_GAP);
         t.setLayoutParams(lp);
         return t;
     }
@@ -1246,17 +1268,19 @@ public final class Ui {
         Context c = v.getContext();
         v.setBackground(roundRectStroke(LABEL_GLASS, radiusDp,
                 GLASS_LINE_DARK, 1, c));
+        // 1.9.8 衬底上下内距 6→2（同紧凑卡 2+2），底色/对比度不变
         v.setPadding(v.getPaddingLeft() + dp(c, 10),
-                v.getPaddingTop() + dp(c, 6),
+                v.getPaddingTop() + dp(c, COMPACT_CARD_PAD_V),
                 v.getPaddingRight() + dp(c, 10),
-                v.getPaddingBottom() + dp(c, 6));
+                v.getPaddingBottom() + dp(c, COMPACT_CARD_PAD_V));
     }
 
     /** U01：气泡卡/对话框内的字段标签——深字，别用白字 label() */
     public static TextView labelInCard(Context c, String s) {
         TextView t = text(c, s, T_LABEL, TEXT_DIM);
         t.setTypeface(t.getTypeface(), android.graphics.Typeface.BOLD);
-        t.setPadding(dp(c, 2), dp(c, 10), 0, dp(c, 5));
+        t.setPadding(dp(c, 2), dp(c, COMPACT_CARD_PAD_V), 0,
+                dp(c, COMPACT_CARD_PAD_V)); // 1.9.8 紧凑（原 10/5）
         return t;
     }
 

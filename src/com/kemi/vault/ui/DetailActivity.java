@@ -134,7 +134,7 @@ public class DetailActivity extends BaseActivity {
         this.scroll = new ScrollView(this);
         LinearLayout root = Ui.column(this);
         int pad = Ui.dp(this, 18);
-        root.setPadding(pad, Ui.dp(this, 4), pad, Ui.dp(this, 32));
+        root.setPadding(pad, Ui.dp(this, 2), pad, Ui.dp(this, 32));
         scroll.addView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -168,13 +168,11 @@ public class DetailActivity extends BaseActivity {
         View titleBar = Ui.topBar(this, back, typeName0, rightBox);
         titleBar.setPadding(pad, Ui.dp(this, 6), pad, Ui.dp(this, 2));
 
-        root.addView(Ui.spacer(this, 6));
-
         // 标题区进深玻璃面板：大标题/分类/置顶 pill 不再裸压亮光晕
         // （深玻璃面全屏白字 5.08–5.96:1，REVIEW-183-B 复算）
         LinearLayout headBox = Ui.column(this);
         int hp = Ui.dp(this, 16);
-        headBox.setPadding(hp, hp, hp, hp);
+        headBox.setPadding(hp, Ui.dp(this, 10), hp, Ui.dp(this, 10)); // 1.9.8 上下 16→10
         TextView title = Ui.labelOnBg(this, entry.title.isEmpty() ? "(未命名)" : entry.title, Ui.T_DETAIL_TITLE);
         title.setMaxLines(2);
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -185,7 +183,7 @@ public class DetailActivity extends BaseActivity {
 
         // v3 置顶切换：标题下 pill，置顶的在列表里始终排前面
         LinearLayout pinRow = Ui.row(this);
-        pinRow.setPadding(0, Ui.dp(this, 10), 0, 0);
+        pinRow.setPadding(0, Ui.dp(this, 6), 0, 0);
         TextView pinBtn = Ui.pill(this,
                 entry.pinned ? "已置顶 · 点按取消" : "置顶这条",
                 entry.pinned ? Ui.TEXT : Ui.TEXT_ON_BG,
@@ -203,8 +201,8 @@ public class DetailActivity extends BaseActivity {
 
         // 在回收站里的条目（一般从回收站页恢复，这里兜底提示）
         if (entry.isDeleted()) {
-            root.addView(Ui.spacer(this, 12));
-            LinearLayout trashCard = Ui.card(this);
+            root.addView(Ui.spacer(this, 6));
+            LinearLayout trashCard = Ui.compactCard(this) /*1.9.8*/;
             trashCard.addView(Ui.text(this,
                 "这条在回收站里，30 天内可恢复，超期自动彻底删除。",
                 Ui.T_BODY_S, Ui.WARN));
@@ -220,23 +218,23 @@ public class DetailActivity extends BaseActivity {
             LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
-            rLp.topMargin = Ui.dp(this, 10);
+            rLp.topMargin = Ui.dp(this, 6);
             trashCard.addView(restoreBtn, rLp);
             root.addView(trashCard);
         }
 
-        root.addView(Ui.spacer(this, 18));
+        root.addView(Ui.spacer(this, 6)); // 1.9.8 原 18
         if (entry.username.isEmpty() && entry.email.isEmpty() && entry.password.isEmpty()
                 && entry.urls.isEmpty() && (entry.totpSecret == null || entry.totpSecret.isEmpty())) {
-            LinearLayout hint = Ui.card(this);
+            LinearLayout hint = Ui.compactCard(this) /*1.9.8*/;
             hint.addView(Ui.text(this, "这条还没填账号密码，点右上「编辑」补上。", Ui.T_BODY, Ui.TEXT_DIM));
             root.addView(hint);
-            root.addView(Ui.spacer(this, 10));
+            root.addView(Ui.spacer(this, 4)); // 1.9.8 卡距 10→4
         }
 
         // 网址
         if (!entry.urls.isEmpty()) {
-            LinearLayout card = Ui.card(this);
+            LinearLayout card = Ui.compactCard(this) /*1.9.8*/;
             card.addView(Ui.labelInCard(this, entry.urls.size() > 1 ? "网址（" + entry.urls.size() + " 个）" : "网址"));
             for (String u : entry.urls) {
                 LinearLayout urlRow = Ui.row(this);
@@ -278,9 +276,8 @@ public class DetailActivity extends BaseActivity {
                 urlRow.addView(open);
                 card.addView(urlRow);
             }
-            card.addView(Ui.text(this, "点网址复制，点「打开」去浏览器", Ui.T_LABEL, Ui.TEXT_DIM));
             root.addView(card);
-            root.addView(Ui.spacer(this, 10));
+            root.addView(Ui.spacer(this, 4)); // 1.9.8 卡距 10→4
         }
 
         // v3 关联的 App（包名）：原生 App 登录时靠它精确匹配自动填。
@@ -290,19 +287,19 @@ public class DetailActivity extends BaseActivity {
                 && entry.type != Entry.TYPE_IDENTITY;
         if (pkgRelevant || (entry.packageNames != null
                 && !entry.packageNames.isEmpty())) {
-            LinearLayout card = Ui.card(this);
+            LinearLayout card = Ui.compactCard(this) /*1.9.8*/;
             card.addView(Ui.labelInCard(this, "关联的 App"));
             if (entry.packageNames == null || entry.packageNames.isEmpty()) {
                 TextView none = Ui.text(this,
-                    "未关联 App。在「编辑」里加上包名后，打开那个 App 登录时可密能认出这条。",
+                    "未关联 App，编辑里加包名可自动填。",
                     Ui.T_BODY_S, Ui.TEXT_DIM);
-                none.setLineSpacing(0, 1.35f);
-                none.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
+                none.setLineSpacing(0, 1.15f);
+                none.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 2));
                 card.addView(none);
             } else {
                 for (String pkg : entry.packageNames) {
                     LinearLayout pkgRow = Ui.row(this);
-                    pkgRow.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
+                    pkgRow.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 2));
                     TextView pv = Ui.text(this, pkg, Ui.T_BODY_S, Ui.TEXT);
                     pv.setTypeface(android.graphics.Typeface.MONOSPACE);
                     pv.setSingleLine(true);
@@ -318,12 +315,12 @@ public class DetailActivity extends BaseActivity {
                 }
             }
             root.addView(card);
-            root.addView(Ui.spacer(this, 10));
+            root.addView(Ui.spacer(this, 4)); // 1.9.8 卡距 10→4
         }
 
         // 账号类合并一张卡（U09）
         if (!entry.username.isEmpty() || !entry.email.isEmpty() || !entry.phone.isEmpty()) {
-            LinearLayout card = Ui.card(this);
+            LinearLayout card = Ui.compactCard(this) /*1.9.8*/;
             boolean firstRow = true;
             String[][] acct = {{"账号", entry.username}, {"邮箱", entry.email}, {"手机号", entry.phone}};
             for (String[] a : acct) {
@@ -333,12 +330,12 @@ public class DetailActivity extends BaseActivity {
                 addAccountRow(card, a[0], a[1], false);
             }
             root.addView(card);
-            root.addView(Ui.spacer(this, 10));
+            root.addView(Ui.spacer(this, 4)); // 1.9.8 卡距 10→4
         }
 
         // 密码
         if (!entry.password.isEmpty() || entry.type == Entry.TYPE_LOGIN) {
-            LinearLayout card = Ui.card(this);
+            LinearLayout card = Ui.compactCard(this) /*1.9.8*/;
 
             LinearLayout head = Ui.row(this);
             TextView lbl = Ui.text(this, "密码", Ui.T_LABEL, Ui.TEXT_DIM);
@@ -359,7 +356,7 @@ public class DetailActivity extends BaseActivity {
             card.addView(head);
 
             pwValueView = Ui.text(this, "", Ui.T_ICON, Ui.TEXT);
-            pwValueView.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 8));
+            pwValueView.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
             pwValueView.setTypeface(android.graphics.Typeface.MONOSPACE);
             card.addView(pwValueView);
             renderPasswordContent();
@@ -372,12 +369,12 @@ public class DetailActivity extends BaseActivity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
             root.addView(card);
-            root.addView(Ui.spacer(this, 10));
+            root.addView(Ui.spacer(this, 4)); // 1.9.8 卡距 10→4
         }
 
         // TOTP
         if (entry.totpSecret != null && !entry.totpSecret.isEmpty()) {
-            LinearLayout card = Ui.card(this);
+            LinearLayout card = Ui.compactCard(this) /*1.9.8*/;
             card.addView(Ui.labelInCard(this, "动态验证码"));
 
             LinearLayout codeRow = Ui.row(this);
@@ -393,7 +390,7 @@ public class DetailActivity extends BaseActivity {
             totpBar.setBackground(Ui.roundRect(Ui.accent(this), Ui.R_MICRO, this));
             LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 4));
-            barLp.topMargin = Ui.dp(this, 6);
+            barLp.topMargin = Ui.dp(this, 4);
             card.addView(totpBar, barLp);
             totpCodeView.setOnClickListener(v -> copyTotpNow());
             Ui.asButton(totpCodeView, "动态验证码，点按复制");
@@ -401,18 +398,18 @@ public class DetailActivity extends BaseActivity {
             TextView copyTotp = Ui.surfaceButton(this, "复制验证码");
             LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            cLp.topMargin = Ui.dp(this, 10);
+            cLp.topMargin = Ui.dp(this, 6);
             Ui.pressable(copyTotp);
             copyTotp.setOnClickListener(v -> copyTotpNow());
             card.addView(copyTotp, cLp);
 
             root.addView(card);
-            root.addView(Ui.spacer(this, 10));
+            root.addView(Ui.spacer(this, 4)); // 1.9.8 卡距 10→4
         }
 
         // 备注（星N11：默认掩码，点按切换显隐，pill 复制）
         if (entry.notes != null && !entry.notes.isEmpty()) {
-            LinearLayout card = Ui.card(this);
+            LinearLayout card = Ui.compactCard(this) /*1.9.8*/;
             LinearLayout head = Ui.row(this);
             head.addView(Ui.labelInCard(this, "备注"));
             head.addView(Ui.flexible(this));
@@ -440,7 +437,7 @@ public class DetailActivity extends BaseActivity {
             });
             card.addView(n);
             root.addView(card);
-            root.addView(Ui.spacer(this, 10));
+            root.addView(Ui.spacer(this, 4)); // 1.9.8 卡距 10→4
         }
 
         // QQ / 微信
@@ -455,7 +452,7 @@ public class DetailActivity extends BaseActivity {
 
         // 自定义字段（QQ / 微信已经在上面单独显示，这里跳过）
         if (hasPlainCustom()) {
-            LinearLayout card = Ui.card(this);
+            LinearLayout card = Ui.compactCard(this) /*1.9.8*/;
             card.addView(Ui.labelInCard(this, "自定义字段"));
             for (Map.Entry<String, String> e : entry.custom.entrySet()) {
                 if (KEY_QQ.equals(e.getKey()) || KEY_WECHAT.equals(e.getKey())) continue;
@@ -534,16 +531,16 @@ public class DetailActivity extends BaseActivity {
                     olp.leftMargin = Ui.dp(this, 8);
                     row.addView(open, olp);
                 }
-                row.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
+                row.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4)); // 1.9.8
                 card.addView(row);
             }
             root.addView(card);
-            root.addView(Ui.spacer(this, 10));
+            root.addView(Ui.spacer(this, 4)); // 1.9.8 卡距 10→4
         }
 
         // 密码历史
         if (!entry.history.isEmpty()) {
-            LinearLayout card = Ui.card(this);
+            LinearLayout card = Ui.compactCard(this) /*1.9.8*/;
             card.addView(Ui.labelInCard(this, "密码历史（" + entry.history.size() + " 条）"));
             SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault());
             for (Entry.PasswordHistory h : entry.history) {
@@ -575,7 +572,7 @@ public class DetailActivity extends BaseActivity {
                 TextView restore = Ui.pill(this, "恢复", Ui.accent(this), 0x1A000000);
                 restore.setOnClickListener(v -> confirmRestoreHistory(oldPw));
                 row.addView(restore);
-                row.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
+                row.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4)); // 1.9.8
                 card.addView(row);
             }
             TextView clearHist = Ui.pill(this, "清空历史", Ui.DANGER, 0x1A000000);
@@ -605,7 +602,7 @@ public class DetailActivity extends BaseActivity {
         });
         LinearLayout.LayoutParams qrLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        qrLp.topMargin = Ui.dp(this, 16);
+        qrLp.topMargin = Ui.dp(this, 8);
         root.addView(qrBtn, qrLp);
 
         // 时间信息
@@ -617,7 +614,7 @@ public class DetailActivity extends BaseActivity {
             // 原来用的深灰 (0xFF5C5C68) 压在深紫底色上等于看不见，
             // 换成背景专用的半透明白。
             Ui.T_LABEL, Ui.TEXT_ON_BG_DIM);
-        meta.setPadding(Ui.dp(this, 4), Ui.dp(this, 16), 0, 0);
+        meta.setPadding(Ui.dp(this, 4), Ui.dp(this, 6), 0, 0);
         Ui.onBgBackdrop(meta, Ui.R_PILL); // 星V2/V5
         root.addView(meta);
 
@@ -783,23 +780,23 @@ public class DetailActivity extends BaseActivity {
         boolean hasWx = wx != null && !wx.trim().isEmpty();
         if (!hasQq && !hasWx) return;
 
-        LinearLayout card = Ui.card(this);
+        LinearLayout card = Ui.compactCard(this) /*1.9.8*/;
         if (hasQq) {
             addAccountRow(card, "QQ", qq, true);
         }
         if (hasWx) {
-            if (hasQq) card.addView(Ui.spacer(this, 8));
+            if (hasQq) card.addView(Ui.spacer(this, 4));
             addAccountRow(card, "微信", wx, true);
         }
         root.addView(card);
-        root.addView(Ui.spacer(this, 10));
+        root.addView(Ui.spacer(this, 4)); // 1.9.8 卡距 10→4
     }
 
     /** 一行「标签 + 值 + 复制」，可选再挂个「打开」 */
     private void addAccountRow(LinearLayout card, String label, String value, boolean launchable) {
         LinearLayout row = Ui.row(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
+        row.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4)); // 1.9.8
 
         LinearLayout box = Ui.column(this);
         box.addView(Ui.text(this, label, Ui.T_LABEL, Ui.TEXT_DIM));
@@ -880,7 +877,7 @@ public class DetailActivity extends BaseActivity {
     }
 
     private void addFieldCard(LinearLayout root, String label, String value, boolean secret) {
-        LinearLayout card = Ui.card(this);
+        LinearLayout card = Ui.compactCard(this) /*1.9.8*/;
         LinearLayout head = Ui.row(this);
         head.addView(Ui.text(this, label, Ui.T_LABEL, Ui.TEXT_DIM));
         head.addView(Ui.flexible(this));
@@ -892,11 +889,11 @@ public class DetailActivity extends BaseActivity {
         card.addView(head);
 
         TextView v = Ui.text(this, value, Ui.T_BUTTON, Ui.TEXT);
-        v.setPadding(0, Ui.dp(this, 7), 0, Ui.dp(this, 3));
+        v.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 2));
         card.addView(v);
 
         root.addView(card);
-        root.addView(Ui.spacer(this, 10));
+        root.addView(Ui.spacer(this, 4)); // 1.9.8 卡距 10→4
     }
 
     /** TOTP 定时链具名 Runnable，排程前先撤旧的防叠加（P4） */

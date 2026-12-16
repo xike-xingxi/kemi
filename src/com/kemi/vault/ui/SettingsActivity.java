@@ -555,10 +555,7 @@ public class SettingsActivity extends BaseActivity {
     /** 1.9.6 紧凑卡：左右仍 14，上下内边距 6→2 紧贴首末行
      *  （描边渐隐口径不变，底部无白条；行触控高仍 48） */
     private LinearLayout compactCard() {
-        LinearLayout c = Ui.card(this);
-        c.setPadding(Ui.dp(this, 14), Ui.dp(this, 2),
-                Ui.dp(this, 14), Ui.dp(this, 2));
-        return c;
+        return Ui.compactCard(this); // 1.9.8 token 收口，数值不变
     }
 
     private TextView sectionTitle(String s) {
@@ -571,15 +568,15 @@ public class SettingsActivity extends BaseActivity {
                 ViewGroup.LayoutParams.WRAP_CONTENT);
         // 1.9.6 卡—分区名—卡紧贴：上下距 10/4→1/1dp
         // （1dp≈3px @density 3.0，≈2.6px @2.625，老大「留 3px」）
-        lp.topMargin = Ui.dp(this, 1);
-        lp.bottomMargin = Ui.dp(this, 1);
+        lp.topMargin = Ui.dp(this, Ui.COMPACT_SECTION_GAP);
+        lp.bottomMargin = Ui.dp(this, Ui.COMPACT_SECTION_GAP);
         t.setLayoutParams(lp);
         return t;
     }
 
     /** 小项左侧圆点：1.9.6 直径 5→10dp（×2，颜色/居中对齐不变） */
     private View itemDot() {
-        View dot = Ui.dot(this, Ui.accent(this), 10);
+        View dot = Ui.dot(this, Ui.accent(this), (int) Ui.COMPACT_DOT);
         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) dot.getLayoutParams();
         lp.setMarginEnd(Ui.dp(this, 10));
         return dot;
@@ -1083,13 +1080,16 @@ public class SettingsActivity extends BaseActivity {
         parent.addView(row);
     }
 
-    /** 1.9.6 开关视觉 64×36→48×27dp（×0.75），触控仍 64×48dp：
-     *  背景左右各内缩 8、上下各内缩 10.5（48-21=27） */
+    /** 1.9.6 开关视觉 64×36→48×27dp（×0.75，token
+     *  COMPACT_SWITCH_W/H），触控仍 64×48dp：背景左右各内缩
+     *  (64-48)/2=8、上下各内缩 (48-27)/2=10.5 */
     private android.graphics.drawable.Drawable switchBg(boolean on) {
+        float insetH = (64f - Ui.COMPACT_SWITCH_W) / 2f;
+        float insetV = (Ui.TOUCH_MIN - Ui.COMPACT_SWITCH_H) / 2f;
         return new android.graphics.drawable.InsetDrawable(
             Ui.roundRect(on ? 0x2230A46C : 0x225C5C68, Ui.R_CHIP, this),
-            Ui.dp(this, 8), Ui.dp(this, 10.5f),
-            Ui.dp(this, 8), Ui.dp(this, 10.5f));
+            Ui.dp(this, insetH), Ui.dp(this, insetV),
+            Ui.dp(this, insetH), Ui.dp(this, insetV));
     }
 
     private interface OnSwitch {
