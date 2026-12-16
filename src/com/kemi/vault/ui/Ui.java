@@ -1309,7 +1309,7 @@ public final class Ui {
         // 太长时不截断会换行、把左右按钮那一层顶乱。单行 + 末尾省略
         t.setSingleLine(true);
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        t.setPadding(dp(c, 72), dp(c, 14), dp(c, 72), dp(c, 14)); // A04/U05
+        t.setPadding(dp(c, 72), dp(c, 6), dp(c, 72), dp(c, 6)); // 1.9.5 紧凑顶栏（原 14/14 叠外层成大胶囊）
         FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         clp.gravity = Gravity.CENTER;

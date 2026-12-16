@@ -101,7 +101,7 @@ public class HealthActivity extends BaseActivity {
         LinearLayout back = Ui.backButton(this);
         back.setOnClickListener(v -> finish());
         View topWrap = Ui.topBar(this, back, "密码体检", null);
-        topWrap.setPadding(pad, Ui.dp(this, 16), pad, Ui.dp(this, 8));
+        topWrap.setPadding(pad, Ui.dp(this, 6), pad, Ui.dp(this, 2));
 
         ScrollView scroll = new ScrollView(this);
         healthScroll = scroll;

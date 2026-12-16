@@ -166,7 +166,7 @@ public class DetailActivity extends BaseActivity {
         String typeName0 = categoryName();
         // U08：顶栏不再重复条目名，放分类名；大标题保留
         View titleBar = Ui.topBar(this, back, typeName0, rightBox);
-        titleBar.setPadding(pad, Ui.dp(this, 16), pad, Ui.dp(this, 8));
+        titleBar.setPadding(pad, Ui.dp(this, 6), pad, Ui.dp(this, 2));
 
         root.addView(Ui.spacer(this, 6));
 

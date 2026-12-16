@@ -80,7 +80,7 @@ public class PendingActivity extends BaseActivity {
         LinearLayout back = Ui.backButton(this);
         back.setOnClickListener(v -> finish());
         View top = Ui.topBar(this, back, "待确认", null);
-        top.setPadding(pad, Ui.dp(this, 16), pad, Ui.dp(this, 8));
+        top.setPadding(pad, Ui.dp(this, 6), pad, Ui.dp(this, 2));
 
         LinearLayout introCard = Ui.card(this);
         TextView intro = Ui.text(this,

@@ -579,7 +579,7 @@ public class EditActivity extends BaseActivity implements App.IdleLockGuard {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // 叠层：顶栏固定在最上，内容在中间滚，大按钮压在底部
-        topWrap.setPadding(pad, Ui.dp(this, 16), pad, Ui.dp(this, 8));
+        topWrap.setPadding(pad, Ui.dp(this, 6), pad, Ui.dp(this, 2));
         outer = Ui.pinnedTop(this, topWrap, scroll);
         outer.setBackground(com.kemi.vault.ui.Wallpaper.create(this,
                 com.kemi.vault.ui.Wallpaper.current(this)));

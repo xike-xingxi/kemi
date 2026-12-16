@@ -75,7 +75,7 @@ public class TrashActivity extends BaseActivity {
         LinearLayout back = Ui.backButton(this);
         back.setOnClickListener(v -> finish());
         View top = Ui.topBar(this, back, "回收站", null);
-        top.setPadding(pad, Ui.dp(this, 16), pad, Ui.dp(this, 8));
+        top.setPadding(pad, Ui.dp(this, 6), pad, Ui.dp(this, 2));
 
         // 说明进浅玻璃卡，深字达标，不再裸压亮光晕
         LinearLayout introCard = Ui.card(this);

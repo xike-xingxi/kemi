@@ -75,7 +75,7 @@ public class QrActivity extends BaseActivity {
         LinearLayout back = Ui.backButton(this);
         back.setOnClickListener(x -> finish());
         View top = Ui.topBar(this, back, "传一条", null);
-        top.setPadding(pad, Ui.dp(this, 16), pad, Ui.dp(this, 8));
+        top.setPadding(pad, Ui.dp(this, 6), pad, Ui.dp(this, 2));
 
         root.addView(Ui.spacer(this, 6));
 
